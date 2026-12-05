@@ -20,7 +20,8 @@ type SubjectStore interface {
 
 // SubjectInput agrupa el alta/edición de materias (nil = omitido).
 // Semester/Credits/TotalClasses/Attendance no tienen validación extra:
-// se persisten tal cual (NULL si nil).
+// se persisten tal cual (NULL si nil). ClearSemester pide NULL explícito
+// para desasignar la materia de la malla sin borrarla.
 // Code/Professor/Room son varchar libres: nil = omitido, "" = limpiar (NULL).
 type SubjectInput struct {
 	Name                 *string
@@ -33,6 +34,7 @@ type SubjectInput struct {
 	MinAttendancePct     *float64
 	AverageDecimalPlaces *int
 	Status               *string
+	ClearSemester        bool
 }
 
 // SubjectService contiene las reglas de subjects (propiedad vía su malla).
@@ -201,7 +203,9 @@ func (s *SubjectService) Update(ctx context.Context, userID, id string, in Subje
 	} else if room != nil {
 		p.Room = room
 	}
-	if in.Semester != nil {
+	if in.ClearSemester {
+		p.ClearSemester = true
+	} else if in.Semester != nil {
 		p.Semester = in.Semester
 	}
 	if in.Credits != nil {
@@ -230,7 +234,8 @@ func (s *SubjectService) Update(ctx context.Context, userID, id string, in Subje
 	if p.Name == nil && p.Semester == nil && p.Credits == nil && p.TotalClasses == nil &&
 		p.MinAttendancePct == nil && p.AverageDecimalPlaces == nil && p.Status == nil &&
 		p.Code == nil && p.Professor == nil && p.Room == nil &&
-		!p.ClearCode && !p.ClearProfessor && !p.ClearRoom {
+		!p.ClearCode && !p.ClearProfessor && !p.ClearRoom && !p.ClearSemester &&
+		!p.ClearCredits && !p.ClearTotalClasses && !p.ClearAttendance {
 		return nil, NewServiceError(utils.ErrBadRequest)
 	}
 	out, err := s.repo.Update(ctx, id, strings.TrimSpace(userID), p)

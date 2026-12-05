@@ -8,6 +8,7 @@ import 'academic_api.dart';
 import 'academic_mappers.dart';
 import 'academic_models.dart';
 import 'attendance_screen.dart';
+import 'course_progress.dart';
 import 'course_windows.dart';
 import 'subject_name_field.dart';
 import '../notes/all_notes_screen.dart';
@@ -84,7 +85,8 @@ class _CoursesScreenState extends State<CoursesScreen> {
   bool _hasError = false;
 
   String _searchQuery = '';
-  String _statusFilter = 'Cursando'; // Todos | Cursando | Pendiente | Finalizado
+  String _statusFilter =
+      'Cursando'; // Todos | Cursando | Pendiente | Finalizado
 
   // Backend Academic: con sesión se listan/crean materias por API
   // (fan-out de horarios multi-día); sin sesión rige el mock local.
@@ -193,6 +195,10 @@ class _CoursesScreenState extends State<CoursesScreen> {
       'room': s.room ?? 'Por asignar',
       'requisite': 'REQ: —',
       'requisite_alert': false,
+      'content_done': s.contentDone,
+      'content_total': s.contentTotal,
+      'grades_count': s.gradesCount,
+      'graded_weight': s.gradedWeight,
       'progress': status == kSubjectApproved
           ? 100
           : (status == kSubjectPending ? 0 : 15),
@@ -255,6 +261,7 @@ class _CoursesScreenState extends State<CoursesScreen> {
           course: course,
           onRefresh: _refreshCourse,
           onEdit: _showEditCourseDialog,
+          onDelete: _deleteCourse,
         ),
       ),
     );
@@ -267,6 +274,19 @@ class _CoursesScreenState extends State<CoursesScreen> {
       if (course['id'] == id) return course;
     }
     return null;
+  }
+
+  /// Borra la materia en backend (si aplica) y del store local. La malla
+  /// escucha la marca de borrado para quitar el mismo ramo de su vista.
+  Future<void> _deleteCourse(Map<String, dynamic> course) async {
+    final id = course['id'] as String?;
+    if (id == null || id.isEmpty) {
+      throw AcademicApiException('El curso no tiene identificador.');
+    }
+    if (_backendMode) {
+      await _academicApi.deleteSubject(id);
+    }
+    CoursesService.instance.removeCourse(id, asDeletion: true);
   }
 
   Future<void> _showCreateCourseDialog() async {
@@ -465,9 +485,9 @@ class _CoursesScreenState extends State<CoursesScreen> {
     final text = (course['schedule'] as String?)?.trim() ?? '';
     if (text.isEmpty || text == 'Por definir') return const [];
     final room = _realRoom(course['room'] as String?);
-    return _splitScheduleEntries(text)
-        .map((label) => _ScheduleEntry(label: label, room: room))
-        .toList();
+    return _splitScheduleEntries(
+      text,
+    ).map((label) => _ScheduleEntry(label: label, room: room)).toList();
   }
 
   List<_ScheduleEntry> _scheduleEntriesFromSlots(
@@ -970,11 +990,7 @@ class _CoursesScreenState extends State<CoursesScreen> {
       ),
       child: Column(
         children: [
-          Icon(
-            Icons.search_off_rounded,
-            size: 36,
-            color: AppColors.muted,
-          ),
+          Icon(Icons.search_off_rounded, size: 36, color: AppColors.muted),
           const SizedBox(height: AppDimens.spaceSm),
           Text(
             'SIN RESULTADOS',
@@ -1150,11 +1166,13 @@ class CourseDetailScreen extends StatefulWidget {
     required this.course,
     required this.onRefresh,
     this.onEdit,
+    this.onDelete,
   });
 
   final Map<String, dynamic> course;
   final Future<Map<String, dynamic>?> Function(String id) onRefresh;
   final Future<void> Function(Map<String, dynamic> course)? onEdit;
+  final Future<void> Function(Map<String, dynamic> course)? onDelete;
 
   @override
   State<CourseDetailScreen> createState() => _CourseDetailScreenState();
@@ -1162,7 +1180,49 @@ class CourseDetailScreen extends StatefulWidget {
 
 class _CourseDetailScreenState extends State<CourseDetailScreen> {
   late Map<String, dynamic> _course = widget.course;
+  late CourseProgressSnapshot _progress = courseProgressFromLocal(
+    widget.course,
+  );
+  final AcademicApi _progressApi = AcademicApi();
   bool _refreshing = false;
+  bool _deleting = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _loadProgress();
+  }
+
+  @override
+  void dispose() {
+    _progressApi.dispose();
+    super.dispose();
+  }
+
+  Future<void> _loadProgress() async {
+    final id = _course['id'] as String?;
+    if (id == null || id.isEmpty) return;
+    try {
+      final contents = await _progressApi.listContents(id);
+      final grades = await _progressApi.listGrades(id);
+      if (!mounted) return;
+      final progress = courseProgressFromBackend(
+        contents: contents,
+        grades: grades,
+      );
+      setState(() => _progress = progress);
+      CoursesService.instance.updateCourse(id, {
+        'content_done': progress.contentDone,
+        'content_total': progress.contentTotal,
+        'grades_count': grades.length,
+        'graded_weight': progress.gradedWeight,
+      });
+    } on AcademicApiException {
+      // Sin sesión o backend se conserva el avance local del curso.
+    } catch (_) {
+      // Un fallo de red no debe romper el detalle.
+    }
+  }
 
   Future<void> _refresh() async {
     if (_refreshing) return;
@@ -1173,6 +1233,7 @@ class _CourseDetailScreenState extends State<CourseDetailScreen> {
       if (updated != null) _course = updated;
       _refreshing = false;
     });
+    await _loadProgress();
   }
 
   Future<void> _edit() async {
@@ -1183,11 +1244,54 @@ class _CourseDetailScreenState extends State<CourseDetailScreen> {
     await _refresh();
   }
 
+  Future<void> _delete() async {
+    final onDelete = widget.onDelete;
+    if (onDelete == null || _deleting) return;
+    final ok = await showNeobrutalistDialog<bool>(
+      context: context,
+      dialog: NeobrutalistDialog(
+        title: 'Eliminar curso',
+        content: Text(
+          '¿Estás seguro de que quieres eliminar este curso? También será '
+          'eliminado de tu malla.',
+          style: TextStyle(color: AppColors.text),
+        ),
+        cancelLabel: 'Cancelar',
+        confirmLabel: 'Eliminar',
+        confirmVariant: NeobrutalistButtonVariant.danger,
+        onConfirm: () => Navigator.of(context).pop(true),
+        closeOnConfirm: false,
+      ),
+    );
+    if (ok != true || !mounted) return;
+    setState(() => _deleting = true);
+    final messenger = ScaffoldMessenger.of(context);
+    try {
+      await onDelete(_course);
+      messenger.showSnackBar(
+        SnackBar(
+          content: Text('Curso eliminado'),
+          backgroundColor: AppColors.border,
+        ),
+      );
+      if (!mounted) return;
+      Navigator.of(context).pop();
+    } catch (e) {
+      if (!mounted) return;
+      setState(() => _deleting = false);
+      messenger.showSnackBar(
+        SnackBar(
+          content: Text('No se pudo eliminar el curso: $e'),
+          backgroundColor: AppColors.border,
+        ),
+      );
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     final course = _course;
     final name = (course['name'] as String?) ?? '';
-    final progress = (course['progress'] as int).clamp(0, 100);
     final isCompact = context.isCompact;
 
     return Scaffold(
@@ -1206,7 +1310,7 @@ class _CourseDetailScreenState extends State<CourseDetailScreen> {
             child: NeobrutalistIconButton(
               icon: Icons.refresh_rounded,
               tooltip: 'Actualizar',
-              onPressed: _refreshing ? null : _refresh,
+              onPressed: _refreshing || _deleting ? null : _refresh,
             ),
           ),
         ],
@@ -1304,16 +1408,36 @@ class _CourseDetailScreenState extends State<CourseDetailScreen> {
                           ],
                         ),
                         const SizedBox(height: AppDimens.spaceLg),
-                        _CourseProgress(progress: progress),
-                        if (widget.onEdit != null) ...[
+                        _CourseProgressBars(progress: _progress),
+                        if (widget.onEdit != null ||
+                            widget.onDelete != null) ...[
                           const SizedBox(height: AppDimens.spaceLg),
                           Align(
                             alignment: Alignment.centerLeft,
-                            child: NeobrutalistButton(
-                              label: 'Editar curso',
-                              icon: Icons.edit_rounded,
-                              variant: NeobrutalistButtonVariant.secondary,
-                              onPressed: _refreshing ? null : _edit,
+                            child: Wrap(
+                              spacing: AppDimens.spaceMd,
+                              runSpacing: AppDimens.spaceSm,
+                              children: [
+                                if (widget.onEdit != null)
+                                  NeobrutalistButton(
+                                    label: 'Editar curso',
+                                    icon: Icons.edit_rounded,
+                                    variant:
+                                        NeobrutalistButtonVariant.secondary,
+                                    onPressed: _refreshing || _deleting
+                                        ? null
+                                        : _edit,
+                                  ),
+                                if (widget.onDelete != null)
+                                  NeobrutalistButton(
+                                    label: 'Eliminar curso',
+                                    icon: Icons.delete_outline_rounded,
+                                    variant: NeobrutalistButtonVariant.danger,
+                                    onPressed: _refreshing || _deleting
+                                        ? null
+                                        : _delete,
+                                  ),
+                              ],
                             ),
                           ),
                         ],
@@ -1321,7 +1445,10 @@ class _CourseDetailScreenState extends State<CourseDetailScreen> {
                     ),
                   ),
                   const SizedBox(height: AppDimens.spaceLg),
-                  _CourseSections(course: course),
+                  _CourseSections(
+                    course: course,
+                    onSectionClosed: _loadProgress,
+                  ),
                 ],
               ),
             ),
@@ -1332,10 +1459,45 @@ class _CourseDetailScreenState extends State<CourseDetailScreen> {
   }
 }
 
-class _CourseProgress extends StatelessWidget {
-  const _CourseProgress({required this.progress});
+class _CoursePreviewProgress extends StatelessWidget {
+  const _CoursePreviewProgress({required this.progress});
 
-  final int progress;
+  final CourseProgressSnapshot progress;
+
+  @override
+  Widget build(BuildContext context) {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        if (progress.hasContent)
+          _CoursePreviewProgressBar(
+            label: 'CONTENIDO',
+            percent: progress.contentPercent,
+            color: AppColors.accentYellow,
+          ),
+        if (progress.hasContent && progress.hasGrades)
+          const SizedBox(height: AppDimens.spaceSm),
+        if (progress.hasGrades)
+          _CoursePreviewProgressBar(
+            label: 'NOTAS',
+            percent: progress.gradesPercent,
+            color: AppColors.accentBlueDeep,
+          ),
+      ],
+    );
+  }
+}
+
+class _CoursePreviewProgressBar extends StatelessWidget {
+  const _CoursePreviewProgressBar({
+    required this.label,
+    required this.percent,
+    required this.color,
+  });
+
+  final String label;
+  final int percent;
+  final Color color;
 
   @override
   Widget build(BuildContext context) {
@@ -1346,7 +1508,103 @@ class _CourseProgress extends StatelessWidget {
           mainAxisAlignment: MainAxisAlignment.spaceBetween,
           children: [
             Text(
-              'AVANCE DEL CURSO',
+              label,
+              style: TextStyle(
+                fontWeight: FontWeight.w900,
+                fontSize: 10,
+                letterSpacing: 0.6,
+                color: AppColors.mutedStrong,
+              ),
+            ),
+            Text(
+              '$percent%',
+              style: TextStyle(
+                fontWeight: FontWeight.w900,
+                fontSize: 11,
+                color: AppColors.text,
+              ),
+            ),
+          ],
+        ),
+        const SizedBox(height: AppDimens.spaceXs),
+        Container(
+          height: 8,
+          decoration: BoxDecoration(
+            color: AppColors.surfaceLow,
+            border: Border.all(
+              color: AppColors.outline,
+              width: AppDimens.borderWidth,
+            ),
+          ),
+          child: FractionallySizedBox(
+            alignment: Alignment.centerLeft,
+            widthFactor: percent / 100,
+            child: Container(color: color),
+          ),
+        ),
+      ],
+    );
+  }
+}
+
+class _CourseProgressBars extends StatelessWidget {
+  const _CourseProgressBars({required this.progress});
+
+  final CourseProgressSnapshot progress;
+
+  @override
+  Widget build(BuildContext context) {
+    if (!progress.hasContent && !progress.hasGrades) {
+      return const SizedBox.shrink();
+    }
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        if (progress.hasContent)
+          _CourseProgressBar(
+            label: 'AVANCE DE CONTENIDO',
+            percent: progress.contentPercent,
+            detail:
+                '${progress.contentDone} de ${progress.contentTotal} unidades completadas',
+            color: AppColors.accentYellow,
+          ),
+        if (progress.hasContent && progress.hasGrades)
+          const SizedBox(height: AppDimens.spaceLg),
+        if (progress.hasGrades)
+          _CourseProgressBar(
+            label: 'AVANCE DE NOTAS',
+            percent: progress.gradesPercent,
+            detail: 'Ponderación con nota guardada',
+            color: AppColors.accentBlueDeep,
+          ),
+      ],
+    );
+  }
+}
+
+class _CourseProgressBar extends StatelessWidget {
+  const _CourseProgressBar({
+    required this.label,
+    required this.percent,
+    required this.detail,
+    required this.color,
+  });
+
+  final String label;
+  final int percent;
+  final String detail;
+  final Color color;
+
+  @override
+  Widget build(BuildContext context) {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Row(
+          mainAxisAlignment: MainAxisAlignment.spaceBetween,
+          children: [
+            Text(
+              label,
               style: TextStyle(
                 fontWeight: FontWeight.w900,
                 fontSize: 11,
@@ -1355,7 +1613,7 @@ class _CourseProgress extends StatelessWidget {
               ),
             ),
             Text(
-              '$progress%',
+              '$percent%',
               style: TextStyle(
                 fontWeight: FontWeight.w900,
                 fontSize: 12,
@@ -1363,6 +1621,15 @@ class _CourseProgress extends StatelessWidget {
               ),
             ),
           ],
+        ),
+        const SizedBox(height: AppDimens.spaceXs),
+        Text(
+          detail,
+          style: TextStyle(
+            fontWeight: FontWeight.w700,
+            fontSize: 11,
+            color: AppColors.muted,
+          ),
         ),
         const SizedBox(height: AppDimens.spaceSm),
         Container(
@@ -1376,8 +1643,8 @@ class _CourseProgress extends StatelessWidget {
           ),
           child: FractionallySizedBox(
             alignment: Alignment.centerLeft,
-            widthFactor: progress / 100,
-            child: Container(color: AppColors.accentYellow),
+            widthFactor: percent / 100,
+            child: Container(color: color),
           ),
         ),
       ],
@@ -1386,9 +1653,10 @@ class _CourseProgress extends StatelessWidget {
 }
 
 class _CourseSections extends StatelessWidget {
-  const _CourseSections({required this.course});
+  const _CourseSections({required this.course, this.onSectionClosed});
 
   final Map<String, dynamic> course;
+  final Future<void> Function()? onSectionClosed;
 
   @override
   Widget build(BuildContext context) {
@@ -1483,9 +1751,12 @@ class _CourseSections extends StatelessWidget {
                         icon: action.icon,
                         variant: action.variant,
                         expand: true,
-                        onPressed: () => Navigator.of(context).push(
-                          MaterialPageRoute<void>(builder: action.builder),
-                        ),
+                        onPressed: () async {
+                          await Navigator.of(context).push(
+                            MaterialPageRoute<void>(builder: action.builder),
+                          );
+                          await onSectionClosed?.call();
+                        },
                       ),
                     ),
                   )
@@ -1511,7 +1782,7 @@ class _CourseCard extends StatelessWidget {
   Widget build(BuildContext context) {
     final status = course['status'] as String;
     final isAlert = course['requisite_alert'] == true;
-    final progress = (course['progress'] as int).clamp(0, 100);
+    final progress = courseProgressFromLocal(course);
     final professor = (course['professor'] as String?) ?? 'Sin profesor';
     final schedule = (course['schedule'] as String?) ?? 'Sin horario';
     final room = (course['room'] as String?) ?? 'Sin sala';
@@ -1564,47 +1835,10 @@ class _CourseCard extends StatelessWidget {
           _CourseMeta(icon: Icons.schedule_rounded, text: schedule),
           const SizedBox(height: AppDimens.spaceXs),
           _CourseMeta(icon: Icons.meeting_room_rounded, text: room),
-          const SizedBox(height: AppDimens.spaceMd),
-          Row(
-            mainAxisAlignment: MainAxisAlignment.spaceBetween,
-            children: [
-              Text(
-                'AVANCE',
-                style: TextStyle(
-                  fontWeight: FontWeight.w900,
-                  fontSize: 11,
-                  letterSpacing: 0.5,
-                  color: isAlert ? AppColors.errorDeep : AppColors.mutedStrong,
-                ),
-              ),
-              Text(
-                '$progress%',
-                style: TextStyle(
-                  fontWeight: FontWeight.w900,
-                  fontSize: 11,
-                  color: isAlert ? AppColors.errorDeep : AppColors.text,
-                ),
-              ),
-            ],
-          ),
-          const SizedBox(height: AppDimens.spaceXs),
-          Container(
-            height: 10,
-            decoration: BoxDecoration(
-              color: AppColors.surfaceLow,
-              border: Border.all(
-                color: AppColors.outline,
-                width: AppDimens.borderWidth,
-              ),
-            ),
-            child: FractionallySizedBox(
-              alignment: Alignment.centerLeft,
-              widthFactor: progress / 100,
-              child: Container(
-                color: isAlert ? AppColors.errorDeep : AppColors.accentYellow,
-              ),
-            ),
-          ),
+          if (progress.hasContent || progress.hasGrades) ...[
+            const SizedBox(height: AppDimens.spaceMd),
+            _CoursePreviewProgress(progress: progress),
+          ],
         ],
       ),
     );

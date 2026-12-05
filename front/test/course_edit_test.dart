@@ -72,6 +72,106 @@ void main() {
     );
   });
 
+  testWidgets('la tarjeta del listado muestra contenido y notas', (
+    tester,
+  ) async {
+    await pumpCourses(tester);
+
+    expect(find.text('CONTENIDO'), findsWidgets);
+    expect(find.text('NOTAS'), findsWidgets);
+  });
+
+  testWidgets('la tarjeta oculta contenido si el curso no tiene unidades', (
+    tester,
+  ) async {
+    for (final course in List.of(CoursesService.instance.courses)) {
+      CoursesService.instance.removeCourse(course['id'] as String);
+    }
+    CoursesService.instance.addCourse({
+      'id': 'sin-unidades',
+      'code': 'TST-100',
+      'name': 'Sin unidades',
+      'credits': 4,
+      'status': 'in_progress',
+      'professor': 'Por asignar',
+      'schedule': 'Por definir',
+      'room': 'Por asignar',
+      'requisite': 'REQ: —',
+      'requisite_alert': false,
+      'semester': 'Semestre 6',
+      'grades': [
+        {'weight': 0.3, 'score': 50},
+      ],
+    });
+
+    await pumpCourses(tester);
+
+    expect(find.text('CONTENIDO'), findsNothing);
+    expect(find.text('NOTAS'), findsOneWidget);
+  });
+
+  testWidgets('muestra avance de contenido y de notas por separado', (
+    tester,
+  ) async {
+    await pumpCourses(tester);
+    await openCourseDetail(tester);
+
+    expect(find.text('AVANCE DEL CURSO'), findsNothing);
+    expect(find.text('AVANCE DE CONTENIDO'), findsOneWidget);
+    expect(find.text('AVANCE DE NOTAS'), findsOneWidget);
+    expect(find.text('1 de 3 unidades completadas'), findsOneWidget);
+  });
+
+  testWidgets('Eliminar curso pide confirmación y lo quita del store', (
+    tester,
+  ) async {
+    await pumpCourses(tester);
+    await openCourseDetail(tester);
+
+    final delete = find.text('ELIMINAR CURSO');
+    await tester.ensureVisible(delete);
+    await tester.pumpAndSettle();
+    await tester.tap(delete);
+    await tester.pumpAndSettle();
+
+    expect(
+      find.text(
+        '¿Estás seguro de que quieres eliminar este curso? También será '
+        'eliminado de tu malla.',
+      ),
+      findsOneWidget,
+    );
+
+    await tester.tap(find.text('ELIMINAR'));
+    await tester.pumpAndSettle();
+
+    expect(find.text('CÁLCULO III'), findsNothing);
+    expect(
+      CoursesService.instance.courses.any((c) => c['id'] == 'calc-3'),
+      isFalse,
+    );
+  });
+
+  testWidgets('Cancelar el borrado conserva el curso', (tester) async {
+    await pumpCourses(tester);
+    await openCourseDetail(tester);
+
+    final delete = find.text('ELIMINAR CURSO');
+    await tester.ensureVisible(delete);
+    await tester.pumpAndSettle();
+    await tester.tap(delete);
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.text('CANCELAR'));
+    await tester.pumpAndSettle();
+
+    expect(find.text('CÁLCULO III'), findsOneWidget);
+    expect(
+      CoursesService.instance.courses.any((c) => c['id'] == 'calc-3'),
+      isTrue,
+    );
+  });
+
   testWidgets('Editar curso guarda cambios y refresca el detalle', (
     tester,
   ) async {

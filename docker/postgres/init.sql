@@ -349,6 +349,21 @@ INSERT INTO academic.subject_name_catalog (name) VALUES
     ('Señales y Sistemas'), ('Control Automático')
 ON CONFLICT (name) DO NOTHING;
 
+-- Eventos personales del calendario (Infacadem, migración 005).
+CREATE TABLE IF NOT EXISTS academic.calendar_events (
+    id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+    user_id uuid NOT NULL,
+    title varchar(200) NOT NULL,
+    event_type varchar(24) NOT NULL
+        CHECK (event_type IN ('delivery', 'exam', 'reminder', 'other')),
+    event_date date NOT NULL,
+    description text,
+    created_at timestamptz NOT NULL DEFAULT now(),
+    updated_at timestamptz NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS idx_calendar_events_user_date
+    ON academic.calendar_events (user_id, event_date);
+
 -- Preferencias de notificación académicas (5_4_4, migración 006). Sin fila =
 -- recordatorios de evaluaciones por correo activados.
 CREATE TABLE IF NOT EXISTS academic.notification_settings (

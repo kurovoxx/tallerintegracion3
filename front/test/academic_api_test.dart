@@ -96,6 +96,74 @@ void main() {
     expect(id, 's1');
   });
 
+  test(
+    'eventos personales lista desde fecha y crea, edita y elimina',
+    () async {
+      final today = DateTime(2026, 10, 12);
+      final events = <Map<String, dynamic>>[
+        {
+          'id': 'event-1',
+          'title': 'Entrega',
+          'type': 'delivery',
+          'event_date': '2026-10-12',
+          'description': 'Informe',
+        },
+      ];
+      final api = await apiWith(
+        MockClient((request) async {
+          if (request.method == 'GET') {
+            expect(request.url.servicePath, '/calendar-events');
+            expect(request.url.queryParameters['from'], '2026-10-12');
+            return http.Response(jsonEncode({'items': events}), 200);
+          }
+          if (request.method == 'POST') {
+            expect(request.url.servicePath, '/calendar-events');
+            final body = jsonDecode(request.body) as Map<String, dynamic>;
+            expect(body['event_date'], '2026-10-12');
+            expect(body['type'], 'delivery');
+            events.add({'id': 'event-2', ...body});
+            return http.Response(jsonEncode(events.last), 201);
+          }
+          if (request.method == 'PATCH') {
+            expect(request.url.servicePath, '/calendar-events/event-2');
+            final body = jsonDecode(request.body) as Map<String, dynamic>;
+            expect(body['description'], '');
+            return http.Response(
+              jsonEncode({'id': 'event-2', ...body, 'description': null}),
+              200,
+            );
+          }
+          expect(request.method, 'DELETE');
+          expect(request.url.servicePath, '/calendar-events/event-2');
+          return http.Response('', 204);
+        }),
+      );
+
+      final listed = await api.listCalendarEvents(from: today);
+      expect(listed.single.title, 'Entrega');
+
+      final created = await api.createCalendarEvent(
+        title: 'Control',
+        type: 'delivery',
+        eventDate: today,
+        description: 'Informe',
+      );
+      expect(created.id, 'event-2');
+
+      final updated = await api.patchCalendarEvent(
+        eventId: 'event-2',
+        title: 'Control final',
+        type: 'exam',
+        eventDate: today,
+        description: '',
+      );
+      expect(updated.title, 'Control final');
+      expect(updated.description, isNull);
+
+      await api.deleteCalendarEvent('event-2');
+    },
+  );
+
   test('fan-out: bloque de 2 días -> 1 GET + 2 POSTs', () async {
     final posts = <Map<String, dynamic>>[];
     final api = await apiWith(
@@ -120,6 +188,18 @@ void main() {
     expect(posts.map((p) => p['day_of_week']), [1, 3]);
     expect(posts.first['start_time'], '10:00');
     expect(posts.map((p) => p['room']), ['Lab-3', 'Lab-3']);
+  });
+
+  test('deleteSubject hace DELETE y acepta 204', () async {
+    final api = await apiWith(
+      MockClient((request) async {
+        expect(request.method, 'DELETE');
+        expect(request.url.servicePath, '/subjects/s1');
+        expect(request.headers['Authorization'], 'Bearer jwt-test');
+        return http.Response('', 204);
+      }),
+    );
+    await api.deleteSubject('s1');
   });
 
   test('deleteSchedule hace DELETE y acepta 204', () async {

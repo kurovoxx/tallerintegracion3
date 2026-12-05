@@ -130,6 +130,44 @@ void main() {
     expect(checked, isTrue);
   });
 
+  test(
+    'listMeetings envía from UTC cuando se solicita un día completo',
+    () async {
+      SessionManager.saveSession('jwt-test', {'id': 'u'});
+      addTearDown(SessionManager.clear);
+      const gid = '11111111-1111-1111-1111-111111111111';
+      final from = DateTime(2026, 9, 30);
+      final service = SocialService(
+        client: MockClient((request) async {
+          expect(request.method, 'GET');
+          expect(request.url.servicePath, '/groups/$gid/meetings');
+          expect(
+            request.url.queryParameters['from'],
+            from.toUtc().toIso8601String(),
+          );
+          return http.Response(
+            jsonEncode({
+              'data': [
+                {
+                  'id': 'm1',
+                  'title': 'Daily',
+                  'scheduled_at': '2026-09-30T09:00:00Z',
+                },
+              ],
+            }),
+            200,
+            headers: {'content-type': 'application/json'},
+          );
+        }),
+      );
+      addTearDown(service.dispose);
+
+      final meetings = await service.listMeetings(gid, from: from);
+      expect(meetings, hasLength(1));
+      expect(meetings.single.title, 'Daily');
+    },
+  );
+
   test('getGroup parsea contrato real GET /groups/:id', () async {
     SessionManager.saveSession('jwt-test', {'id': 'u'});
     addTearDown(SessionManager.clear);

@@ -185,6 +185,12 @@ func TestHandler_FlujoCompleto(t *testing.T) {
 	if w := f.do(t, "PATCH", "/subjects/"+subID, `{"credits":10}`, tok); w.Code != 200 || !strings.Contains(w.Body.String(), "10") {
 		t.Fatalf("patch subject: %d %s", w.Code, w.Body.String())
 	}
+	if w := f.do(t, "PATCH", "/subjects/"+subID, `{"semester":6}`, tok); w.Code != 200 || !strings.Contains(w.Body.String(), `"semester":6`) {
+		t.Fatalf("patch semester: %d %s", w.Code, w.Body.String())
+	}
+	if w := f.do(t, "PATCH", "/subjects/"+subID, `{"clear_semester":true}`, tok); w.Code != 200 || !strings.Contains(w.Body.String(), `"semester":null`) {
+		t.Fatalf("patch clear_semester: %d %s", w.Code, w.Body.String())
+	}
 
 	w = f.do(t, "POST", "/subjects/"+subID+"/schedules", `{"day_of_week":2,"start_time":"10:00","end_time":"11:30"}`, tok)
 	if w.Code != 201 {

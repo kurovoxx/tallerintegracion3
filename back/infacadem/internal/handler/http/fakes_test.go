@@ -198,7 +198,9 @@ func (f *fakeSubjects) Update(_ context.Context, id, userID string, p repository
 	} else if p.Room != nil {
 		s.Room = p.Room
 	}
-	if p.Semester != nil {
+	if p.ClearSemester {
+		s.Semester = nil
+	} else if p.Semester != nil {
 		s.Semester = p.Semester
 	}
 	if p.Credits != nil {

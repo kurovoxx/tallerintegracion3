@@ -304,6 +304,22 @@ class AcademicApi {
     }
   }
 
+  // DELETE /subjects/:id -> 204 (horarios y demás hijos caen por cascada).
+  // La materia también desaparece de la malla: es la misma fila de academic.
+  Future<void> deleteSubject(String subjectId) async {
+    final res = await AuthedHttp.run(
+      () => _client
+          .delete(
+            Uri.parse('$_baseUrl/subjects/$subjectId'),
+            headers: _headers(),
+          )
+          .timeout(const Duration(seconds: 10)),
+    );
+    if (res.statusCode != 204) {
+      throw _toError(res, 'No se pudo eliminar la materia.');
+    }
+  }
+
   // GET /subjects/:id/schedules -> horarios de la materia.
   Future<List<AcademicScheduleSlot>> listSchedules(String subjectId) async {
     final res = await AuthedHttp.run(
@@ -357,6 +373,100 @@ class AcademicApi {
     );
     if (res.statusCode != 204) {
       throw _toError(res, 'No se pudo eliminar el horario.');
+    }
+  }
+
+  // GET /calendar-events?from=YYYY-MM-DD -> solo eventos personales propios.
+  Future<List<AcademicCalendarEvent>> listCalendarEvents({
+    DateTime? from,
+  }) async {
+    final uri = Uri.parse('$_baseUrl/calendar-events').replace(
+      queryParameters: from == null
+          ? null
+          : <String, String>{'from': formatIsoDate(from)},
+    );
+    final res = await AuthedHttp.run(
+      () => _client
+          .get(uri, headers: _headers())
+          .timeout(const Duration(seconds: 10)),
+    );
+    return _items(
+      res,
+      'No se pudieron cargar tus eventos personales.',
+    ).map(AcademicCalendarEvent.fromJson).toList();
+  }
+
+  // POST /calendar-events -> 201 evento personal creado.
+  Future<AcademicCalendarEvent> createCalendarEvent({
+    required String title,
+    required String type,
+    required DateTime eventDate,
+    String? description,
+  }) async {
+    final res = await AuthedHttp.run(
+      () => _client
+          .post(
+            Uri.parse('$_baseUrl/calendar-events'),
+            headers: _headers(json: true),
+            body: jsonEncode(<String, dynamic>{
+              'title': title.trim(),
+              'type': type,
+              'event_date': formatIsoDate(eventDate),
+              if (description != null) 'description': description.trim(),
+            }),
+          )
+          .timeout(const Duration(seconds: 10)),
+    );
+    if (res.statusCode != 201) {
+      throw _toError(res, 'No se pudo crear el evento.');
+    }
+    return AcademicCalendarEvent.fromJson(
+      Map<String, dynamic>.from(jsonDecode(utf8.decode(res.bodyBytes)) as Map),
+    );
+  }
+
+  // PATCH /calendar-events/:id -> actualiza campos; "" limpia descripción.
+  Future<AcademicCalendarEvent> patchCalendarEvent({
+    required String eventId,
+    required String title,
+    required String type,
+    required DateTime eventDate,
+    required String description,
+  }) async {
+    final res = await AuthedHttp.run(
+      () => _client
+          .patch(
+            Uri.parse('$_baseUrl/calendar-events/$eventId'),
+            headers: _headers(json: true),
+            body: jsonEncode(<String, dynamic>{
+              'title': title.trim(),
+              'type': type,
+              'event_date': formatIsoDate(eventDate),
+              'description': description.trim(),
+            }),
+          )
+          .timeout(const Duration(seconds: 10)),
+    );
+    if (res.statusCode != 200) {
+      throw _toError(res, 'No se pudo actualizar el evento.');
+    }
+    return AcademicCalendarEvent.fromJson(
+      Map<String, dynamic>.from(jsonDecode(utf8.decode(res.bodyBytes)) as Map),
+    );
+  }
+
+  // DELETE /calendar-events/:id -> 204.
+  Future<void> deleteCalendarEvent(String eventId) async {
+    final res = await AuthedHttp.run(
+      () => _client
+          .delete(
+            Uri.parse('$_baseUrl/calendar-events/$eventId'),
+            headers: _headers(),
+          )
+          .timeout(const Duration(seconds: 10)),
+    );
+    if (res.statusCode != 204) {
+      throw _toError(res, 'No se pudo eliminar el evento.');
     }
   }
 
