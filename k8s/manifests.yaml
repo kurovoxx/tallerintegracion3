@@ -185,6 +185,9 @@ spec:
     metadata:
       labels: {app: infacadem}
     spec:
+      # Apagado ordenado: hasta 20s esperando un envío de recordatorio en
+      # curso + hasta 10s de HTTP/gRPC (cmd/server/main.go).
+      terminationGracePeriodSeconds: 40
       imagePullSecrets: [{name: ghcr-cred}]
       containers:
         - name: infacadem
@@ -198,8 +201,12 @@ spec:
             - {name: PORT, value: "8081"}
             - {name: GRPC_PORT, value: "9081"}
             # Recordatorios de evaluaciones (5_4_4): SMTP_* e INTERNAL_API_KEY
-            # llegan por envFrom ti3-secrets, igual que en auth.
+            # llegan por envFrom ti3-secrets (ver k8s/create-secrets.sh), igual
+            # que en auth. El envío real se activa explícitamente acá; horas
+            # en America/Santiago (por defecto 9/20/22).
             - {name: IDENTITY_GRPC_ADDR, value: "auth:9080"}
+            - {name: EVALUATION_REMINDERS_ENABLED, value: "true"}
+            - {name: EVALUATION_REMINDER_SHUTDOWN_TIMEOUT, value: "20s"}
           readinessProbe:
             httpGet:
               path: /health
