@@ -14,30 +14,56 @@ import (
 
 const reminderUser = "11111111-1111-4111-8111-111111111111"
 
-// memReminderStore simula la tabla de deliveries: claim por orden de
-// llegada, fencing por attempts en Finish.
+// planCall registra una llamada a PlanRun.
+type planCall struct{ sendDate, tomorrow, slot string }
+
+// memReminderStore simula la BD: corridas una sola vez por (día, slot),
+// claim por orden de llegada, fencing por attempts en Finish.
 type memReminderStore struct {
-	plannedDates []string
+	plans        []planCall
+	runsDone     map[string]bool
+	plannedDates []string // `tomorrow` de cada corrida main ejecutada
 	planErr      error
+	closeToday   []string // `today` recibido por CloseStale
 	queue        []*model.ReminderDelivery
 	items        map[string][]model.ReminderItem
-	itemsErr     error
 	finished     map[string]model.ReminderOutcome
 	finishLost   bool
 }
 
 func newMemReminderStore() *memReminderStore {
-	return &memReminderStore{items: map[string][]model.ReminderItem{}, finished: map[string]model.ReminderOutcome{}}
+	return &memReminderStore{
+		runsDone: map[string]bool{},
+		items:    map[string][]model.ReminderItem{},
+		finished: map[string]model.ReminderOutcome{},
+	}
 }
 
-func (m *memReminderStore) add(id, date string, attempts int, items ...model.ReminderItem) {
-	m.queue = append(m.queue, &model.ReminderDelivery{ID: id, UserID: reminderUser, EvaluationDate: date, Attempts: attempts})
+// add encola una delivery del día sendDate con sus ítems.
+func (m *memReminderStore) add(id, sendDate string, attempts int, items ...model.ReminderItem) {
+	m.queue = append(m.queue, &model.ReminderDelivery{ID: id, UserID: reminderUser, SendDate: sendDate, Slot: model.ReminderSlotMain, Attempts: attempts})
 	m.items[id] = items
 }
 
-func (m *memReminderStore) PlanDay(_ context.Context, date string, _ time.Time) (int64, error) {
-	m.plannedDates = append(m.plannedDates, date)
-	return 0, m.planErr
+func (m *memReminderStore) PlanRun(_ context.Context, sendDate, tomorrow, slot string, _ time.Time) (model.ReminderPlan, error) {
+	if m.planErr != nil {
+		return model.ReminderPlan{}, m.planErr
+	}
+	m.plans = append(m.plans, planCall{sendDate, tomorrow, slot})
+	key := sendDate + "|" + slot
+	if m.runsDone[key] {
+		return model.ReminderPlan{}, nil
+	}
+	m.runsDone[key] = true
+	if slot == model.ReminderSlotMain {
+		m.plannedDates = append(m.plannedDates, tomorrow)
+	}
+	return model.ReminderPlan{Created: true}, nil
+}
+
+func (m *memReminderStore) CloseStale(_ context.Context, today string, _ time.Time) (int64, error) {
+	m.closeToday = append(m.closeToday, today)
+	return 0, nil
 }
 
 func (m *memReminderStore) ClaimNext(context.Context, time.Time, time.Duration) (*model.ReminderDelivery, error) {
@@ -51,7 +77,7 @@ func (m *memReminderStore) ClaimNext(context.Context, time.Time, time.Duration) 
 }
 
 func (m *memReminderStore) ListValidItems(_ context.Context, id string) ([]model.ReminderItem, error) {
-	return m.items[id], m.itemsErr
+	return m.items[id], nil
 }
 
 func (m *memReminderStore) Finish(_ context.Context, d model.ReminderDelivery, out model.ReminderOutcome) (bool, error) {
@@ -116,8 +142,15 @@ func verified() *memRecipients {
 	}}
 }
 
+// prueba es una evaluación de mañana; hoyItem, una de hoy.
 func prueba(subject, name string) model.ReminderItem {
-	return model.ReminderItem{GradeID: name, Name: name, SubjectName: subject, Weight: 0.3}
+	return model.ReminderItem{GradeID: name, Name: name, SubjectName: subject, Weight: 0.3, Kind: model.ReminderKindTomorrow}
+}
+
+func hoyItem(subject, name string) model.ReminderItem {
+	it := prueba(subject, name)
+	it.Kind = model.ReminderKindToday
+	return it
 }
 
 // santiago devuelve un instante en hora de Chile (diciembre: UTC-3).
@@ -131,34 +164,91 @@ func santiago(t *testing.T, value string) time.Time {
 }
 
 func newReminderSvc(store *memReminderStore, settings memSettings, rec *memRecipients, mailer *memMailer) *EvaluationReminderService {
-	return NewEvaluationReminderService(store, settings, rec, mailer, EvaluationReminderConfig{SendHour: 9})
+	return NewEvaluationReminderService(store, settings, rec, mailer, EvaluationReminderConfig{})
 }
 
-func TestReminder_PlanificaSoloDesdeLas9DeChile(t *testing.T) {
+func TestReminder_PlanificaSoloDentroDeLaVentana(t *testing.T) {
 	store := newMemReminderStore()
 	svc := newReminderSvc(store, memSettings{enabled: true}, verified(), &memMailer{})
-	if _, err := svc.RunOnce(context.Background(), santiago(t, "2026-12-04 08:59")); err != nil {
-		t.Fatal(err)
+	run := func(at string) {
+		t.Helper()
+		if _, err := svc.RunOnce(context.Background(), santiago(t, at)); err != nil {
+			t.Fatal(err)
+		}
 	}
-	if len(store.plannedDates) != 0 {
-		t.Fatalf("antes de las 09:00 no se planifica: %v", store.plannedDates)
+	run("2026-12-04 08:59") // antes de la ventana: nada
+	if len(store.plans) != 0 {
+		t.Fatalf("antes de las 09:00 no se planifica: %v", store.plans)
 	}
-	// 09:00 de Chile son las 12:00 UTC: el día siguiente es el 5 local.
+	// 09:00 de Chile son las 12:00 UTC.
 	if _, err := svc.RunOnce(context.Background(), santiago(t, "2026-12-04 09:00").UTC()); err != nil {
 		t.Fatal(err)
 	}
-	// 23:30 de Chile ya es el día 5 en UTC: igual planifica el 5.
-	if _, err := svc.RunOnce(context.Background(), santiago(t, "2026-12-04 23:30").UTC()); err != nil {
+	run("2026-12-04 15:00") // main ya hecha y aún no es hora de la extra
+	run("2026-12-04 20:00") // extra
+	run("2026-12-04 21:59") // ambas hechas: no se repiten
+	run("2026-12-04 22:00") // corte: ni siquiera consulta corridas
+	run("2026-12-04 23:50")
+	want := []planCall{
+		{"2026-12-04", "2026-12-05", model.ReminderSlotMain},
+		{"2026-12-04", "2026-12-05", model.ReminderSlotMain},
+		{"2026-12-04", "2026-12-05", model.ReminderSlotMain},
+		{"2026-12-04", "2026-12-05", model.ReminderSlotExtra},
+		{"2026-12-04", "2026-12-05", model.ReminderSlotMain},
+		{"2026-12-04", "2026-12-05", model.ReminderSlotExtra},
+	}
+	if len(store.plans) != len(want) {
+		t.Fatalf("llamadas a PlanRun: %v", store.plans)
+	}
+	for i := range want {
+		if store.plans[i] != want[i] {
+			t.Fatalf("llamada %d = %v, want %v (todas: %v)", i, store.plans[i], want[i], store.plans)
+		}
+	}
+	// CloseStale corre en todas las pasadas, también fuera de la ventana.
+	if len(store.closeToday) != 7 {
+		t.Fatalf("CloseStale debe correr en cada pasada: %v", store.closeToday)
+	}
+}
+
+// Si el servicio vuelve tarde (20:30) sin haber hecho la main, la extra no
+// sale en la misma pasada: primero la main, la extra en la siguiente.
+func TestReminder_ExtraNuncaEnLaMismaPasadaQueLaMain(t *testing.T) {
+	store := newMemReminderStore()
+	svc := newReminderSvc(store, memSettings{enabled: true}, verified(), &memMailer{})
+	if _, err := svc.RunOnce(context.Background(), santiago(t, "2026-12-04 20:30")); err != nil {
 		t.Fatal(err)
 	}
-	if strings.Join(store.plannedDates, ",") != "2026-12-05,2026-12-05" {
-		t.Fatalf("debe planificar el día siguiente en hora de Chile: %v", store.plannedDates)
+	if len(store.plans) != 1 || store.plans[0].slot != model.ReminderSlotMain {
+		t.Fatalf("primera pasada tardía: solo main, got %v", store.plans)
+	}
+	if _, err := svc.RunOnce(context.Background(), santiago(t, "2026-12-04 20:35")); err != nil {
+		t.Fatal(err)
+	}
+	if len(store.plans) != 3 || store.plans[2].slot != model.ReminderSlotExtra {
+		t.Fatalf("segunda pasada: extra, got %v", store.plans)
+	}
+}
+
+func TestReminder_HorarioInvalidoUsaElPorDefecto(t *testing.T) {
+	cfg := EvaluationReminderConfig{SendHour: 21, SecondHour: 20, CutoffHour: 22}.withDefaults()
+	if cfg.SendHour != 9 || cfg.SecondHour != 20 || cfg.CutoffHour != 22 {
+		t.Fatalf("horario inválido debe volver a 9/20/22: %+v", cfg)
+	}
+	cfg = EvaluationReminderConfig{SendHour: 8, SecondHour: 18, CutoffHour: 21}.withDefaults()
+	if cfg.SendHour != 8 || cfg.SecondHour != 18 || cfg.CutoffHour != 21 {
+		t.Fatalf("horario válido se respeta: %+v", cfg)
+	}
+	for _, h := range [][3]int{{0, 20, 22}, {9, 9, 22}, {9, 22, 22}, {9, 20, 25}} {
+		if ValidReminderHours(h[0], h[1], h[2]) {
+			t.Fatalf("%v no es válido", h)
+		}
 	}
 }
 
 func TestReminder_EnviaUnResumenPorDelivery(t *testing.T) {
 	store := newMemReminderStore()
-	store.add("d1", "2026-12-05", 0, prueba("Cálculo II", "Prueba 1"), prueba("Física", "Control 2"))
+	store.add("d1", "2026-12-04", 0, prueba("Cálculo II", "Prueba 1"), prueba("Física", "Control 2"))
 	mailer := &memMailer{}
 	svc := newReminderSvc(store, memSettings{enabled: true}, verified(), mailer)
 	stats, err := svc.RunOnce(context.Background(), santiago(t, "2026-12-04 09:05"))
@@ -177,8 +267,8 @@ func TestReminder_EnviaUnResumenPorDelivery(t *testing.T) {
 		!strings.Contains(msg.Text, "Cálculo II: Prueba 1 (30 %)") {
 		t.Fatalf("contenido inesperado:\n%s\n%s", msg.Subject, msg.Text)
 	}
-	if store.finished["d1"].Status != model.ReminderSent {
-		t.Fatalf("debe quedar sent: %+v", store.finished["d1"])
+	if got := store.finished["d1"]; got.Status != model.ReminderSent || strings.Join(got.NotifiedGradeIDs, ",") != "Prueba 1,Control 2" {
+		t.Fatalf("debe quedar sent con ambas evaluaciones notificadas: %+v", got)
 	}
 }
 
@@ -191,16 +281,16 @@ func TestReminder_EstadosFinalesSinEnvio(t *testing.T) {
 		items    []model.ReminderItem
 		reason   string
 	}{
-		{"preferencia desactivada", "2026-12-05", memSettings{enabled: false}, verified(), []model.ReminderItem{prueba("A", "P1")}, model.ReminderReasonDisabled},
-		{"sin evaluaciones vigentes", "2026-12-05", memSettings{enabled: true}, verified(), nil, model.ReminderReasonNoEvaluations},
-		{"correo sin verificar", "2026-12-05", memSettings{enabled: true}, &memRecipients{users: map[string]identity.Recipient{
+		{"preferencia desactivada", "2026-12-04", memSettings{enabled: false}, verified(), []model.ReminderItem{prueba("A", "P1")}, model.ReminderReasonDisabled},
+		{"sin evaluaciones vigentes", "2026-12-04", memSettings{enabled: true}, verified(), nil, model.ReminderReasonNoEvaluations},
+		{"correo sin verificar", "2026-12-04", memSettings{enabled: true}, &memRecipients{users: map[string]identity.Recipient{
 			reminderUser: {UserID: reminderUser, Email: "ana@example.com"},
 		}}, []model.ReminderItem{prueba("A", "P1")}, model.ReminderReasonUnverified},
-		{"usuario eliminado", "2026-12-05", memSettings{enabled: true}, &memRecipients{}, []model.ReminderItem{prueba("A", "P1")}, model.ReminderReasonUserNotFound},
-		{"sin correo", "2026-12-05", memSettings{enabled: true}, &memRecipients{users: map[string]identity.Recipient{
+		{"usuario eliminado", "2026-12-04", memSettings{enabled: true}, &memRecipients{}, []model.ReminderItem{prueba("A", "P1")}, model.ReminderReasonUserNotFound},
+		{"sin correo", "2026-12-04", memSettings{enabled: true}, &memRecipients{users: map[string]identity.Recipient{
 			reminderUser: {UserID: reminderUser, EmailVerified: true},
 		}}, []model.ReminderItem{prueba("A", "P1")}, model.ReminderReasonNoEmail},
-		{"fecha ya llegó", "2026-12-04", memSettings{enabled: true}, verified(), []model.ReminderItem{prueba("A", "P1")}, model.ReminderReasonExpired},
+		{"entrega de otro día", "2026-12-03", memSettings{enabled: true}, verified(), []model.ReminderItem{prueba("A", "P1")}, model.ReminderReasonWindowClosed},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -223,7 +313,7 @@ func TestReminder_ReintentosConBackoffYAgotamiento(t *testing.T) {
 	now := santiago(t, "2026-12-04 10:00")
 	for attempts, wantWait := range map[int]time.Duration{0: 5 * time.Minute, 1: 10 * time.Minute, 2: 20 * time.Minute, 3: 40 * time.Minute} {
 		store := newMemReminderStore()
-		store.add("d1", "2026-12-05", attempts, prueba("A", "P1"))
+		store.add("d1", "2026-12-04", attempts, prueba("A", "P1"))
 		rec := &memRecipients{err: errors.New("auth caído")}
 		if _, err := newReminderSvc(store, memSettings{enabled: true}, rec, &memMailer{}).RunOnce(context.Background(), now); err != nil {
 			t.Fatal(err)
@@ -235,7 +325,7 @@ func TestReminder_ReintentosConBackoffYAgotamiento(t *testing.T) {
 	}
 	// Quinto intento fallido: failed con el motivo.
 	store := newMemReminderStore()
-	store.add("d1", "2026-12-05", 4, prueba("A", "P1"))
+	store.add("d1", "2026-12-04", 4, prueba("A", "P1"))
 	mailer := &memMailer{err: &mail.SMTPError{Stage: "dial"}}
 	if _, err := newReminderSvc(store, memSettings{enabled: true}, verified(), mailer).RunOnce(context.Background(), now); err != nil {
 		t.Fatal(err)
@@ -245,7 +335,7 @@ func TestReminder_ReintentosConBackoffYAgotamiento(t *testing.T) {
 	}
 	// Retomada tras una caída en el último intento (attempts ya > máximo).
 	store = newMemReminderStore()
-	store.add("d1", "2026-12-05", 5, prueba("A", "P1"))
+	store.add("d1", "2026-12-04", 5, prueba("A", "P1"))
 	mailer = &memMailer{}
 	if _, err := newReminderSvc(store, memSettings{enabled: true}, verified(), mailer).RunOnce(context.Background(), now); err != nil {
 		t.Fatal(err)
@@ -257,7 +347,7 @@ func TestReminder_ReintentosConBackoffYAgotamiento(t *testing.T) {
 
 func TestReminder_RechazoPermanenteNoReintenta(t *testing.T) {
 	store := newMemReminderStore()
-	store.add("d1", "2026-12-05", 0, prueba("A", "P1"))
+	store.add("d1", "2026-12-04", 0, prueba("A", "P1"))
 	mailer := &memMailer{err: &mail.SMTPError{Stage: "rcpt", Code: 550}}
 	stats, err := newReminderSvc(store, memSettings{enabled: true}, verified(), mailer).RunOnce(context.Background(), santiago(t, "2026-12-04 10:00"))
 	if err != nil || stats.Failed != 1 {
@@ -271,7 +361,7 @@ func TestReminder_RechazoPermanenteNoReintenta(t *testing.T) {
 func TestReminder_DeliveryRetomadaPorOtroWorker(t *testing.T) {
 	store := newMemReminderStore()
 	store.finishLost = true
-	store.add("d1", "2026-12-05", 0, prueba("A", "P1"))
+	store.add("d1", "2026-12-04", 0, prueba("A", "P1"))
 	stats, err := newReminderSvc(store, memSettings{enabled: true}, verified(), &memMailer{}).RunOnce(context.Background(), santiago(t, "2026-12-04 10:00"))
 	if err != nil || stats.Lost != 1 || stats.Sent != 0 {
 		t.Fatalf("stats=%+v err=%v", stats, err)
@@ -288,20 +378,62 @@ func TestReminder_ErrorDePlanificacionSeInforma(t *testing.T) {
 
 func TestBuildReminderEmail_EscapaYFormatea(t *testing.T) {
 	parent := "Laboratorios"
-	email := BuildReminderEmail("2026-12-07", []model.ReminderItem{
-		{Name: "<script>alert(1)</script>", SubjectName: "Redes & Datos", Weight: 0.125},
-		{Name: "Lab 3", SubjectName: "Química", ParentName: &parent, IsFinalExam: true},
+	email, err := BuildReminderEmail("2026-12-06", []model.ReminderItem{
+		{Name: "<script>alert(1)</script>", SubjectName: "Redes & Datos", Weight: 0.125, Kind: model.ReminderKindTomorrow},
+		{Name: "Lab 3", SubjectName: "Química", ParentName: &parent, IsFinalExam: true, Kind: model.ReminderKindTomorrow},
 	})
+	if err != nil {
+		t.Fatal(err)
+	}
 	if strings.Contains(email.HTML, "<script>") || !strings.Contains(email.HTML, "Redes &amp; Datos") {
 		t.Fatalf("el HTML debe escapar datos del usuario:\n%s", email.HTML)
 	}
-	for _, want := range []string{"lunes 7 de diciembre", "(12,5 %)", "Laboratorios › Lab 3 (examen final)"} {
+	for _, want := range []string{"Mañana, lunes 7 de diciembre:", "(12,5 %)", "Laboratorios › Lab 3 (examen final)"} {
 		if !strings.Contains(email.Text, want) {
 			t.Fatalf("falta %q en:\n%s", want, email.Text)
 		}
 	}
-	single := BuildReminderEmail("2026-12-07", []model.ReminderItem{{Name: "P1", SubjectName: "A"}})
-	if single.Subject != "Recordatorio: mañana tienes 1 evaluación" || !strings.Contains(single.Text, "tienes esta evaluación:") {
-		t.Fatalf("singular: %q / %q", single.Subject, single.Text)
+	if email.Subject != "Recordatorio: mañana tienes 2 evaluaciones" || strings.Contains(email.Text, "Hoy") {
+		t.Fatalf("solo mañana: %q\n%s", email.Subject, email.Text)
+	}
+	single, _ := BuildReminderEmail("2026-12-06", []model.ReminderItem{{Name: "P1", SubjectName: "A", Kind: model.ReminderKindTomorrow}})
+	if single.Subject != "Recordatorio: mañana tienes 1 evaluación" {
+		t.Fatalf("singular: %q", single.Subject)
+	}
+}
+
+// Una evaluación de hoy (agregada después del corte de ayer) se anuncia como
+// "Hoy" con la fecha del día, nunca con el formato de "mañana".
+func TestBuildReminderEmail_HoyYManana(t *testing.T) {
+	onlyToday, err := BuildReminderEmail("2026-12-06", []model.ReminderItem{{Name: "Quiz", SubjectName: "Física", Kind: model.ReminderKindToday}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if onlyToday.Subject != "Recordatorio: hoy tienes 1 evaluación" ||
+		!strings.Contains(onlyToday.Text, "Hoy, domingo 6 de diciembre:") ||
+		strings.Contains(strings.ToLower(onlyToday.Text+onlyToday.Subject+onlyToday.HTML), "mañana") {
+		t.Fatalf("solo hoy no debe mencionar mañana: %q\n%s", onlyToday.Subject, onlyToday.Text)
+	}
+	both, err := BuildReminderEmail("2026-12-31", []model.ReminderItem{
+		{Name: "Certamen", SubjectName: "Cálculo", Kind: model.ReminderKindTomorrow},
+		{Name: "Quiz", SubjectName: "Física", Kind: model.ReminderKindToday},
+		{Name: "Control", SubjectName: "Química", Kind: model.ReminderKindToday},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if both.Subject != "Recordatorio: tienes 2 evaluaciones hoy y 1 evaluación mañana" {
+		t.Fatalf("asunto mixto: %q", both.Subject)
+	}
+	hoy := strings.Index(both.Text, "Hoy, jueves 31 de diciembre:")
+	man := strings.Index(both.Text, "Mañana, viernes 1 de enero:")
+	if hoy < 0 || man < 0 || hoy > man || strings.Index(both.Text, "Quiz") > man || strings.Index(both.Text, "Certamen") < man {
+		t.Fatalf("secciones hoy (primero) y mañana (cambio de año):\n%s", both.Text)
+	}
+	if _, err := BuildReminderEmail("2026-12-06", []model.ReminderItem{{Name: "X", SubjectName: "Y", Kind: "ayer"}}); err == nil {
+		t.Fatal("tipo desconocido debe fallar")
+	}
+	if _, err := BuildReminderEmail("2026-12-06", nil); err == nil {
+		t.Fatal("sin evaluaciones debe fallar")
 	}
 }

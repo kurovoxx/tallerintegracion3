@@ -14,7 +14,8 @@ import (
 
 // EvaluationReminderStore es lo que el worker necesita de la BD.
 type EvaluationReminderStore interface {
-	PlanDay(ctx context.Context, evaluationDate string, now time.Time) (int64, error)
+	PlanRun(ctx context.Context, sendDate, tomorrow, slot string, now time.Time) (model.ReminderPlan, error)
+	CloseStale(ctx context.Context, today string, now time.Time) (int64, error)
 	ClaimNext(ctx context.Context, now time.Time, lease time.Duration) (*model.ReminderDelivery, error)
 	ListValidItems(ctx context.Context, deliveryID string) ([]model.ReminderItem, error)
 	Finish(ctx context.Context, d model.ReminderDelivery, out model.ReminderOutcome) (bool, error)
@@ -31,11 +32,21 @@ type ReminderMailer interface {
 	FromDomain() string
 }
 
+// Horario por defecto (hora local de Location): resumen principal desde las
+// 09:00, resumen adicional desde las 20:00 y nada a partir de las 22:00.
+const (
+	DefaultReminderSendHour   = 9
+	DefaultReminderSecondHour = 20
+	DefaultReminderCutoffHour = 22
+)
+
 // EvaluationReminderConfig parametriza el worker. Ceros = valores por
 // defecto (ver withDefaults).
 type EvaluationReminderConfig struct {
-	Location    *time.Location // zona de "día anterior" y hora de envío
-	SendHour    int            // desde esta hora local se planifica (main usa 9)
+	Location    *time.Location // zona de las fechas civiles y del horario (America/Santiago)
+	SendHour    int            // corrida main desde esta hora local (9)
+	SecondHour  int            // corrida extra desde esta hora local (20)
+	CutoffHour  int            // nada se envía desde esta hora local (22)
 	Lease       time.Duration  // tiempo máximo en processing (5 min)
 	MaxAttempts int            // intentos antes de failed (5)
 	BaseBackoff time.Duration  // espera del 1er reintento, luego x2 (5 min)
@@ -43,12 +54,24 @@ type EvaluationReminderConfig struct {
 	BatchSize   int            // deliveries por pasada (50)
 }
 
+// ValidReminderHours dice si el horario es coherente: 0 < main < extra <
+// corte <= 24. Lo usa withDefaults y la configuración del servicio.
+func ValidReminderHours(send, second, cutoff int) bool {
+	return send > 0 && send < second && second < cutoff && cutoff <= 24
+}
+
 func (c EvaluationReminderConfig) withDefaults() EvaluationReminderConfig {
 	if c.Location == nil {
 		c.Location = SantiagoLocation()
 	}
-	if c.SendHour < 0 || c.SendHour > 23 {
-		c.SendHour = 9
+	if c.SendHour == 0 && c.SecondHour == 0 && c.CutoffHour == 0 {
+		c.SendHour, c.SecondHour, c.CutoffHour = DefaultReminderSendHour, DefaultReminderSecondHour, DefaultReminderCutoffHour
+	}
+	if !ValidReminderHours(c.SendHour, c.SecondHour, c.CutoffHour) {
+		log.Printf("evaluation reminders: horario inválido %d/%d/%d, uso %d/%d/%d",
+			c.SendHour, c.SecondHour, c.CutoffHour,
+			DefaultReminderSendHour, DefaultReminderSecondHour, DefaultReminderCutoffHour)
+		c.SendHour, c.SecondHour, c.CutoffHour = DefaultReminderSendHour, DefaultReminderSecondHour, DefaultReminderCutoffHour
 	}
 	if c.Lease <= 0 {
 		c.Lease = 5 * time.Minute
@@ -78,11 +101,19 @@ func SantiagoLocation() *time.Location {
 	return loc
 }
 
-// EvaluationReminderService envía, el día anterior y desde las 09:00 de
-// Chile, un correo resumen por usuario con sus evaluaciones pendientes del
-// día siguiente (5_4_4). Todo el estado vive en Postgres, así que varias
-// réplicas pueden correr el worker a la vez (lock de planificación, SKIP
-// LOCKED, lease y fencing por attempts).
+// EvaluationReminderService envía por correo resúmenes de las evaluaciones
+// pendientes (5_4_4), con como máximo dos correos por usuario y día:
+//
+//   - main: primera pasada desde las 09:00 de Chile. Evaluaciones de mañana
+//     y, marcadas como "hoy", las de hoy que aún no se notificaron (p. ej.
+//     agregadas después del corte de ayer).
+//   - extra: primera pasada desde las 20:00. Evaluaciones de mañana
+//     agregadas (o liberadas) después del resumen principal.
+//   - Desde las 22:00 no se planifica ni se envía nada.
+//
+// Todo el estado vive en Postgres, así que varias réplicas pueden correr el
+// worker a la vez (corridas registradas bajo lock, SKIP LOCKED, lease y
+// fencing por attempts).
 type EvaluationReminderService struct {
 	store      EvaluationReminderStore
 	settings   NotificationSettingsStore
@@ -97,6 +128,7 @@ func NewEvaluationReminderService(store EvaluationReminderStore, settings Notifi
 
 // RunStats resume una pasada (para logs y tests).
 type RunStats struct {
+	Closed  int64 // entregas de días anteriores cerradas (window_closed)
 	Planned int64
 	Sent    int
 	Skipped int
@@ -109,25 +141,48 @@ func (s RunStats) empty() bool {
 	return s == RunStats{}
 }
 
-// RunOnce ejecuta una pasada: planifica (si ya pasó la hora de envío) y
-// procesa hasta BatchSize deliveries abiertas, de a una para que cada lease
-// cubra un único envío.
+// inWindow: la hora local está dentro de [SendHour, CutoffHour).
+func (s *EvaluationReminderService) inWindow(local time.Time) bool {
+	return local.Hour() >= s.cfg.SendHour && local.Hour() < s.cfg.CutoffHour
+}
+
+// RunOnce ejecuta una pasada:
+//  1. cierra entregas de días anteriores que quedaron abiertas,
+//  2. fuera de la ventana [SendHour, CutoffHour) no hace nada más,
+//  3. ejecuta la corrida main del día (si no se hizo) y, desde SecondHour y
+//     en una pasada posterior a la main, la corrida extra (si no se hizo),
+//  4. procesa hasta BatchSize entregas abiertas, de a una.
 func (s *EvaluationReminderService) RunOnce(ctx context.Context, now time.Time) (RunStats, error) {
 	var stats RunStats
 	local := now.In(s.cfg.Location)
 	// Fechas civiles en hora de Chile (ver civil_date.go: sin medianoches
 	// locales, que no existen en el cambio de horario de septiembre).
 	today := civilDateIn(now, s.cfg.Location)
-	if local.Hour() >= s.cfg.SendHour {
-		tomorrow, err := addCivilDays(today, 1)
+	closed, err := s.store.CloseStale(ctx, today, now)
+	if err != nil {
+		return stats, err
+	}
+	stats.Closed = closed
+	if !s.inWindow(local) {
+		return stats, nil
+	}
+	tomorrow, err := addCivilDays(today, 1)
+	if err != nil {
+		return stats, err
+	}
+	mainRun, err := s.store.PlanRun(ctx, today, tomorrow, model.ReminderSlotMain, now)
+	if err != nil {
+		return stats, err
+	}
+	stats.Planned += mainRun.Planned
+	// La extra nunca en la misma pasada que la main: si el servicio vuelve
+	// tarde (p. ej. 20:30), primero sale la main y la extra en la siguiente.
+	if !mainRun.Created && local.Hour() >= s.cfg.SecondHour {
+		extraRun, err := s.store.PlanRun(ctx, today, tomorrow, model.ReminderSlotExtra, now)
 		if err != nil {
 			return stats, err
 		}
-		planned, err := s.store.PlanDay(ctx, tomorrow, now)
-		if err != nil {
-			return stats, err
-		}
-		stats.Planned = planned
+		stats.Planned += extraRun.Planned
 	}
 	for i := 0; i < s.cfg.BatchSize; i++ {
 		if err := ctx.Err(); err != nil {
@@ -173,12 +228,15 @@ func (s *EvaluationReminderService) RunOnce(ctx context.Context, now time.Time) 
 // process decide el destino de una delivery tomada. Nunca devuelve error:
 // todo fallo se traduce en reintento o en un estado final con motivo.
 func (s *EvaluationReminderService) process(ctx context.Context, d model.ReminderDelivery, today string, now time.Time) model.ReminderOutcome {
+	local := now.In(s.cfg.Location)
 	if d.Attempts > s.cfg.MaxAttempts {
 		return model.ReminderOutcome{Status: model.ReminderFailed, Reason: model.ReminderReasonMaxAttempts}
 	}
-	// Nunca se envía el día de la evaluación ni después.
-	if d.EvaluationDate <= today {
-		return model.ReminderOutcome{Status: model.ReminderSkipped, Reason: model.ReminderReasonExpired}
+	// Solo se envía el mismo día planificado y dentro de la ventana: nada
+	// después de las 22:00 ni al día siguiente (sus evaluaciones se liberan
+	// y entran en la siguiente corrida).
+	if d.SendDate != today || !s.inWindow(local) {
+		return model.ReminderOutcome{Status: model.ReminderSkipped, Reason: model.ReminderReasonWindowClosed}
 	}
 	prefs, err := s.settings.Get(ctx, d.UserID)
 	if err != nil {
@@ -207,7 +265,10 @@ func (s *EvaluationReminderService) process(ctx context.Context, d model.Reminde
 	case r.Email == "":
 		return model.ReminderOutcome{Status: model.ReminderSkipped, Reason: model.ReminderReasonNoEmail}
 	}
-	email := BuildReminderEmail(d.EvaluationDate, items)
+	email, err := BuildReminderEmail(d.SendDate, items)
+	if err != nil {
+		return model.ReminderOutcome{Status: model.ReminderFailed, Reason: model.ReminderReasonNoEvaluations, Err: err.Error()}
+	}
 	err = s.mailer.Send(ctx, mail.Message{
 		To:        r.Email,
 		Subject:   email.Subject,
@@ -222,7 +283,11 @@ func (s *EvaluationReminderService) process(ctx context.Context, d model.Reminde
 		}
 		return s.retry(d, now, err.Error())
 	}
-	return model.ReminderOutcome{Status: model.ReminderSent}
+	notified := make([]string, 0, len(items))
+	for _, it := range items {
+		notified = append(notified, it.GradeID)
+	}
+	return model.ReminderOutcome{Status: model.ReminderSent, NotifiedGradeIDs: notified}
 }
 
 // retry vuelve la delivery a pending con backoff exponencial, o la marca
