@@ -22,7 +22,7 @@
 
 ## Flujo
 - `notification_settings_handler.go` (`Update`) → `notification_settings_service.go` (`Update`) → `notification_settings_repository.go` (`SetEvaluationEmailReminders`: `INSERT ... ON CONFLICT (user_id) DO UPDATE`, una fila por usuario).
-- Desactivar no cancela un correo que ya se está enviando, pero el worker vuelve a leer la preferencia justo antes de cada envío y descarta los resúmenes pendientes de usuarios que la desactivaron.
+- Desactivar no cancela un correo que ya se está enviando, pero el worker vuelve a leer la preferencia justo antes de cada envío y descarta (skipped/disabled) los resúmenes pendientes de usuarios que la desactivaron. Esas evaluaciones no se pierden: si la preferencia se reactiva, la siguiente corrida permitida (20:00 para las de mañana; 09:00 del día de la evaluación para las de hoy) vuelve a considerarlas.
 
 ## Tests
 - `back/infacadem/internal/handler/http/notification_settings_handler_test.go`.

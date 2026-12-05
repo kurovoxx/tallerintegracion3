@@ -1,75 +1,136 @@
 # Recordatorios de evaluaciones por correo (5_4_4)
 
-Cada estudiante con evaluaciones pendientes para mañana recibe **un único correo resumen**, enviado el día anterior desde las **09:00 de America/Santiago**. No hay recordatorio a 7 días en esta iteración.
+Academic (`back/infacadem`) avisa por correo de las evaluaciones pendientes con **resúmenes agrupados**: como máximo **dos correos por usuario y día**, nunca de noche y sin repetir evaluaciones ya notificadas.
 
-## Decisiones
+## Reglas de envío (hora de Chile, `America/Santiago`)
 
-| Decisión | Motivo |
+| Momento | Qué se envía |
 |---|---|
-| El worker vive en **infacadem (Academic)** | Qué recordar, cuándo y con qué preferencia es lógica académica: los datos (`academic.grades.scheduled_date`), el estado de envío y la preferencia quedan en el schema `academic`. Auth no conoce evaluaciones. |
-| Auth sigue siendo la fuente del correo | Academic resuelve correo y verificación con `IdentityService.LookupUsers` (gRPC + `x-internal-key`). Se agregó el campo aditivo `email_verified` (campo 6) al mensaje `User`. |
-| Mailer copiado de Auth (`internal/mail`) | Los servicios no se importan entre sí (AGENTS.md); Social ya tiene su propio mailer. Es el `SMTPMailer` de Sprint 3 con `Send(Message)` y `Message-ID` opcional. |
-| Preferencia en `academic.notification_settings` | Activada por defecto: sin fila = `true`, sin backfill. `GET/PATCH /notification-settings/me`. |
-| Misma fuente que el calendario | Se recuerdan las mismas evaluaciones que el calendario del curso (5_2_2) muestra con fecha: `scheduled_date` del día, `status = 'pending'` y `score IS NULL`, incluidas subnotas. |
-| No se envía a cuentas sin verificar | `email_verified = false` → `skipped` con `reason = email_unverified`. |
+| **09:00 — resumen principal** (`main`) | Un correo por usuario con sus evaluaciones de **mañana** y, en una sección aparte **"Hoy"**, las de **hoy** que todavía no se notificaron (p. ej. agregadas después del corte de ayer). |
+| **20:00 — resumen adicional** (`extra`) | Como máximo un segundo correo con las evaluaciones de **mañana** agregadas (o liberadas) después del resumen principal. Lo agregado entre las 09:00 y las 20:00 **se acumula** aquí; no genera correos inmediatos. |
+| **22:00 — corte** | Desde las 22:00 y hasta las 09:00 no se planifica ni se envía nada, tampoco reintentos. |
 
-## Tablas (migración `006_evaluation_reminders.sql`)
+Cada corrida se ejecuta **una sola vez por día**: la primera pasada del worker a partir de esa hora. Si el servicio estuvo caído a las 09:00, el resumen principal sale en la primera pasada al volver, siempre antes de las 22:00. El adicional nunca sale en la misma pasada que el principal.
 
-- `academic.evaluation_reminder_deliveries`: un correo resumen (usuario + fecha de las evaluaciones) con `status`, `attempts`, `next_attempt_at`, `locked_until`, `reason`, `last_error`, `sent_at`.
-- `academic.evaluation_reminder_items`: evaluaciones incluidas. `UNIQUE (grade_id, scheduled_date)`: una evaluación se recuerda a lo más una vez por fecha. `grade_id` tiene `ON DELETE CASCADE`.
+### Evaluaciones agregadas tarde
+
+| Agregada… | Resultado |
+|---|---|
+| Antes de las 09:00, para mañana | Resumen principal (como "Mañana"). |
+| Entre 09:00 y 20:00, para mañana | Resumen adicional de las 20:00. |
+| Después del adicional o desde las 22:00, para mañana (p. ej. 21:59 con el adicional ya enviado, 22:00, 22:01, 23:50) | Nada de noche. Al día siguiente (el de la evaluación) entra en el resumen de las 09:00 en la sección **"Hoy, <fecha>"**, con asunto "Recordatorio: hoy tienes…". Nunca se anuncia como "mañana". |
+| Después de las 09:00, para **hoy** | No se envía: el adicional solo lleva evaluaciones de mañana, y la evaluación es ese mismo día. No hay tercer correo. |
+
+El tipo de cada evaluación dentro del correo es explícito (`kind`: `today` / `tomorrow`) y el asunto refleja el contenido: "mañana tienes N", "hoy tienes N" o "tienes N hoy y M mañana".
+
+### Preferencia y correo verificado
+
+- `academic.notification_settings.evaluation_email_reminders` (por defecto `true`; `GET`/`PATCH /notification-settings/me`). Desactivada: no se planifica ni se envía. Se revisa al planificar y otra vez justo antes de enviar.
+- Correo sin verificar (`email_verified = false` en `LookupUsers` de Auth): no se envía (`skipped/email_unverified`).
+- **Reconsideración:** una entrega omitida (`skipped`) o fallida (`failed`) **libera** sus evaluaciones sin borrar el historial. Si el usuario reactiva la preferencia o verifica su correo, la siguiente corrida permitida las vuelve a considerar: la de las 20:00 para las de mañana, o la de las 09:00 del día de la evaluación, como "hoy".
+- Una evaluación **enviada** nunca se repite. Una evaluación con nota, eliminada o con la fecha cambiada se descarta al revalidar justo antes de enviar; si cambió de fecha, la nueva fecha se recuerda en su momento.
+
+## Diseño
+
+- **Dónde:** el worker vive en Academic, dueño de las evaluaciones, la preferencia y el estado de envío. Auth sigue siendo la fuente del correo y de su verificación (`LookupUsers` por gRPC con `x-internal-key`; campo aditivo `email_verified`).
+- **Mailer:** `internal/mail` es una copia del `SMTPMailer` de Auth (Sprint 3), con `Message-ID` estable por entrega. Los servicios no se importan entre sí (AGENTS.md).
+- **Fechas:** se calcula todo con fechas civiles `yyyy-MM-dd` en hora de Chile (`civil_date.go`): la fecha de hoy es la fecha local de `now` y los días se suman en UTC. Nunca se construye una medianoche local, porque en el cambio de horario de septiembre (00:00 → 01:00) esa hora no existe y Go la normaliza al día anterior. tzdata va embebido en el binario (`time/tzdata`).
+
+### Tablas
+
+| Tabla | Migración | Propósito |
+|---|---|---|
+| `academic.notification_settings` | 005 | Preferencia por usuario (sin fila = activada). |
+| `academic.evaluation_reminder_deliveries` | 006 + 007 | Un correo resumen: `user_id`, `send_date` (día de envío), `slot` (`main`/`extra`), `status`, `attempts`, `next_attempt_at`, `locked_until`, `reason`, `last_error`, `sent_at`. `evaluation_date` es histórica (esquema 006). |
+| `academic.evaluation_reminder_items` | 006 + 007 | Evaluaciones de cada correo: `grade_id`, `scheduled_date`, `kind`, `active`. |
+| `academic.evaluation_reminder_runs` | 007 | Corridas ya ejecutadas: `(send_date, slot)`. |
+
+Garantías en la base de datos (no en memoria):
+
+- `ux_evaluation_reminder_items_active (grade_id, scheduled_date) WHERE active`: una evaluación no puede estar en dos entregas vigentes o enviadas para la misma fecha.
+- `ux_evaluation_reminder_deliveries_slot (user_id, send_date, slot) WHERE status IN (pending, processing, sent)`: una entrega vigente o enviada por usuario, día y corrida.
+- `evaluation_reminder_runs` se inserta en la misma transacción que la planificación, bajo `pg_advisory_xact_lock`: con varias réplicas, solo una ejecuta cada corrida.
 
 ### Estados
 
 ```
-pending ──claim──▶ processing ──▶ sent      (SMTP aceptó)
-   ▲                   │      ──▶ skipped   (no corresponde: ver reason)
-   └──── reintento ────┤      ──▶ failed    (rechazo permanente o intentos agotados)
-                       └─ lease vencido (proceso caído) ─▶ se retoma
+pending ──claim──▶ processing ──▶ sent      (SMTP aceptó; ítems notificados quedan activos)
+   ▲                   │      ──▶ skipped   (no corresponde; libera ítems)
+   └──── reintento ────┤      ──▶ failed    (rechazo permanente o 5 intentos; libera ítems)
+                       └─ lease vencido (proceso caído) ─▶ otra pasada la retoma
 ```
 
-`reason` de los finales: `email_unverified`, `disabled`, `no_evaluations`, `user_not_found`, `no_email`, `expired`, `max_attempts`, `smtp_rejected`.
+`reason`: `email_unverified`, `disabled`, `no_evaluations`, `user_not_found`, `no_email`, `window_closed` (fuera de [09:00, 22:00) o de un día anterior), `max_attempts`, `smtp_rejected`, `superseded` (entregas del esquema 006 cerradas por la migración 007).
 
-## Ciclo del worker (`EvaluationReminderService.RunOnce`)
+### Ciclo de una pasada (`RunOnce`, cada `EVALUATION_REMINDER_INTERVAL`, en cada réplica)
 
-Corre al arrancar y cada `EVALUATION_REMINDER_INTERVAL` (5 min) en **cada réplica**; todo el estado está en Postgres.
+1. **Cerrar entregas de días anteriores** que sigan pendientes (o en curso con lease vencido): `skipped/window_closed`, ítems liberados.
+2. Fuera de la ventana [09:00, 22:00): fin de la pasada.
+3. **Corrida `main`** si no se ejecutó hoy; **corrida `extra`** desde las 20:00, si la `main` ya se había ejecutado en una pasada anterior y la `extra` no.
+4. **Tomar entregas de a una** (`FOR UPDATE SKIP LOCKED`, lease de 5 min, `attempts + 1`), revalidar (día y ventana, preferencia, evaluaciones vigentes, destinatario en Auth) y enviar.
+5. **Cerrar con fencing:** solo actualiza si la fila sigue en `processing` con el mismo `attempts`, así un worker cuyo lease venció no pisa al que la retomó. El cierre y el ajuste de ítems van en una transacción.
 
-1. **Planificar** (solo si la hora local ≥ `EVALUATION_REMINDER_SEND_HOUR`): para la fecha de mañana, una delivery `pending` por usuario con sus evaluaciones aún no recordadas y la preferencia activa. Serializado entre réplicas con `pg_advisory_xact_lock`. Si el servicio estuvo caído a las 09:00, planifica al volver ese mismo día.
-2. **Tomar** de a una (`ClaimNext`): `pending` con `next_attempt_at` vencido o `processing` con lease vencido → `processing`, `attempts + 1`, lease de 5 min. `FOR UPDATE SKIP LOCKED` evita que dos réplicas tomen la misma.
-3. **Revalidar** justo antes de enviar: fecha ya llegada → `expired`; preferencia desactivada → `disabled`; evaluaciones que ya no existen, cambiaron de fecha o tienen nota quedan fuera (si no queda ninguna → `no_evaluations`).
-4. **Destinatario** vía Auth: inexistente, sin verificar o sin correo → `skipped`. Auth no responde → reintento.
-5. **Enviar**: OK → `sent`. Rechazo permanente (5xx del destinatario, dirección inválida) → `failed`. Fallo transitorio → `pending` con backoff 5, 10, 20, 40 min (tope 1 h); al 5.º intento → `failed`.
-6. **Cerrar** con fencing: `Finish` solo actualiza si la fila sigue en `processing` con el mismo `attempts` con que se tomó; un worker cuyo lease venció no pisa al que la retomó. El cierre usa un contexto propio, para registrar `sent` aunque la pasada haya vencido.
+Reintentos: el primero a los 5 min (`EVALUATION_REMINDER_RETRY_DELAY`), luego 10, 20 y 40 (tope 1 h). Al 5.º intento fallido, `failed`. Un reintento que caería después de las 22:00 no se envía: la entrega se cierra al día siguiente (`window_closed`) y sus evaluaciones salen como "hoy" en la `main`.
 
-### Casos de borde
+### Recuperación y apagado ordenado
 
-- **Evaluación agregada tarde** (después del envío de las 09:00, para mañana): genera un segundo resumen solo con ella.
-- **Fecha cambiada**: la nueva fecha genera su propio recordatorio; la anterior se descarta al revalidar.
-- **Eliminada**: el ítem se borra en cascada.
-- **Preferencia o verificación cambiadas tras un `skipped`**: ese día ya no se reenvía (los ítems quedan registrados).
+- **Caída del proceso:** la entrega en `processing` se retoma cuando vence el lease (`EVALUATION_REMINDER_LEASE`, 5 min). Probado con Postgres real y en Docker con dos réplicas.
+- **SIGTERM/SIGINT:** el worker deja de tomar entregas. La entrega en curso termina con su propio contexto (acotado a lease/2, sin cancelarse por el apagado) y `main` la espera como máximo `EVALUATION_REMINDER_SHUTDOWN_TIMEOUT` (20 s) antes de apagar HTTP y gRPC. Si el plazo se agota, el proceso sale igual y la entrega se recupera por lease; el fencing impide que el worker viejo la cierre después. En Kubernetes, `terminationGracePeriodSeconds: 40` deja margen para 20 s de worker más 10 s de HTTP/gRPC.
 
-## Límite conocido: SMTP no garantiza exactamente un envío
+## Límite conocido de SMTP
 
-Si el proceso cae **después** de que el servidor SMTP aceptó el correo y **antes** de marcar `sent`, al vencer el lease otra pasada lo reenvía: el estudiante puede recibir el mismo resumen dos veces. Es inevitable sin soporte del proveedor. Se mitiga con una ventana corta (lease de 5 min, timeout SMTP de 10 s) y un `Message-ID` estable por delivery (`evaluation-reminder-<id>@<dominio del remitente>`), que algunos clientes usan para agrupar duplicados.
+SMTP no permite garantizar exactamente un envío. Si el proceso cae (o el apagado se agota) **después** de que el servidor aceptó el mensaje y **antes** de registrar `sent`, la entrega se retoma al vencer el lease y el estudiante puede recibir el mismo resumen dos veces. Para mitigarlo, la ventana es corta (timeout SMTP de 10 s, cierre inmediato) y el `Message-ID` es estable por entrega (`evaluation-reminder-<id>@<dominio del remitente>`); algunos clientes lo usan para agrupar duplicados. Si la conexión se corta **antes** de que el servidor acepte (caso probado en Docker), no hay duplicado.
 
 ## Configuración (infacadem)
 
 | Variable | Defecto | Uso |
 |---|---|---|
-| `EVALUATION_REMINDERS_ENABLED` | `true` | Apaga el worker sin tocar el resto. |
-| `EVALUATION_REMINDER_SEND_HOUR` | `9` | Hora local (America/Santiago, tzdata embebido) desde la que se planifica. |
-| `EVALUATION_REMINDER_INTERVAL` | `5m` | Frecuencia de pasadas (mínimo 1m). |
+| `EVALUATION_REMINDERS_ENABLED` | apagado | **Solo `true` activa el envío real.** Vacío, `false` u otro valor lo dejan apagado. |
+| `EVALUATION_REMINDER_SEND_HOUR` | `9` | Resumen principal (hora local). |
+| `EVALUATION_REMINDER_SECOND_HOUR` | `20` | Resumen adicional. |
+| `EVALUATION_REMINDER_CUTOFF_HOUR` | `22` | Corte: nada desde esta hora. Debe cumplirse 0 < principal < adicional < corte ≤ 24; si no, se usa 9/20/22. |
+| `EVALUATION_REMINDER_INTERVAL` | `5m` | Frecuencia de pasadas (1m a 24h). |
+| `EVALUATION_REMINDER_LEASE` | `5m` | Tiempo máximo en `processing` antes de que otra pasada la retome (1m a 1h). |
+| `EVALUATION_REMINDER_RETRY_DELAY` | `5m` | Espera del primer reintento, luego x2 (1m a 6h). |
+| `EVALUATION_REMINDER_SHUTDOWN_TIMEOUT` | `20s` | Espera máxima del envío en curso al apagar (1s a 5m). |
 | `IDENTITY_GRPC_ADDR` | `auth:9080` (compose/k8s) | IdentityService. |
 | `INTERNAL_API_KEY` | — | `x-internal-key` hacia Auth. |
-| `SMTP_*` | mismos que Auth | Sin `SMTP_PASSWORD` el worker no arranca y lo registra en el log. |
+| `SMTP_HOST`, `SMTP_PORT`, `SMTP_TLS_MODE`, `SMTP_USERNAME`, `SMTP_PASSWORD`, `SMTP_FROM`, `SMTP_FROM_NAME` | `smtp.gmail.com`, `587`, `starttls`, —, —, = usuario, `Sigma Academy` | Los mismos nombres que Auth. |
 
-En Kubernetes, `SMTP_*` e `INTERNAL_API_KEY` llegan por `envFrom: ti3-secrets` (como en Auth).
+Al arrancar, el log indica el motivo si el worker no inicia (nombra variables, nunca valores). Si inicia, registra `ENVÍO REAL ACTIVO vía SMTP <host>:<puerto>` y el horario.
+
+### Desarrollo local (seguro por defecto)
+
+- `docker-compose.yml` y `.env.example` dejan `EVALUATION_REMINDERS_ENABLED=false`. Aunque `SMTP_PASSWORD` tenga una credencial real (por ejemplo, para probar la confirmación de correo de Auth), **no se envían recordatorios**.
+- Para probar el worker localmente, se recomienda un SMTP de prueba con TLS y `EVALUATION_REMINDERS_ENABLED=true` explícito.
+
+### Kubernetes
+
+- `k8s/manifests.yaml` (infacadem): `EVALUATION_REMINDERS_ENABLED="true"` explícito, `EVALUATION_REMINDER_SHUTDOWN_TIMEOUT=20s`, `IDENTITY_GRPC_ADDR=auth:9080`, `terminationGracePeriodSeconds: 40`. `SMTP_*` e `INTERNAL_API_KEY` llegan por `envFrom: ti3-secrets`, igual que en Auth.
+- `k8s/create-secrets.sh` incluye las 7 claves `SMTP_*` con valores de ejemplo (sin credenciales). Para revisar el secreto real sin imprimir valores: `kubectl describe secret ti3-secrets -n student-brojas`. Sin `SMTP_USERNAME`/`SMTP_PASSWORD` en el secreto, el worker no arranca (y Auth tampoco envía sus correos).
 
 ## Despliegue
 
-Aplicar sobre bases existentes, en orden: `back/infacadem/db/migrations/005_notification_settings.sql` y `006_evaluation_reminders.sql` (idempotentes). `docker/postgres/init.sql` ya las incluye para bases nuevas. Auth debe desplegarse con el campo `email_verified`: un Auth anterior lo deja en `false` y Academic no enviaría a nadie (falla cerrado).
+1. Detener los workers de Academic antes de migrar, si ya corría la versión del esquema 006.
+2. Aplicar, en orden, sobre bases existentes: `back/infacadem/db/migrations/005_notification_settings.sql`, `006_evaluation_reminders.sql` y `007_evaluation_reminder_batches.sql`. Son idempotentes. `docker/postgres/init.sql` ya trae el estado final para bases nuevas, y `scripts/run-local.sh` las aplica en local.
+3. Desplegar Auth con el campo `email_verified`. Un Auth anterior lo deja en `false` y Academic no envía a nadie (falla cerrado).
+4. Verificar que `ti3-secrets` tenga las claves `SMTP_*`.
+
+## Deuda técnica conocida (fuera de esta tarea)
+
+- **B2:** las cuentas suspendidas (`identity.users.status`) reciben recordatorios; `LookupUsers` no informa el estado.
+- **B4:** no hay limpieza periódica de entregas antiguas; quedan entregas sin ítems al borrar una malla.
+- **B5:** se recuerdan evaluaciones de ramos ya aprobados o reprobados.
+- **B7:** tercera copia del mailer SMTP en el repositorio (Auth, Social, Academic).
+- **P1:** seis tests de integración de Academic (`academic_integration_test.go`, `academic_server_test.go`) fallan también en `Development`: su esquema embebido no tiene `semester_count` (migración 003).
+- **P2:** el gRPC de Academic (`:9081`) no exige `x-internal-key` y compose lo publica en el host.
 
 ## Tests
 
-- `back/infacadem/internal/service/evaluation_reminder_service_test.go`: hora de Chile, resumen único, estados finales, backoff, agotamiento, rechazo permanente, fencing y contenido del correo.
-- `back/infacadem/internal/repository/evaluation_reminder_repository_test.go` (opt-in `ACADEMIC_TEST_DATABASE_URL`): planificación e idempotencia, evaluación tardía, preferencia, lease y recuperación, fencing, reintentos, revalidación, concurrencia entre réplicas y protocolo simple de producción.
-- `back/infacadem/internal/mail/smtp_mailer_test.go`, `internal/identity/grpc_client_test.go`.
+- `internal/service/evaluation_reminder_behavior_test.go` (Postgres; aplica las migraciones reales): resumen de las 09:00, acumulación en el adicional, agregadas a las 21:59 / 22:00 / 22:01 / 23:50, hoy y mañana juntos, agregada tarde para hoy, reactivación de la preferencia, verificación tardía, réplicas concurrentes, reinicio con entrega pendiente, reintentos que alcanzan el corte, cambio de fecha, eliminación y calificación antes del envío, cambio de horario de septiembre, y una simulación de dos días con pasadas cada 5 min (máximo 2 correos por día, ninguno fuera de la ventana y sin repeticiones).
+- `internal/service/evaluation_reminder_dst_test.go`: fechas civiles en abril y septiembre (2025 a 2027), hora repetida de abril, cambios de mes, de año y bisiesto, y día de envío frente a fecha evaluada.
+- `internal/service/evaluation_reminder_shutdown_test.go`: apagado con el worker inactivo, durante un envío que termina a tiempo, con un envío que supera el plazo, y recuperación por otro worker (Postgres).
+- `internal/service/evaluation_reminder_service_test.go`: ventana, corridas, estados, backoff, contenido del correo ("Hoy"/"Mañana", escape HTML).
+- `internal/repository/evaluation_reminder_repository_test.go` (Postgres): corridas únicas, liberación de ítems, índices únicos, cierre de días anteriores, lease y fencing, revalidación, concurrencia y protocolo simple de producción.
+- `internal/config/config_test.go`: horario y tiempos, envío apagado por defecto aunque haya credenciales, solo `true` activa, motivos sin secretos.
+- `internal/mail/smtp_mailer_test.go`, `internal/identity/grpc_client_test.go`.
