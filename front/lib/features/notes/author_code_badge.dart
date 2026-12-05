@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 
+import '../../core/theme/app_theme.dart';
 import '../../core/widgets/neobrutalism.dart';
 import '../academic/public_profile_screen.dart';
 import 'notes_api.dart';
@@ -10,7 +11,7 @@ import 'notes_api.dart';
 /// el código está disponible, tocarla abre el perfil del autor con su lista
 /// de apuntes públicos, el mismo flujo que «Buscar perfil». Sin código
 /// muestra solo «Autor» y no es interactiva.
-class AuthorCodeBadge extends StatelessWidget {
+class AuthorCodeBadge extends StatefulWidget {
   const AuthorCodeBadge({
     super.key,
     required this.authorPublicId,
@@ -23,8 +24,15 @@ class AuthorCodeBadge extends StatelessWidget {
   final VoidCallback? onNoteCopied;
 
   @override
+  State<AuthorCodeBadge> createState() => _AuthorCodeBadgeState();
+}
+
+class _AuthorCodeBadgeState extends State<AuthorCodeBadge> {
+  bool _hovered = false;
+
+  @override
   Widget build(BuildContext context) {
-    final code = authorPublicId;
+    final code = widget.authorPublicId;
     final badge = NeobrutalistBadge(
       label: authorBadgeLabel(code),
       icon: Icons.person_rounded,
@@ -37,11 +45,26 @@ class AuthorCodeBadge extends StatelessWidget {
       excludeSemantics: true,
       child: Tooltip(
         message: 'Ver perfil y apuntes del autor',
-        child: InkWell(
-          key: ValueKey('author-code-$code'),
-          onTap: () =>
-              openPublicProfile(context, code, onNoteCopied: onNoteCopied),
-          child: badge,
+        child: MouseRegion(
+          onEnter: (_) => setState(() => _hovered = true),
+          onExit: (_) => setState(() => _hovered = false),
+          child: AnimatedContainer(
+            duration: const Duration(milliseconds: 150),
+            decoration: BoxDecoration(
+              border: Border.all(
+                color:
+                    _hovered ? AppColors.accentBlueDeep : AppColors.outline,
+                width: _hovered ? 2.5 : 1.5,
+              ),
+              borderRadius: BorderRadius.circular(AppDimens.radiusChip),
+            ),
+            child: InkWell(
+              key: ValueKey('author-code-$code'),
+              onTap: () =>
+                  openPublicProfile(context, code, onNoteCopied: widget.onNoteCopied),
+              child: badge,
+            ),
+          ),
         ),
       ),
     );
