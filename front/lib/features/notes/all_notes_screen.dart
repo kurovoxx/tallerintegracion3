@@ -1853,12 +1853,21 @@ class AllNotesScreenState extends State<AllNotesScreen> {
         return _RemoteResult(ok: true, status: 200, data: data);
       }
       final parsed = _parseBackendError(utf8.decode(res.bodyBytes));
-      return _RemoteResult(
+      final result = _RemoteResult(
         ok: false,
         status: res.statusCode,
         code: parsed['code'],
         message: parsed['message'],
       );
+      // Una nota cuyo archivo ya no es accesible en Drive sigue teniendo una
+      // copia local editable. Marcarla pendiente aquí evita que el siguiente
+      // guardado vuelva a tratarla como una nota remota sincronizada.
+      if (_isDriveUnavailable(result)) {
+        await _applyLocalUpsert(note.copyWith(needsSync: true));
+        _noteSyncState[note.id] = _NoteSyncState.error;
+        if (mounted) setState(() {});
+      }
+      return result;
     } catch (e) {
       return _RemoteResult(ok: false, status: -1, message: e.toString());
     }
@@ -2027,8 +2036,14 @@ class AllNotesScreenState extends State<AllNotesScreen> {
   /// code note_unavailable o mensaje "no disponible").
   bool _isDriveUnavailable(_RemoteResult r) {
     if (r.code == 'note_unavailable') return true;
-    if ((r.message ?? '').contains('no disponible')) return true;
-    return r.status == 404;
+    final message = (r.message ?? '').toLowerCase();
+    if (message.contains('no disponible')) return true;
+    if (r.status == 403 &&
+        message.contains('google drive') &&
+        (message.contains('conecte') || message.contains('renueve'))) {
+      return true;
+    }
+    return r.status == 404 && r.code != 'note_deleted';
   }
 
   /// Persiste [note] localmente. La escritura en SQLite ocurre aunque la
@@ -2187,7 +2202,7 @@ class AllNotesScreenState extends State<AllNotesScreen> {
     if (remote.code == 'missing_version') {
       return _EditSaveOutcome.missingVersion;
     }
-    if (remote.code == 'note_unavailable' || remote.status == 404) {
+    if (_isDriveUnavailable(remote)) {
       await _applyLocalUpsert(
         note.copyWith(
           title: title,
@@ -2197,6 +2212,7 @@ class AllNotesScreenState extends State<AllNotesScreen> {
           needsSync: true,
         ),
       );
+      _noteSyncState[note.id] = _NoteSyncState.error;
       return _EditSaveOutcome.synced;
     }
     if (remote.status == -1) return _EditSaveOutcome.offline;
