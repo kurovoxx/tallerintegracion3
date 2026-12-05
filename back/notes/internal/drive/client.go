@@ -121,6 +121,14 @@ type Client interface {
 	FileGone(ctx context.Context, userID string, driveFileID string) (bool, error)
 }
 
+// AttachmentIdentityClient es opcional sobre Client: permite etiquetar un
+// binario adjunto con su UUID (notes_attachment_id) y localizarlo en Drive para
+// evitar duplicados al reconectar una cuenta previa (A -> B -> C -> A).
+type AttachmentIdentityClient interface {
+	UploadAttachmentWithID(ctx context.Context, userID, noteID, attachmentID, fileName, fileType string, data []byte, isInline bool) (string, string, error)
+	FindAttachmentByID(ctx context.Context, ownerUserID, noteID, attachmentID string) (string, string, error)
+}
+
 // GrantCall registra un intento de GrantPermission/RevokePermission
 // (observable en tests). PermissionID lleva el ID sintético devuelto por
 // GrantPermission (o el revocado por RevokePermissionByID), de modo que los
@@ -163,6 +171,9 @@ type MockClient struct {
 	// eliminó en la UI): FileGone lo reporta como ausente. ListAppFileIDs lo
 	// excluye, igual que Files.List por defecto en producción.
 	trashed map[string]bool
+	// activeDriveAccount simula cuentas Google Drive separadas por usuario en tests
+	// (ej. A -> B -> C -> A). Vacío = comportamiento legacy (única cuenta).
+	activeDriveAccount map[string]string
 	// ListErr inyecta un fallo del listado (p. ej. 5xx) para tests.
 	ListErr error
 }
@@ -171,6 +182,7 @@ type mockFile struct {
 	Data          []byte
 	ID            string
 	OwnerID       string
+	DriveAccount  string
 	Title         string
 	Content       string
 	MimeType      string
@@ -194,8 +206,15 @@ func noteFileProperties(ownerUserID, noteID string) map[string]string {
 // la misma carpeta lógica de la app que el .md y puede auditarse/limpiarse por
 // nota sin depender solo de la fila de Postgres.
 func attachmentFileProperties(ownerUserID, noteID string) map[string]string {
+	return attachmentFilePropertiesWithID(ownerUserID, noteID, "")
+}
+
+func attachmentFilePropertiesWithID(ownerUserID, noteID, attachmentID string) map[string]string {
 	props := noteFileProperties(ownerUserID, noteID)
 	props["notes_attachment"] = "1"
+	if strings.TrimSpace(attachmentID) != "" {
+		props["notes_attachment_id"] = strings.TrimSpace(attachmentID)
+	}
 	return props
 }
 
@@ -279,6 +298,36 @@ func (m *MockClient) Reconnect(userID string) {
 	}
 }
 
+// SetActiveAccount asigna la cuenta Google Drive simulada para userID (solo tests).
+func (m *MockClient) SetActiveAccount(userID, accountEmail string) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.activeDriveAccount == nil {
+		m.activeDriveAccount = make(map[string]string)
+	}
+	email := strings.ToLower(strings.TrimSpace(accountEmail))
+	if email == "" {
+		delete(m.activeDriveAccount, userID)
+		return
+	}
+	m.activeDriveAccount[userID] = email
+}
+
+func (m *MockClient) currentAccountLocked(userID string) string {
+	if m.activeDriveAccount == nil {
+		return ""
+	}
+	return m.activeDriveAccount[userID]
+}
+
+func (m *MockClient) matchesActiveAccountLocked(userID string, f *mockFile) bool {
+	active := m.currentAccountLocked(userID)
+	if active == "" {
+		return true
+	}
+	return strings.EqualFold(f.DriveAccount, active)
+}
+
 func (m *MockClient) CreateFile(ctx context.Context, userID string, noteID string, title string, content string) (string, error) {
 	if err := m.checkOAuth(userID); err != nil {
 		return "", err
@@ -289,7 +338,11 @@ func (m *MockClient) CreateFile(ctx context.Context, userID string, noteID strin
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	id := "drive_" + uuid.NewString()
-	m.files[id] = &mockFile{ID: id, OwnerID: userID, Title: title, Content: content, MimeType: MimeMarkdown, AppProperties: noteFileProperties(userID, noteID)}
+	m.files[id] = &mockFile{
+		ID: id, OwnerID: userID, DriveAccount: m.currentAccountLocked(userID),
+		Title: title, Content: content, MimeType: MimeMarkdown,
+		AppProperties: noteFileProperties(userID, noteID),
+	}
 	return id, nil
 }
 
@@ -303,7 +356,7 @@ func (m *MockClient) GetFileContent(ctx context.Context, userID string, driveFil
 		return "", err
 	}
 	f, ok := m.files[driveFileID]
-	if !ok {
+	if !ok || !m.matchesActiveAccountLocked(userID, f) {
 		return "", &DriveError{Code: 404, Message: "Nota no disponible en almacenamiento remoto"}
 	}
 	// Simular permiso revocado: si owner != requester y no es público, podría ser 403.
@@ -322,7 +375,7 @@ func (m *MockClient) UpdateFile(ctx context.Context, userID string, driveFileID 
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	f, ok := m.files[driveFileID]
-	if !ok {
+	if !ok || !m.matchesActiveAccountLocked(userID, f) {
 		return &DriveError{Code: 404, Message: "Nota no disponible en almacenamiento remoto"}
 	}
 	if f.OwnerID != userID {
@@ -376,6 +429,10 @@ func (m *MockClient) DeleteFile(ctx context.Context, userID string, driveFileID 
 }
 
 func (m *MockClient) UploadAttachment(ctx context.Context, userID string, noteID string, fileName string, fileType string, data []byte, isInline bool) (string, string, error) {
+	return m.UploadAttachmentWithID(ctx, userID, noteID, "", fileName, fileType, data, isInline)
+}
+
+func (m *MockClient) UploadAttachmentWithID(ctx context.Context, userID, noteID, attachmentID, fileName, fileType string, data []byte, isInline bool) (string, string, error) {
 	if err := m.checkOAuth(userID); err != nil {
 		return "", "", err
 	}
@@ -397,11 +454,12 @@ func (m *MockClient) UploadAttachment(ctx context.Context, userID string, noteID
 	m.files[id] = &mockFile{
 		ID:            id,
 		OwnerID:       userID,
+		DriveAccount:  m.currentAccountLocked(userID),
 		Title:         fileName,
 		Data:          append([]byte(nil), data...),
 		MimeType:      fileType,
 		Folder:        noteID,
-		AppProperties: attachmentFileProperties(userID, noteID),
+		AppProperties: attachmentFilePropertiesWithID(userID, noteID, attachmentID),
 	}
 	return id, url, nil
 }
@@ -503,6 +561,9 @@ func (m *MockClient) FindFileByNoteID(ctx context.Context, ownerUserID string, n
 		if f.OwnerID != ownerUserID || f.AppProperties["notes_note_id"] != noteID {
 			continue
 		}
+		if !m.matchesActiveAccountLocked(ownerUserID, f) || m.trashed[id] {
+			continue
+		}
 		if f.AppProperties["notes_attachment"] == "1" {
 			continue
 		}
@@ -511,6 +572,41 @@ func (m *MockClient) FindFileByNoteID(ctx context.Context, ownerUserID string, n
 		}
 	}
 	return found, nil
+}
+
+// FindAttachmentByID localiza en la cuenta Drive activa del dueño un binario
+// previamente subido con notes_attachment_id=attachmentID.
+func (m *MockClient) FindAttachmentByID(ctx context.Context, ownerUserID, noteID, attachmentID string) (string, string, error) {
+	if err := m.checkOAuth(ownerUserID); err != nil {
+		return "", "", err
+	}
+	if strings.TrimSpace(attachmentID) == "" {
+		return "", "", nil
+	}
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	found := ""
+	for id, f := range m.files {
+		if f.OwnerID != ownerUserID || f.AppProperties["notes_attachment"] != "1" {
+			continue
+		}
+		if f.AppProperties["notes_attachment_id"] != attachmentID {
+			continue
+		}
+		if noteID != "" && f.AppProperties["notes_note_id"] != noteID {
+			continue
+		}
+		if !m.matchesActiveAccountLocked(ownerUserID, f) || m.trashed[id] {
+			continue
+		}
+		if found == "" || id < found {
+			found = id
+		}
+	}
+	if found == "" {
+		return "", "", nil
+	}
+	return found, fmt.Sprintf("https://drive.google.com/file/d/%s/view", found), nil
 }
 
 func (m *MockClient) VerifyFileAccess(ctx context.Context, userID string, driveFileID string) error {
@@ -780,7 +876,7 @@ func (m *MockClient) ListAppFileIDs(ctx context.Context, userID string) ([]strin
 	}
 	var ids []string
 	for id, f := range m.files {
-		if f.OwnerID != userID {
+		if f.OwnerID != userID || !m.matchesActiveAccountLocked(userID, f) {
 			continue
 		}
 		if m.trashed[id] {
@@ -803,7 +899,8 @@ func (m *MockClient) FileGone(ctx context.Context, userID string, driveFileID st
 	if err, ok := m.GetErr[driveFileID]; ok && err != nil {
 		return false, err
 	}
-	if _, ok := m.files[driveFileID]; !ok {
+	f, ok := m.files[driveFileID]
+	if !ok || !m.matchesActiveAccountLocked(userID, f) {
 		return true, nil
 	}
 	return m.trashed[driveFileID], nil
@@ -811,3 +908,4 @@ func (m *MockClient) FileGone(ctx context.Context, userID string, driveFileID st
 
 // Ensure interface compliance
 var _ Client = (*MockClient)(nil)
+var _ AttachmentIdentityClient = (*MockClient)(nil)

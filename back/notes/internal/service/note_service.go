@@ -614,7 +614,9 @@ type NoteService struct {
 	authorPublicIDs AuthorPublicIDResolver
 	// driveEmails resuelve el correo de la cuenta Google Drive de cada miembro
 	// (restricted). Si es nil, se usa members.ListMemberEmails (fallback previo).
-	driveEmails DriveEmailDirectory
+	driveEmails    DriveEmailDirectory
+	driveLocations DriveLocationStore
+	driveAccount   DriveAccountResolver
 	// La idempotencia de Create/Copy/Update vive en notes.idempotency_keys
 	// (durable, compartida entre réplicas): no hay caché en memoria que perder
 	// ante un crash ni que purgar por TTL. idemClaimTTL actúa como lease de
@@ -682,6 +684,14 @@ func (s *NoteService) SetMemberDirectory(d GroupMemberDirectory) {
 // cae al correo que devuelve Social (comportamiento previo; tests).
 func (s *NoteService) SetDriveEmailDirectory(d DriveEmailDirectory) {
 	s.driveEmails = d
+}
+
+// SetDriveLocationStore habilita el historial de archivos por cuenta Drive.
+func (s *NoteService) SetDriveLocationStore(store DriveLocationStore) { s.driveLocations = store }
+
+// SetDriveAccountResolver habilita la asociación de archivos con la cuenta conectada.
+func (s *NoteService) SetDriveAccountResolver(resolver DriveAccountResolver) {
+	s.driveAccount = resolver
 }
 
 // notFoundNote es el error canónico 404 para notas inexistentes o inaccesibles.
@@ -908,7 +918,7 @@ func (s *NoteService) Create(ctx context.Context, userID string, title string, s
 		driveFileID = strings.TrimSpace(*note.ExternalFileID)
 	}
 	createdDriveFile := false
-	if driveFileID == "" && recoveredFromCrash {
+	if driveFileID == "" {
 		found, findErr := s.findOrphanDriveFile(ctx, userID, note.ID)
 		if findErr != nil {
 			_ = s.observedNotesUpdateSyncStatus(ctx, note.ID, "failed_sync")
@@ -1020,6 +1030,12 @@ func (s *NoteService) Create(ctx context.Context, userID string, title string, s
 			log.Printf("notes: create compensación OK (huérfano Drive %s eliminado tras fallo PG)", driveFileID)
 		}
 		return nil, ErrInternalDatabase
+	}
+
+	if s.driveAccount != nil && s.driveLocations != nil {
+		if email, e := s.driveAccount.ConnectedDriveEmail(ctx, userID); e == nil && email != "" {
+			_ = s.driveLocations.SetCurrent(ctx, userID, model.DriveEntityNote, note.ID, email, driveFileID, nil)
+		}
 	}
 
 	// Recuperar nota actualizada con external_file_id y sync_status
@@ -1281,6 +1297,33 @@ func (s *NoteService) updateInnerLocked(ctx context.Context, userID string, note
 	if note.UserID != userID {
 		return nil, newServiceErrorMsg(utils.ErrNotFound, "nota no encontrada")
 	}
+	driveAccountChanged := false
+	// Al cambiar de cuenta Drive, el external_file_id anterior no es válido en
+	// la cuenta nueva. Adopta el archivo existente por UUID o crea uno nuevo,
+	// conservando la fila, shares y UUID de la nota.
+	if s.driveAccount != nil && s.driveLocations != nil {
+		if email, e := s.driveAccount.ConnectedDriveEmail(ctx, userID); e == nil && email != "" {
+			previousFileID := ""
+			if note.ExternalFileID != nil {
+				previousFileID = *note.ExternalFileID
+			}
+			if loc, e := s.driveLocations.GetByAccount(ctx, model.DriveEntityNote, noteID, email); e == nil && loc != nil {
+				note.ExternalFileID = &loc.ExternalFileID
+				driveAccountChanged = previousFileID != loc.ExternalFileID
+			} else if e == nil {
+				var found string
+				lookupCtx, cancel := withDriveTimeout(ctx)
+				found, e = s.observedDriveFindFileByNoteID(lookupCtx, userID, noteID)
+				cancel()
+				if e == nil && found != "" {
+					note.ExternalFileID = &found
+					driveAccountChanged = previousFileID != found
+				} else if e == nil {
+					note.ExternalFileID = nil
+				}
+			}
+		}
+	}
 	// Precondición de versión del cliente: se evalúa antes de tocar Drive para
 	// no aplicar efectos remotos de un cambio que ya no es válido.
 	if expectedVersion > 0 && note.Version != expectedVersion {
@@ -1427,8 +1470,18 @@ func (s *NoteService) updateInnerLocked(ctx context.Context, userID string, note
 		}
 		driveMutated = true
 	}
+	if driveAccountChanged && note.ExternalFileID != nil {
+		if err := s.observedNotesUpdateExternalFileID(ctx, noteID, *note.ExternalFileID); err != nil {
+			return nil, ErrInternalDatabase
+		}
+	}
+	if s.driveAccount != nil && s.driveLocations != nil && note.ExternalFileID != nil {
+		if email, e := s.driveAccount.ConnectedDriveEmail(ctx, userID); e == nil && email != "" {
+			_ = s.driveLocations.SetCurrent(ctx, userID, model.DriveEntityNote, noteID, email, *note.ExternalFileID, nil)
+		}
+	}
 	newDriveFile := !hasDriveFile && content != nil
-	permissionsChanged := (visibility != nil && *visibility != note.Visibility) || newDriveFile
+	permissionsChanged := (visibility != nil && *visibility != note.Visibility) || newDriveFile || driveAccountChanged
 	var desiredPermissions DesiredDrivePermissions
 	if permissionsChanged {
 		shares, policyErr := s.shared.ListByNote(ctx, noteID)
@@ -1599,6 +1652,11 @@ func (s *NoteService) Delete(ctx context.Context, userID string, noteID string) 
 
 // Attachments
 func (s *NoteService) AddAttachment(ctx context.Context, userID string, noteID string, fileName string, fileType string, data []byte, isInline bool) (*model.Attachment, error) {
+	return s.AddAttachmentWithID(ctx, userID, noteID, "", fileName, fileType, data, isInline)
+}
+
+// AddAttachmentWithID migra un adjunto manteniendo su UUID estable.
+func (s *NoteService) AddAttachmentWithID(ctx context.Context, userID, noteID, attachmentID, fileName, fileType string, data []byte, isInline bool) (*model.Attachment, error) {
 	if !utils.ValidateUUID(noteID) {
 		return nil, newServiceErrorMsg(utils.ErrNotFound, "nota no encontrada")
 	}
@@ -1625,11 +1683,38 @@ func (s *NoteService) AddAttachment(ctx context.Context, userID string, noteID s
 	// genérico (application/octet-stream) lo resuelve por extensión y sniffing
 	// del binario, en paridad con RealDriveClient/MockClient.
 	fileType = drive.DetectMimeType(fileName, fileType, data)
+	if attachmentID == "" {
+		attachmentID = uuid.NewString()
+	}
+	if !utils.ValidateUUID(attachmentID) {
+		return nil, newServiceErrorMsg(utils.ErrBadRequest, "attachment_id inválido")
+	}
+	if _, ok := s.drive.(drive.AttachmentIdentityClient); ok {
+		if existing, getErr := s.attachments.GetByID(ctx, attachmentID); getErr == nil && existing != nil {
+			if existing.NoteID != noteID {
+				return nil, newServiceError(utils.ErrForbidden)
+			}
+		}
+	}
 	uploadCtx, cancelUpload := withDriveTimeout(ctx)
 	var extID, url string
+	createdDriveFile := false
 	err = retryDriveOperation(uploadCtx, driveRetryMaxAttempts, func() error {
 		var opErr error
-		extID, url, opErr = s.observedDriveUploadAttachment(uploadCtx, userID, noteID, fileName, fileType, data, isInline)
+		if identity, ok := s.drive.(drive.AttachmentIdentityClient); ok {
+			extID, url, opErr = identity.FindAttachmentByID(uploadCtx, userID, noteID, attachmentID)
+			if opErr == nil && extID == "" {
+				extID, url, opErr = identity.UploadAttachmentWithID(uploadCtx, userID, noteID, attachmentID, fileName, fileType, data, isInline)
+				if opErr == nil {
+					createdDriveFile = true
+				}
+			}
+		} else {
+			extID, url, opErr = s.observedDriveUploadAttachment(uploadCtx, userID, noteID, fileName, fileType, data, isInline)
+			if opErr == nil {
+				createdDriveFile = true
+			}
+		}
 		return opErr
 	})
 	cancelUpload()
@@ -1644,14 +1729,33 @@ func (s *NoteService) AddAttachment(ctx context.Context, userID string, noteID s
 		return nil, ErrDriveUnavailable
 	}
 	size := len(data)
-	att, err := s.observedAttachmentsCreate(ctx, noteID, extID, url, fileType, &fileName, &size, isInline)
+	var att *model.Attachment
+	if existing, getErr := s.attachments.GetByID(ctx, attachmentID); getErr == nil && existing != nil {
+		if store, ok := s.attachments.(AttachmentSyncStore); ok {
+			att, err = store.UpdateDriveFile(ctx, attachmentID, extID, url)
+		} else {
+			err = ErrInternalDatabase
+		}
+	} else if store, ok := s.attachments.(AttachmentSyncStore); ok {
+		att, err = store.CreateWithID(ctx, attachmentID, noteID, extID, url, fileType, &fileName, &size, isInline)
+	} else {
+		att, err = s.observedAttachmentsCreate(ctx, noteID, extID, url, fileType, &fileName, &size, isInline)
+	}
+	if err == nil && s.driveAccount != nil && s.driveLocations != nil {
+		if email, e := s.driveAccount.ConnectedDriveEmail(ctx, userID); e == nil && email != "" {
+			_ = s.driveLocations.SetCurrent(ctx, userID, model.DriveEntityAttachment, attachmentID, email, extID, &url)
+		}
+	}
 	if err != nil {
 		// Compensación: PG falló tras UploadAttachment OK -> borrar huérfano.
-		compCtx, cancelComp := withDriveTimeout(ctx)
-		compErr := retryDriveOperation(compCtx, driveRetryMaxAttempts, func() error {
-			return s.observedDriveDeleteAttachment(compCtx, userID, extID)
-		})
-		cancelComp()
+		var compErr error
+		if createdDriveFile {
+			compCtx, cancelComp := withDriveTimeout(ctx)
+			compErr = retryDriveOperation(compCtx, driveRetryMaxAttempts, func() error {
+				return s.observedDriveDeleteAttachment(compCtx, userID, extID)
+			})
+			cancelComp()
+		}
 		if compErr != nil {
 			_ = s.observedNotesEnqueueDriveOperation(ctx, "delete_attachment", noteID, "", extID, userID, map[string]any{"reason": "add_attachment_orphan"})
 			log.Printf("[CRITICAL_UNRECONCILED] notes: addAttachment compensación falló (file %s): %v - PG error: %v", extID, compErr, err)

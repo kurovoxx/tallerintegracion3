@@ -177,6 +177,14 @@ func runServer(pool *pgxpool.Pool, driveClient drive.Client, cfg *config.Config)
 	social, members := newSocialAdapters(cfg)
 	svc := service.NewNoteService(noteStore, attStore, savedStore, likeStore, sharedStore, driveClient, social)
 	injectIdentityProfiles(svc, cfg)
+	locationStore := service.NewPGDriveLocationStore(pool)
+	if err := locationStore.EnsureSchema(context.Background()); err != nil {
+		log.Printf("notes: drive location schema unavailable: %v", err)
+	} else {
+		svc.SetDriveLocationStore(locationStore)
+	}
+	driveAccountStore := service.NewPGDriveEmailStore(pool)
+	svc.SetDriveAccountResolver(driveAccountStore)
 	svc.SetAccountDeletionRepository(deletionRepo)
 	// Directorio de correos para share restricted: adaptador HTTP real a Social
 	// (o memoria solo con DEV_SEED_SOCIAL explícito).

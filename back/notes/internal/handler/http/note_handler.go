@@ -605,6 +605,7 @@ func (h *NoteHandler) UploadAttachment(c *gin.Context) {
 	}
 	// también respetar header
 	isInline := c.Query("is_inline") == "true" || c.PostForm("is_inline") == "true"
+	attachmentID := strings.TrimSpace(c.PostForm("attachment_id"))
 	fileType := header.Header.Get("Content-Type")
 	if fileType == "" {
 		fileType = "application/octet-stream"
@@ -616,7 +617,7 @@ func (h *NoteHandler) UploadAttachment(c *gin.Context) {
 		respondMimeValidationError(c, mimeErr)
 		return
 	}
-	att, err := h.svc.AddAttachment(c.Request.Context(), userID, noteID, header.Filename, sniffedType, data, isInline)
+	att, err := h.svc.AddAttachmentWithID(c.Request.Context(), userID, noteID, attachmentID, header.Filename, sniffedType, data, isInline)
 	if err != nil {
 		handleServiceError(c, err)
 		return
