@@ -115,9 +115,15 @@ func (s RunStats) empty() bool {
 func (s *EvaluationReminderService) RunOnce(ctx context.Context, now time.Time) (RunStats, error) {
 	var stats RunStats
 	local := now.In(s.cfg.Location)
-	today := time.Date(local.Year(), local.Month(), local.Day(), 0, 0, 0, 0, s.cfg.Location)
+	// Fechas civiles en hora de Chile (ver civil_date.go: sin medianoches
+	// locales, que no existen en el cambio de horario de septiembre).
+	today := civilDateIn(now, s.cfg.Location)
 	if local.Hour() >= s.cfg.SendHour {
-		planned, err := s.store.PlanDay(ctx, today.AddDate(0, 0, 1).Format("2006-01-02"), now)
+		tomorrow, err := addCivilDays(today, 1)
+		if err != nil {
+			return stats, err
+		}
+		planned, err := s.store.PlanDay(ctx, tomorrow, now)
 		if err != nil {
 			return stats, err
 		}
@@ -166,12 +172,12 @@ func (s *EvaluationReminderService) RunOnce(ctx context.Context, now time.Time) 
 
 // process decide el destino de una delivery tomada. Nunca devuelve error:
 // todo fallo se traduce en reintento o en un estado final con motivo.
-func (s *EvaluationReminderService) process(ctx context.Context, d model.ReminderDelivery, today, now time.Time) model.ReminderOutcome {
+func (s *EvaluationReminderService) process(ctx context.Context, d model.ReminderDelivery, today string, now time.Time) model.ReminderOutcome {
 	if d.Attempts > s.cfg.MaxAttempts {
 		return model.ReminderOutcome{Status: model.ReminderFailed, Reason: model.ReminderReasonMaxAttempts}
 	}
 	// Nunca se envía el día de la evaluación ni después.
-	if d.EvaluationDate <= today.Format("2006-01-02") {
+	if d.EvaluationDate <= today {
 		return model.ReminderOutcome{Status: model.ReminderSkipped, Reason: model.ReminderReasonExpired}
 	}
 	prefs, err := s.settings.Get(ctx, d.UserID)
