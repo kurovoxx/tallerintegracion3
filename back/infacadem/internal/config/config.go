@@ -18,6 +18,9 @@ type Config struct {
 	JWTSecret string
 	// GRPCPort es el puerto del servidor gRPC (GetSubject para Notes).
 	GRPCPort string
+	// AIServiceURL (opcional) apunta a back/ai, p. ej. http://ai:8084. Vacío
+	// = sin fallback de IA en las sugerencias de nombres de ramo.
+	AIServiceURL string
 }
 
 // Load lee .env (si existe) y el entorno, aplicando defaults.
@@ -40,10 +43,11 @@ func Load() *Config {
 	_ = godotenv.Load()
 
 	cfg := &Config{
-		DatabaseURL: os.Getenv("DATABASE_URL"),
-		Port:        os.Getenv("PORT"),
-		JWTSecret:   os.Getenv("JWT_SECRET"),
-		GRPCPort:    os.Getenv("GRPC_PORT"),
+		DatabaseURL:  os.Getenv("DATABASE_URL"),
+		Port:         os.Getenv("PORT"),
+		JWTSecret:    os.Getenv("JWT_SECRET"),
+		GRPCPort:     os.Getenv("GRPC_PORT"),
+		AIServiceURL: os.Getenv("AI_SERVICE_URL"),
 	}
 	if cfg.Port == "" {
 		cfg.Port = "8081"
