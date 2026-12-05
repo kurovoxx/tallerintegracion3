@@ -143,6 +143,51 @@ void main() {
     });
   }
 
+  testWidgets('grupo real sin sprints muestra estado vacío sin fallar', (
+    t,
+  ) async {
+    SharedPreferences.setMockInitialValues({});
+    await SessionManager.saveSession('test', {'id': 'u'});
+    const group = '11111111-1111-1111-1111-111111111111';
+    final service = SocialService(
+      client: MockClient((r) async {
+        Object body = {};
+        if (r.url.servicePath.endsWith('/workspace')) {
+          body = {
+            'group': {'id': group},
+            'sprint_sheet': {'sheets': [], 'tasks': []},
+          };
+        } else if (r.url.servicePath.endsWith('/members')) {
+          body = [];
+        }
+        return http.Response(
+          jsonEncode(body),
+          200,
+          headers: {'content-type': 'application/json'},
+        );
+      }),
+    );
+    addTearDown(service.dispose);
+    addTearDown(SessionManager.clear);
+    t.view.physicalSize = const Size(1200, 1000);
+    t.view.devicePixelRatio = 1;
+    addTearDown(t.view.resetPhysicalSize);
+    addTearDown(t.view.resetDevicePixelRatio);
+
+    await t.pumpWidget(
+      MaterialApp(
+        home: SprintSheetScreen(groupId: group, service: service),
+      ),
+    );
+    await t.pumpAndSettle();
+
+    expect(find.text('SIN SPRINTS CONFIGURADOS'), findsOneWidget);
+    expect(find.text('Aún no hay sprints configurados.'), findsOneWidget);
+    expect(find.text('+ NUEVO SPRINT'), findsOneWidget);
+    expect(t.takeException(), isNull);
+    await t.pumpWidget(const SizedBox());
+  });
+
   testWidgets('Eliminar sprint con confirmación y reselección vecina', (
     t,
   ) async {
