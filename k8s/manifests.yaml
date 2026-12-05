@@ -197,6 +197,9 @@ spec:
           env:
             - {name: PORT, value: "8081"}
             - {name: GRPC_PORT, value: "9081"}
+            # Recordatorios de evaluaciones (5_4_4): SMTP_* e INTERNAL_API_KEY
+            # llegan por envFrom ti3-secrets, igual que en auth.
+            - {name: IDENTITY_GRPC_ADDR, value: "auth:9080"}
           readinessProbe:
             httpGet:
               path: /health

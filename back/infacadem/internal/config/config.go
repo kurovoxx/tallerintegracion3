@@ -4,6 +4,9 @@ import (
 	"log"
 	"os"
 	"path/filepath"
+	"strconv"
+	"strings"
+	"time"
 
 	"github.com/joho/godotenv"
 )
@@ -21,6 +24,22 @@ type Config struct {
 	// AIServiceURL (opcional) apunta a back/ai, p. ej. http://ai:8084. Vacío
 	// = sin fallback de IA en las sugerencias de nombres de ramo.
 	AIServiceURL string
+
+	// Recordatorios de evaluaciones por correo (5_4_4). El worker solo
+	// arranca con SMTP completo e IDENTITY_GRPC_ADDR; si falta algo se
+	// registra el motivo y el resto del servicio sigue igual.
+	EvaluationRemindersEnabled bool          // EVALUATION_REMINDERS_ENABLED (true)
+	EvaluationReminderSendHour int           // EVALUATION_REMINDER_SEND_HOUR (9, hora de Chile)
+	EvaluationReminderInterval time.Duration // EVALUATION_REMINDER_INTERVAL (5m)
+	IdentityGRPCAddr           string        // IDENTITY_GRPC_ADDR, p. ej. auth:9080
+	InternalAPIKey             string        // INTERNAL_API_KEY (x-internal-key hacia Auth)
+	SMTPHost                   string        // SMTP_HOST (smtp.gmail.com)
+	SMTPPort                   string        // SMTP_PORT (587)
+	SMTPUsername               string        // SMTP_USERNAME
+	SMTPPassword               string        // SMTP_PASSWORD; vacío = sin envío
+	SMTPFrom                   string        // SMTP_FROM; vacío = SMTP_USERNAME
+	SMTPFromName               string        // SMTP_FROM_NAME; vacío = "Sigma Academy"
+	SMTPTLSMode                string        // SMTP_TLS_MODE: starttls (587) o tls (465)
 }
 
 // Load lee .env (si existe) y el entorno, aplicando defaults.
@@ -55,9 +74,70 @@ func Load() *Config {
 	if cfg.GRPCPort == "" {
 		cfg.GRPCPort = "9081"
 	}
+	cfg.EvaluationRemindersEnabled = envBool("EVALUATION_REMINDERS_ENABLED", true)
+	cfg.EvaluationReminderSendHour = envInt("EVALUATION_REMINDER_SEND_HOUR", 9, 0, 23)
+	cfg.EvaluationReminderInterval = envDuration("EVALUATION_REMINDER_INTERVAL", 5*time.Minute)
+	cfg.IdentityGRPCAddr = strings.TrimSpace(os.Getenv("IDENTITY_GRPC_ADDR"))
+	cfg.InternalAPIKey = strings.TrimSpace(os.Getenv("INTERNAL_API_KEY"))
+	cfg.SMTPHost = envDefault("SMTP_HOST", "smtp.gmail.com")
+	cfg.SMTPPort = envDefault("SMTP_PORT", "587")
+	cfg.SMTPUsername = strings.TrimSpace(os.Getenv("SMTP_USERNAME"))
+	cfg.SMTPPassword = os.Getenv("SMTP_PASSWORD")
+	cfg.SMTPFrom = strings.TrimSpace(os.Getenv("SMTP_FROM"))
+	cfg.SMTPFromName = strings.TrimSpace(os.Getenv("SMTP_FROM_NAME"))
+	cfg.SMTPTLSMode = strings.TrimSpace(os.Getenv("SMTP_TLS_MODE"))
 	if cfg.JWTSecret == "" {
 		cfg.JWTSecret = "dev-jwt-secret-change-me"
 		log.Print("config: JWT_SECRET no seteado, usando fallback (no usar en prod)")
 	}
 	return cfg
+}
+
+func envDefault(name, def string) string {
+	if v := strings.TrimSpace(os.Getenv(name)); v != "" {
+		return v
+	}
+	return def
+}
+
+// envBool: "true/1/yes" o "false/0/no"; vacío o inválido = def (inválido se
+// registra para no fallar en silencio).
+func envBool(name string, def bool) bool {
+	raw := strings.ToLower(strings.TrimSpace(os.Getenv(name)))
+	switch raw {
+	case "":
+		return def
+	case "true", "1", "yes":
+		return true
+	case "false", "0", "no":
+		return false
+	}
+	log.Printf("config: %s inválido, usando %v", name, def)
+	return def
+}
+
+func envInt(name string, def, lo, hi int) int {
+	raw := strings.TrimSpace(os.Getenv(name))
+	if raw == "" {
+		return def
+	}
+	v, err := strconv.Atoi(raw)
+	if err != nil || v < lo || v > hi {
+		log.Printf("config: %s inválido, usando %d", name, def)
+		return def
+	}
+	return v
+}
+
+func envDuration(name string, def time.Duration) time.Duration {
+	raw := strings.TrimSpace(os.Getenv(name))
+	if raw == "" {
+		return def
+	}
+	v, err := time.ParseDuration(raw)
+	if err != nil || v < time.Minute {
+		log.Printf("config: %s inválido (mínimo 1m), usando %s", name, def)
+		return def
+	}
+	return v
 }

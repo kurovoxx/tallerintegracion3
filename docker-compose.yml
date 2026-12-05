@@ -194,6 +194,21 @@ services:
       GRPC_PORT: 9081
       # Fallback opcional de IA para sugerir nombres de ramo (vacío = off).
       AI_SERVICE_URL: ${ACADEMIC_AI_SERVICE_URL:-http://ai:8084}
+      # Recordatorios de evaluaciones por correo (5_4_4): resumen del día
+      # siguiente desde las 09:00 America/Santiago. Sin SMTP_PASSWORD el
+      # worker no arranca (se registra el motivo) y el resto sigue igual.
+      EVALUATION_REMINDERS_ENABLED: ${EVALUATION_REMINDERS_ENABLED:-true}
+      EVALUATION_REMINDER_SEND_HOUR: ${EVALUATION_REMINDER_SEND_HOUR:-9}
+      EVALUATION_REMINDER_INTERVAL: ${EVALUATION_REMINDER_INTERVAL:-5m}
+      IDENTITY_GRPC_ADDR: ${IDENTITY_GRPC_ADDR-auth:9080}
+      INTERNAL_API_KEY: ${INTERNAL_API_KEY:-dev-internal-key-change-me}
+      SMTP_HOST: ${SMTP_HOST:-smtp.gmail.com}
+      SMTP_PORT: ${SMTP_PORT:-587}
+      SMTP_USERNAME: ${SMTP_USERNAME:-sigmaacademy.noreply@gmail.com}
+      SMTP_PASSWORD: ${SMTP_PASSWORD:-}
+      SMTP_FROM: ${SMTP_FROM:-}
+      SMTP_FROM_NAME: ${SMTP_FROM_NAME:-Sigma Academy}
+      SMTP_TLS_MODE: ${SMTP_TLS_MODE:-starttls}
     depends_on:
       postgres:
         condition: service_healthy
