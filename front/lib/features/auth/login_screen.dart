@@ -9,6 +9,7 @@ import '../../core/services/auth_service.dart';
 import '../../core/services/session_manager.dart';
 import '../../core/theme/app_theme.dart';
 import '../../core/widgets/main_shell.dart';
+import '../../core/widgets/university_combobox.dart';
 import 'email_not_verified_dialog.dart';
 import 'email_verification_screen.dart';
 import 'password_recovery_screen.dart';
@@ -773,28 +774,13 @@ class _LoginScreenState extends State<LoginScreen> {
           const SizedBox(height: 16),
 
           // Mapea a identity.profiles.institution (no existe columna "career"
-          // en el MER). Se deja el hint explícito para no confundir al usuario.
+          // en el MER). El combobox guarda el nombre oficial o el texto libre
+          // de "Otra" en el mismo controller, así el envío no cambia.
           const AppFieldLabel('INSTITUCIÓN / CASA DE ESTUDIOS'),
           const SizedBox(height: 6),
-          TextFormField(
+          UniversityCombobox(
             controller: _regInstitutionController,
-            textInputAction: TextInputAction.next,
-            inputFormatters: [LengthLimitingTextInputFormatter(200)],
-            style: TextStyle(
-              fontWeight: FontWeight.w700,
-              fontSize: 14,
-              color: AppColors.text,
-            ),
-            decoration: appInputDecoration(
-              'Ej. Universidad Católica de Temuco',
-            ),
-            validator: (v) {
-              final institution = v?.trim() ?? '';
-              if (institution.isEmpty) return 'La institución es requerida';
-              if (institution.length < 3)
-                return 'Ingresa una institución válida';
-              return null;
-            },
+            isRequired: true,
           ),
           const SizedBox(height: 16),
 
