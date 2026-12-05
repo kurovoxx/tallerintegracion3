@@ -99,6 +99,11 @@ message User {
   optional string photo_thumb_url = 4;
   // Código público del perfil (ver GetUserResponse.public_id).
   optional string public_id = 5;
+  // true si identity.users.email_verified_at no es NULL. Lo usa Academic
+  // para no enviar recordatorios de evaluaciones a correos sin confirmar
+  // (tarea 5_4_4). Un servidor que no lo informe deja false: el consumidor
+  // trata la ausencia como "no verificado" y no envía.
+  bool email_verified = 6;
 }
 
 message LookupUsersRequest {

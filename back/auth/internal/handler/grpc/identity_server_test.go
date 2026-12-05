@@ -99,7 +99,7 @@ func newTestIdentity(t *testing.T) identityv1.IdentityServiceClient {
 	email := "ada@test.invalid"
 	adaPublicID := "a8kp92mqwx7r"
 	repo := &fakeUserRepo{users: map[string]model.PublicUser{
-		testAda:  {UserID: testAda, Email: email, DisplayName: &name, PublicID: &adaPublicID},
+		testAda:  {UserID: testAda, Email: email, DisplayName: &name, PublicID: &adaPublicID, EmailVerified: true},
 		testSolo: {UserID: testSolo, Email: "solo@test.invalid"},
 	}}
 	jwtSvc, err := service.NuevoJWTService(service.ConfiguracionJWT{
@@ -228,6 +228,27 @@ func TestIdentityServer_PublicIDEnLookup(t *testing.T) {
 	}
 	if got[testSolo].PublicId != nil {
 		t.Fatalf("sin public_id debe venir ausente: %v", got[testSolo])
+	}
+}
+
+// TestIdentityServer_EmailVerifiedEnLookup: LookupUsers informa si el correo
+// está confirmado (Academic no envía recordatorios a cuentas sin verificar,
+// 5_4_4); sin confirmar viaja como false.
+func TestIdentityServer_EmailVerifiedEnLookup(t *testing.T) {
+	c := newTestIdentity(t)
+	r, err := c.LookupUsers(authedCtx(), &identityv1.LookupUsersRequest{UserIds: []string{testAda, testSolo}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := map[string]bool{}
+	for _, x := range r.GetUsers() {
+		got[x.GetUserId()] = x.GetEmailVerified()
+	}
+	if !got[testAda] {
+		t.Fatalf("ada verificada debe venir email_verified=true: %v", got)
+	}
+	if got[testSolo] {
+		t.Fatalf("solo sin verificar debe venir email_verified=false: %v", got)
 	}
 }
 

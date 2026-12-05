@@ -116,6 +116,7 @@ func (s *IdentityServer) LookupUsers(ctx context.Context, req *identityv1.Lookup
 			DisplayName:   u.DisplayName,
 			PhotoThumbUrl: u.PhotoThumbURL,
 			PublicId:      u.PublicID,
+			EmailVerified: u.EmailVerified,
 		})
 	}
 	return &identityv1.LookupUsersResponse{Users: users}, nil

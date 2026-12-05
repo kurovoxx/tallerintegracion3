@@ -21,4 +21,7 @@ type PublicUser struct {
 	DisplayName   *string `json:"display_name,omitempty"`
 	PhotoThumbURL *string `json:"photo_thumb_url,omitempty"`
 	PublicID      *string `json:"public_id,omitempty"`
+	// EmailVerified: identity.users.email_verified_at IS NOT NULL. Solo
+	// viaja por los canales internos (lookup HTTP/gRPC), nunca al front.
+	EmailVerified bool `json:"email_verified"`
 }

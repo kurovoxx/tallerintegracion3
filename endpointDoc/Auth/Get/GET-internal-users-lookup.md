@@ -19,4 +19,4 @@ Permite consultar en lote (batch) la información pública de múltiples usuario
 ## 4. Flujo Técnico (Paso a Paso)
 1. Valida `X-Internal-Key`.
 2. Parsea la lista de UUIDs.
-3. Ejecuta `SELECT u.id, u.email, p.display_name, p.photo_url FROM identity.users u JOIN identity.profiles p ON u.id = p.user_id WHERE u.id = ANY($1)`.
+3. Ejecuta `SELECT u.id, u.email, p.display_name, p.photo_url FROM identity.users u JOIN identity.profiles p ON u.id = p.user_id WHERE u.id = ANY($1)`. Cada usuario incluye además `email_verified` (`email_verified_at IS NOT NULL`), mismo dato que `LookupUsers` por gRPC (5_4_4).
