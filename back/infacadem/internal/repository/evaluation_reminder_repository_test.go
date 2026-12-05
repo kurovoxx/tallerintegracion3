@@ -94,7 +94,7 @@ func TestReminderRepo_PlanDay(t *testing.T) {
 	seedGrade(t, pool, subB, "B-prueba", reminderDay, "pending", nil, nil)
 
 	r := NewEvaluationReminderRepository(pool)
-	n, err := r.PlanDay(ctx, reminderDay)
+	n, err := r.PlanDay(ctx, reminderDay, time.Now())
 	if err != nil || n != 3 {
 		t.Fatalf("debe planificar 3 evaluaciones: %d %v", n, err)
 	}
@@ -105,13 +105,13 @@ func TestReminderRepo_PlanDay(t *testing.T) {
 	if countDeliveries(t, pool) != 2 {
 		t.Fatalf("una delivery por usuario: %d", countDeliveries(t, pool))
 	}
-	if n, err := r.PlanDay(ctx, reminderDay); err != nil || n != 0 || countDeliveries(t, pool) != 2 {
+	if n, err := r.PlanDay(ctx, reminderDay, time.Now()); err != nil || n != 0 || countDeliveries(t, pool) != 2 {
 		t.Fatalf("replanificar no debe duplicar: %d %v", n, err)
 	}
 
 	// Evaluación agregada tarde: nuevo resumen solo con ella.
 	seedGrade(t, pool, subA, "A-tardia", reminderDay, "pending", nil, nil)
-	if n, _ := r.PlanDay(ctx, reminderDay); n != 1 || countDeliveries(t, pool) != 3 {
+	if n, _ := r.PlanDay(ctx, reminderDay, time.Now()); n != 1 || countDeliveries(t, pool) != 3 {
 		t.Fatalf("la evaluación tardía va en un resumen nuevo: %d deliveries=%d", n, countDeliveries(t, pool))
 	}
 
@@ -120,7 +120,7 @@ func TestReminderRepo_PlanDay(t *testing.T) {
 		t.Fatal(err)
 	}
 	seedGrade(t, pool, subB, "B-tardia", reminderDay, "pending", nil, nil)
-	if n, _ := r.PlanDay(ctx, reminderDay); n != 0 {
+	if n, _ := r.PlanDay(ctx, reminderDay, time.Now()); n != 0 {
 		t.Fatalf("con la preferencia desactivada no se planifica: %d", n)
 	}
 }
@@ -133,12 +133,14 @@ func TestReminderRepo_ClaimLeaseYFencing(t *testing.T) {
 	sub := mustSubject(t, pool, repoUserA, mustCurriculum(t, pool, repoUserA, "Malla"), "Cálculo")
 	seedGrade(t, pool, sub, "Prueba", reminderDay, "pending", nil, nil)
 	r := NewEvaluationReminderRepository(pool)
-	if _, err := r.PlanDay(ctx, reminderDay); err != nil {
+	now := time.Now()
+	if _, err := r.PlanDay(ctx, reminderDay, now); err != nil {
 		t.Fatal(err)
 	}
-	now := time.Now()
 	lease := 5 * time.Minute
 
+	// Lo planificado con `now` se toma en esa misma pasada (sin esperar
+	// al siguiente intervalo).
 	first, err := r.ClaimNext(ctx, now, lease)
 	if err != nil || first == nil || first.Attempts != 1 || first.EvaluationDate != reminderDay || first.UserID != repoUserA {
 		t.Fatalf("claim: %+v %v", first, err)
@@ -174,7 +176,7 @@ func TestReminderRepo_ReintentoRespetaNextAttempt(t *testing.T) {
 	sub := mustSubject(t, pool, repoUserA, mustCurriculum(t, pool, repoUserA, "Malla"), "Cálculo")
 	seedGrade(t, pool, sub, "Prueba", reminderDay, "pending", nil, nil)
 	r := NewEvaluationReminderRepository(pool)
-	_, _ = r.PlanDay(ctx, reminderDay)
+	_, _ = r.PlanDay(ctx, reminderDay, time.Now())
 	now := time.Now()
 	d, _ := r.ClaimNext(ctx, now, time.Minute)
 	next := now.Add(10 * time.Minute)
@@ -202,7 +204,7 @@ func TestReminderRepo_ListValidItemsRevalida(t *testing.T) {
 	graded := seedGrade(t, pool, sub, "Con nota", reminderDay, "pending", nil, nil)
 	deleted := seedGrade(t, pool, sub, "Borrada", reminderDay, "pending", nil, nil)
 	r := NewEvaluationReminderRepository(pool)
-	if n, _ := r.PlanDay(ctx, reminderDay); n != 4 {
+	if n, _ := r.PlanDay(ctx, reminderDay, time.Now()); n != 4 {
 		t.Fatalf("planificadas: %d", n)
 	}
 	d, _ := r.ClaimNext(ctx, time.Now(), time.Minute)
@@ -225,7 +227,7 @@ func TestReminderRepo_ListValidItemsRevalida(t *testing.T) {
 		t.Fatalf("datos del ítem: %+v", items[0])
 	}
 	// La evaluación movida se planifica para su nueva fecha.
-	if n, _ := r.PlanDay(ctx, reminderOther); n != 1 {
+	if n, _ := r.PlanDay(ctx, reminderOther, time.Now()); n != 1 {
 		t.Fatalf("la nueva fecha debe planificarse: %d", n)
 	}
 }
@@ -243,7 +245,7 @@ func TestReminderRepo_ClaimConcurrenteSinDuplicados(t *testing.T) {
 	var wg sync.WaitGroup
 	for i := 0; i < 4; i++ {
 		wg.Add(1)
-		go func() { defer wg.Done(); _, _ = r.PlanDay(ctx, reminderDay) }()
+		go func() { defer wg.Done(); _, _ = r.PlanDay(ctx, reminderDay, time.Now()) }()
 	}
 	wg.Wait()
 	if n := countDeliveries(t, pool); n != 4 {
@@ -293,7 +295,7 @@ func TestReminderRepo_CicloConPoolDeProduccion(t *testing.T) {
 	}
 	defer pool.Close()
 	r := NewEvaluationReminderRepository(pool)
-	if n, err := r.PlanDay(ctx, reminderDay); err != nil || n != 1 {
+	if n, err := r.PlanDay(ctx, reminderDay, time.Now()); err != nil || n != 1 {
 		t.Fatalf("plan: %d %v", n, err)
 	}
 	d, err := r.ClaimNext(ctx, time.Now(), time.Minute)

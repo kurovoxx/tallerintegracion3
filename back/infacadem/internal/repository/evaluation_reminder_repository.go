@@ -28,9 +28,11 @@ func NewEvaluationReminderRepository(pool *pgxpool.Pool) *EvaluationReminderRepo
 // PlanDay crea, para cada usuario con evaluaciones pendientes en
 // evaluationDate (yyyy-MM-dd) aún no recordadas y con la preferencia activa,
 // una delivery pending con sus ítems. Idempotente: una evaluación ya
-// incluida para esa fecha no vuelve a planificarse. Devuelve cuántas
-// evaluaciones quedaron planificadas.
-func (r *EvaluationReminderRepository) PlanDay(ctx context.Context, evaluationDate string) (int64, error) {
+// incluida para esa fecha no vuelve a planificarse. next_attempt_at = now
+// (el mismo instante con que la pasada busca deliveries), así lo
+// planificado se envía en esa misma pasada. Devuelve cuántas evaluaciones
+// quedaron planificadas.
+func (r *EvaluationReminderRepository) PlanDay(ctx context.Context, evaluationDate string, now time.Time) (int64, error) {
 	tx, err := r.pool.BeginTx(ctx, pgx.TxOptions{})
 	if err != nil {
 		return 0, err
@@ -55,15 +57,15 @@ func (r *EvaluationReminderRepository) PlanDay(ctx context.Context, evaluationDa
 				WHERE i.grade_id = g.id AND i.scheduled_date = g.scheduled_date
 			  )
 		), deliveries AS (
-			INSERT INTO academic.evaluation_reminder_deliveries (user_id, evaluation_date)
-			SELECT DISTINCT user_id, $1::date FROM candidates
+			INSERT INTO academic.evaluation_reminder_deliveries (user_id, evaluation_date, next_attempt_at)
+			SELECT DISTINCT user_id, $1::date, $2::timestamptz FROM candidates
 			RETURNING id, user_id
 		)
 		INSERT INTO academic.evaluation_reminder_items (delivery_id, grade_id, scheduled_date)
 		SELECT d.id, c.grade_id, c.scheduled_date
 		FROM candidates c
 		JOIN deliveries d ON d.user_id = c.user_id
-		ON CONFLICT DO NOTHING`, evaluationDate)
+		ON CONFLICT DO NOTHING`, evaluationDate, now.UTC())
 	if err != nil {
 		return 0, fmt.Errorf("plan day: %w", err)
 	}

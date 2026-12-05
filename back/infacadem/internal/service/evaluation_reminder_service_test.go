@@ -35,7 +35,7 @@ func (m *memReminderStore) add(id, date string, attempts int, items ...model.Rem
 	m.items[id] = items
 }
 
-func (m *memReminderStore) PlanDay(_ context.Context, date string) (int64, error) {
+func (m *memReminderStore) PlanDay(_ context.Context, date string, _ time.Time) (int64, error) {
 	m.plannedDates = append(m.plannedDates, date)
 	return 0, m.planErr
 }

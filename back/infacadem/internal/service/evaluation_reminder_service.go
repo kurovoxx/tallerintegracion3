@@ -14,7 +14,7 @@ import (
 
 // EvaluationReminderStore es lo que el worker necesita de la BD.
 type EvaluationReminderStore interface {
-	PlanDay(ctx context.Context, evaluationDate string) (int64, error)
+	PlanDay(ctx context.Context, evaluationDate string, now time.Time) (int64, error)
 	ClaimNext(ctx context.Context, now time.Time, lease time.Duration) (*model.ReminderDelivery, error)
 	ListValidItems(ctx context.Context, deliveryID string) ([]model.ReminderItem, error)
 	Finish(ctx context.Context, d model.ReminderDelivery, out model.ReminderOutcome) (bool, error)
@@ -117,7 +117,7 @@ func (s *EvaluationReminderService) RunOnce(ctx context.Context, now time.Time) 
 	local := now.In(s.cfg.Location)
 	today := time.Date(local.Year(), local.Month(), local.Day(), 0, 0, 0, 0, s.cfg.Location)
 	if local.Hour() >= s.cfg.SendHour {
-		planned, err := s.store.PlanDay(ctx, today.AddDate(0, 0, 1).Format("2006-01-02"))
+		planned, err := s.store.PlanDay(ctx, today.AddDate(0, 0, 1).Format("2006-01-02"), now)
 		if err != nil {
 			return stats, err
 		}
