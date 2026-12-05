@@ -1,12 +1,18 @@
 import 'dart:async';
 import 'dart:convert';
 
+import 'package:http/http.dart' as http;
+
 import 'package:flutter/foundation.dart'
     show TargetPlatform, defaultTargetPlatform, kIsWeb;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import '../../core/common_widgets.dart';
+import '../../core/database/app_database_manager.dart';
+import '../../core/database/local_notes_repository.dart';
+import '../../core/database/app_database.dart';
+import '../../core/services/authed_client.dart';
 import '../../core/models/profile_models.dart';
 import '../../core/services/account_deletion_service.dart';
 import '../../core/services/api_config.dart';
@@ -14,6 +20,7 @@ import '../../core/services/auth_service.dart';
 import '../../core/services/profile_service.dart';
 import '../../core/services/session_expiry_navigation.dart';
 import '../../core/services/session_manager.dart';
+import '../notes/drive_sync_signal.dart';
 import '../../core/theme/app_theme.dart';
 import '../../core/widgets/neobrutalism.dart';
 import '../../core/widgets/university_combobox.dart';
@@ -59,6 +66,16 @@ enum _DriveStatus {
   connected,
   disconnecting,
   error,
+}
+
+class _DriveLocalBackupSummary {
+  const _DriveLocalBackupSummary({
+    required this.noteCount,
+    required this.attachmentCount,
+  });
+
+  final int noteCount;
+  final int attachmentCount;
 }
 
 class ProfileScreen extends StatefulWidget {
@@ -518,6 +535,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
             : _DriveStatus.error,
       );
       messenger.showSnackBar(SnackBar(content: Text(result.message)));
+      if (result.ok) DriveSyncSignal.requestSync();
       if (!result.ok) await _restoreDriveStatus();
     } catch (_) {
       if (!mounted || !_sameSession(revision)) return;
@@ -596,7 +614,100 @@ class _ProfileScreenState extends State<ProfileScreen> {
     }
     final revision = SessionManager.revision.value;
     final messenger = ScaffoldMessenger.of(context);
+    final choice = await showDialog<String>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Desconectar Google Drive'),
+        content: const Text(
+          'Puedes guardar una copia local de tus apuntes y adjuntos antes de desconectar. '
+          'Esa copia se conservará en este dispositivo y se sincronizará al conectar Drive nuevamente.',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, 'cancel'),
+            child: const Text('CANCELAR'),
+          ),
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, 'disconnect'),
+            child: const Text('DESCONECTAR'),
+          ),
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, 'delete_all'),
+            child: const Text('BORRAR TODOS LOS APUNTES'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(ctx, 'backup'),
+            child: const Text('GUARDAR COPIA LOCAL Y DESCONECTAR'),
+          ),
+        ],
+      ),
+    );
+    if (!mounted || choice == null || choice == 'cancel') return;
+    if (choice == 'delete_all') {
+      final confirmedDelete = await showDialog<bool>(
+        context: context,
+        builder: (ctx) => AlertDialog(
+          title: const Text('¿Estás seguro?'),
+          content: const Text(
+            'Esto también eliminará los apuntes de los grupos en los que los hayas compartido.',
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(ctx, false),
+              child: const Text('CANCELAR'),
+            ),
+            FilledButton(
+              onPressed: () => Navigator.pop(ctx, true),
+              child: const Text('ACEPTAR'),
+            ),
+          ],
+        ),
+      );
+      if (confirmedDelete != true) return;
+    }
     setState(() => _driveStatus = _DriveStatus.disconnecting);
+    if (choice == 'delete_all') {
+      try {
+        await _deleteAllNotesBeforeDisconnect(revision);
+      } catch (e) {
+        if (!mounted || !_sameSession(revision)) return;
+        setState(() => _driveStatus = _DriveStatus.connected);
+        messenger.showSnackBar(
+          SnackBar(
+            content: Text(
+              'No se desconectó Drive: no se pudieron borrar todos los apuntes ($e).',
+            ),
+          ),
+        );
+        return;
+      }
+    }
+    _DriveLocalBackupSummary? backupSummary;
+    if (choice == 'backup') {
+      messenger.showSnackBar(
+        const SnackBar(
+          content: Text('Guardando los apuntes en este dispositivo…'),
+          duration: Duration(minutes: 1),
+        ),
+      );
+      try {
+        backupSummary = await _backupDriveNotesLocally(revision);
+        DriveSyncSignal.requestLocalRefresh();
+        messenger.hideCurrentSnackBar();
+      } catch (e) {
+        messenger.hideCurrentSnackBar();
+        if (!mounted || !_sameSession(revision)) return;
+        setState(() => _driveStatus = _DriveStatus.connected);
+        messenger.showSnackBar(
+          SnackBar(
+            content: Text(
+              'No se desconectó Drive: no se pudo completar la copia local ($e).',
+            ),
+          ),
+        );
+        return;
+      }
+    }
     var confirmed = false;
     try {
       final token = SessionManager.token;
@@ -615,7 +726,13 @@ class _ProfileScreenState extends State<ProfileScreen> {
       SnackBar(
         content: Text(
           confirmed
-              ? 'Drive desconectado.'
+              ? (choice == 'delete_all'
+                    ? 'Todos los apuntes fueron borrados y Drive desconectado.'
+                    : choice == 'backup' && backupSummary != null
+                    ? 'Copia local guardada: ${backupSummary.noteCount} apuntes y ${backupSummary.attachmentCount} adjuntos. Drive desconectado.'
+                    : 'Drive desconectado.')
+              : choice == 'backup' && backupSummary != null
+              ? 'Copia local guardada: ${backupSummary.noteCount} apuntes y ${backupSummary.attachmentCount} adjuntos. No se confirmó la desconexión de Drive.'
               : 'No se pudo confirmar la desconexión de Drive.',
         ),
       ),
@@ -623,6 +740,300 @@ class _ProfileScreenState extends State<ProfileScreen> {
     // Relee el estado del backend incluso si falló la petición. Un error de
     // red no se presenta como desconexión de la autorización remota.
     await _restoreDriveStatus();
+  }
+
+  Future<void> _deleteAllNotesBeforeDisconnect(int sessionRevision) async {
+    final ownerId = SessionManager.currentUserId;
+    if (ownerId == null ||
+        ownerId.isEmpty ||
+        (SessionManager.token ?? '').isEmpty) {
+      throw StateError('No hay una sesión de usuario activa.');
+    }
+    final db = await AppDatabaseManager.instance.acquire();
+    final repo = LocalNotesRepository(db);
+    try {
+      var cursor = '';
+      var pages = 0;
+      final remoteIds = <String>{};
+      do {
+        if (SessionManager.revision.value != sessionRevision) {
+          throw StateError('La sesión cambió.');
+        }
+        final query = cursor.isEmpty
+            ? 'limit=100'
+            : 'limit=100&cursor=${Uri.encodeQueryComponent(cursor)}';
+        final response = await AuthedHttp.run(
+          () => http
+              .get(
+                Uri.parse('$notesApiBaseUrl/notes/me?$query'),
+                headers: {'Authorization': 'Bearer ${SessionManager.token}'},
+              )
+              .timeout(const Duration(seconds: 20)),
+        );
+        if (response.statusCode != 200) {
+          throw StateError(
+            'No se pudieron listar los apuntes (${response.statusCode}).',
+          );
+        }
+        final body =
+            jsonDecode(utf8.decode(response.bodyBytes)) as Map<String, dynamic>;
+        for (final item in (body['notes'] as List? ?? const [])) {
+          if (item is Map && item['id'] != null) {
+            remoteIds.add(item['id'].toString());
+          }
+        }
+        cursor = body['next_cursor']?.toString() ?? '';
+        pages++;
+        if (pages > 100) {
+          throw StateError('La paginación de apuntes no terminó.');
+        }
+      } while (cursor.isNotEmpty);
+
+      // El backend elimina shares, permisos administrados y archivos Drive.
+      for (final id in remoteIds) {
+        if (SessionManager.revision.value != sessionRevision) {
+          throw StateError('La sesión cambió.');
+        }
+        final response = await AuthedHttp.run(
+          () => http
+              .delete(
+                Uri.parse('$notesApiBaseUrl/notes/$id'),
+                headers: {'Authorization': 'Bearer ${SessionManager.token}'},
+              )
+              .timeout(const Duration(seconds: 30)),
+        );
+        if (response.statusCode != 200 &&
+            response.statusCode != 204 &&
+            response.statusCode != 404 &&
+            response.statusCode != 410) {
+          throw StateError(
+            'No se pudo borrar el apunte $id (${response.statusCode}).',
+          );
+        }
+        await repo.deleteNote(id);
+      }
+      final localNotes = await repo.getAllNotes(ownerId: ownerId);
+      for (final note in localNotes) {
+        await repo.deleteNote(note.id);
+      }
+      await (db.delete(
+        db.noteTombstones,
+      )..where((t) => t.ownerUserId.equals(ownerId))).go();
+    } finally {
+      AppDatabaseManager.instance.release();
+    }
+  }
+
+  Future<_DriveLocalBackupSummary> _backupDriveNotesLocally(
+    int sessionRevision,
+  ) async {
+    final token = SessionManager.token;
+    final ownerId = SessionManager.currentUserId;
+    if (token == null || token.isEmpty || ownerId == null || ownerId.isEmpty) {
+      throw StateError('No hay una sesión de usuario activa.');
+    }
+    final db = await AppDatabaseManager.instance.acquire();
+    final repo = LocalNotesRepository(db);
+    try {
+      final cachedNotes = await repo.getAllNotes(ownerId: ownerId);
+      final cachedById = {for (final n in cachedNotes) n.id: n};
+      final backedUpIds = <String>{};
+      var cursor = '';
+      var pages = 0;
+      do {
+        if (SessionManager.revision.value != sessionRevision) {
+          throw StateError('La sesión cambió.');
+        }
+        final query = cursor.isEmpty
+            ? 'limit=100'
+            : 'limit=100&cursor=${Uri.encodeQueryComponent(cursor)}';
+        final response = await AuthedHttp.run(
+          () => http
+              .get(
+                Uri.parse('$notesApiBaseUrl/notes/me?$query'),
+                headers: {'Authorization': 'Bearer ${SessionManager.token}'},
+              )
+              .timeout(const Duration(seconds: 20)),
+        );
+        if (response.statusCode != 200) {
+          throw StateError(
+            'No se pudieron listar los apuntes (${response.statusCode}).',
+          );
+        }
+        final body =
+            jsonDecode(utf8.decode(response.bodyBytes)) as Map<String, dynamic>;
+        final notes = (body['notes'] as List? ?? const []).whereType<Map>().map(
+          (e) => Map<String, dynamic>.from(e),
+        );
+        for (final summary in notes) {
+          if (summary['is_own'] == false) continue;
+          final id = summary['id']?.toString() ?? '';
+          if (id.isEmpty) continue;
+          final detailResponse = await AuthedHttp.run(
+            () => http
+                .get(
+                  Uri.parse('$notesApiBaseUrl/notes/$id'),
+                  headers: {'Authorization': 'Bearer ${SessionManager.token}'},
+                )
+                .timeout(const Duration(seconds: 20)),
+          );
+          if (detailResponse.statusCode != 200) {
+            if (detailResponse.statusCode != 404 &&
+                detailResponse.statusCode != 403) {
+              throw StateError(
+                'No se pudo leer el apunte $id (${detailResponse.statusCode}).',
+              );
+            }
+            // Si Drive ya no sirve este archivo (cuenta cambiada o archivo
+            // inaccesible), rescata la copia local. Si el apunte seguía con ID
+            // temporal, promuévelo al UUID remoto cuando el título sea único.
+            var cached = cachedById[id];
+            if (cached == null) {
+              final title = (summary['title']?.toString() ?? '').trim();
+              final candidates = cachedNotes
+                  .where(
+                    (n) =>
+                        n.title.trim() == title &&
+                        !RegExp(
+                          r'^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$',
+                        ).hasMatch(n.id),
+                  )
+                  .toList();
+              if (candidates.length == 1) cached = candidates.single;
+            }
+            if (cached == null || cached.content.isEmpty) {
+              throw StateError(
+                'No se pudo leer el apunte $id (${detailResponse.statusCode}) y no hay copia local recuperable.',
+              );
+            }
+            if (cached.id != id) {
+              final promoted = await repo.promoteTempNote(
+                cached.id,
+                id,
+                version: (summary['version'] as num?)?.toInt(),
+              );
+              cached = promoted ?? await repo.getNoteById(id);
+              if (cached == null) {
+                throw StateError(
+                  'No se pudo asociar la copia local al apunte $id.',
+                );
+              }
+            }
+            await repo.upsertNote(
+              LocalNote(
+                id: id,
+                version:
+                    (summary['version'] as num?)?.toInt() ?? cached.version,
+                title: summary['title'] as String? ?? cached.title,
+                content: cached.content,
+                visibility:
+                    summary['visibility'] as String? ?? cached.visibility,
+                updatedAt: DateTime.now(),
+                ownerUserId: ownerId,
+                needsSync: true,
+              ),
+            );
+            backedUpIds.add(id);
+            continue;
+          }
+          final detail =
+              jsonDecode(utf8.decode(detailResponse.bodyBytes))
+                  as Map<String, dynamic>;
+          final content = detail['content'] as String?;
+          if (content == null) {
+            throw StateError('El apunte $id no entregó contenido.');
+          }
+          await repo.upsertNote(
+            LocalNote(
+              id: id,
+              version: (detail['version'] as num?)?.toInt(),
+              title: detail['title'] as String? ?? 'Sin título',
+              content: content,
+              visibility: detail['visibility'] as String? ?? 'private',
+              updatedAt:
+                  DateTime.tryParse(detail['updated_at']?.toString() ?? '') ??
+                  DateTime.now(),
+              ownerUserId: ownerId,
+              needsSync: true,
+            ),
+          );
+          backedUpIds.add(id);
+          for (final raw in (detail['attachments'] as List? ?? const [])) {
+            if (raw is! Map) continue;
+            final a = Map<String, dynamic>.from(raw);
+            final attachmentId =
+                (a['id'] ?? a['attachment_id'])?.toString() ?? '';
+            if (attachmentId.isEmpty) continue;
+            final bytesResponse = await AuthedHttp.run(
+              () => http
+                  .get(
+                    Uri.parse(
+                      '$notesApiBaseUrl/notes/$id/attachments/$attachmentId/content',
+                    ),
+                    headers: {
+                      'Authorization': 'Bearer ${SessionManager.token}',
+                    },
+                  )
+                  .timeout(const Duration(seconds: 30)),
+            );
+            if (bytesResponse.statusCode != 200) {
+              final localBytes = await repo.pendingAttachment(
+                'attachment:$attachmentId',
+                ownerId,
+              );
+              if (localBytes != null && localBytes.bytes.isNotEmpty) continue;
+              throw StateError(
+                'No se pudo respaldar el adjunto $attachmentId (${bytesResponse.statusCode}) y no hay copia local.',
+              );
+            }
+            await repo.savePendingAttachment(
+              placeholder: 'attachment:$attachmentId',
+              noteId: id,
+              ownerId: ownerId,
+              fileName: a['file_name']?.toString() ?? 'adjunto',
+              mime: a['file_type']?.toString() ?? 'application/octet-stream',
+              bytes: Uint8List.fromList(bytesResponse.bodyBytes),
+            );
+          }
+        }
+        cursor = body['next_cursor']?.toString() ?? '';
+        pages++;
+        if (pages > 100) {
+          throw StateError('La paginación de apuntes no terminó.');
+        }
+      } while (cursor.isNotEmpty);
+
+      // Las notas temporales que nunca llegaron al backend ya están guardadas
+      // en Drift. Márcalas también como pendientes para que la lista las trate
+      // como copias locales editables y las suba al reconectar.
+      for (final cached in cachedNotes) {
+        if (backedUpIds.contains(cached.id)) continue;
+        await repo.upsertNote(cached.copyWith(needsSync: true));
+        backedUpIds.add(cached.id);
+      }
+
+      // Verifica en Drift que todas las notas remotas procesadas quedaron
+      // realmente persistidas antes de permitir que se desconecte Drive.
+      final localNotes = await repo.getAllNotes(ownerId: ownerId);
+      final localById = {for (final note in localNotes) note.id: note};
+      for (final id in backedUpIds) {
+        if (!localById.containsKey(id)) {
+          throw StateError('La copia local del apunte $id no se persistió.');
+        }
+      }
+      var attachmentCount = 0;
+      for (final note in localNotes) {
+        attachmentCount += (await repo.pendingAttachmentsForNote(
+          note.id,
+        )).length;
+      }
+      return _DriveLocalBackupSummary(
+        noteCount: localNotes.length,
+        attachmentCount: attachmentCount,
+      );
+    } finally {
+      AppDatabaseManager.instance.release();
+    }
   }
 
   /// «Compartir perfil»: copia SOLO el código público del perfil (nunca un
@@ -663,8 +1074,6 @@ class _ProfileScreenState extends State<ProfileScreen> {
       ),
     );
   }
-
-
 
   Future<void> _handleLogout() async {
     final refreshToken = SessionManager.refreshToken;
@@ -1493,11 +1902,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
-            Icon(
-              Icons.error_outline_rounded,
-              size: 48,
-              color: AppColors.text,
-            ),
+            Icon(Icons.error_outline_rounded, size: 48, color: AppColors.text),
             const SizedBox(height: AppDimens.spaceMd),
             Text(
               'NO SE PUDO CARGAR TU PERFIL',

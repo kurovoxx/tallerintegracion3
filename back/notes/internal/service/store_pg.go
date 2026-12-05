@@ -70,6 +70,12 @@ func NewPGAttachmentStore(pool *pgxpool.Pool) *PGAttachmentStore {
 func (p *PGAttachmentStore) Create(ctx context.Context, noteID, externalFileID, fileURL, fileType string, fileName *string, fileSize *int, isInline bool) (*model.Attachment, error) {
 	return p.repo.Create(ctx, nil, noteID, externalFileID, fileURL, fileType, fileName, fileSize, isInline)
 }
+func (p *PGAttachmentStore) CreateWithID(ctx context.Context, id, noteID, externalFileID, fileURL, fileType string, fileName *string, fileSize *int, isInline bool) (*model.Attachment, error) {
+	return p.repo.CreateWithID(ctx, nil, id, noteID, externalFileID, fileURL, fileType, fileName, fileSize, isInline)
+}
+func (p *PGAttachmentStore) UpdateDriveFile(ctx context.Context, id, externalFileID, fileURL string) (*model.Attachment, error) {
+	return p.repo.UpdateDriveFile(ctx, nil, id, externalFileID, fileURL)
+}
 func (p *PGAttachmentStore) GetByID(ctx context.Context, id string) (*model.Attachment, error) {
 	return p.repo.GetByID(ctx, nil, id)
 }

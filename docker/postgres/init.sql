@@ -646,6 +646,29 @@ CREATE TABLE notes.drive_managed_permissions (
     UNIQUE (note_id, principal_type, principal_key)
 );
 
+-- Trazabilidad de archivos por cuenta Google Drive para migración multi-cuenta
+-- (A -> B -> C -> A) sin duplicados ni pérdida de shares (migración 007).
+CREATE TABLE notes.drive_file_locations (
+    owner_user_id uuid NOT NULL,
+    entity_type varchar(20) NOT NULL CHECK (entity_type IN ('note', 'attachment')),
+    entity_id uuid NOT NULL,
+    drive_account_email varchar(255) NOT NULL,
+    external_file_id varchar(255) NOT NULL,
+    file_url varchar(500),
+    is_current boolean NOT NULL DEFAULT false,
+    updated_at timestamptz NOT NULL DEFAULT now(),
+    PRIMARY KEY (entity_type, entity_id, drive_account_email)
+);
+
+CREATE INDEX idx_drive_file_locations_owner_current
+    ON notes.drive_file_locations (owner_user_id, is_current)
+    WHERE is_current = true;
+
+CREATE UNIQUE INDEX idx_drive_file_locations_entity_current
+    ON notes.drive_file_locations (entity_type, entity_id)
+    WHERE is_current = true;
+
+
 -- =====================================================
 -- SOCIAL / GROUPS SERVICE
 -- =====================================================

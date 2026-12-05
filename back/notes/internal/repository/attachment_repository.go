@@ -20,20 +20,51 @@ func NewAttachmentRepository(pool *pgxpool.Pool) *AttachmentRepository {
 }
 
 func (r *AttachmentRepository) Create(ctx context.Context, db DBTX, noteID, externalFileID, fileURL, fileType string, fileName *string, fileSize *int, isInline bool) (*model.Attachment, error) {
+	return r.CreateWithID(ctx, db, "", noteID, externalFileID, fileURL, fileType, fileName, fileSize, isInline)
+}
+
+// CreateWithID permite preasignar el UUID del adjunto antes de subirlo a Drive
+// para etiquetarlo con notes_attachment_id desde la creación.
+func (r *AttachmentRepository) CreateWithID(ctx context.Context, db DBTX, id, noteID, externalFileID, fileURL, fileType string, fileName *string, fileSize *int, isInline bool) (*model.Attachment, error) {
 	if db == nil {
 		db = r.pool
 	}
 	var a model.Attachment
 	query := `
-		INSERT INTO notes.note_attachments (note_id, external_file_id, file_url, file_type, file_name, file_size_bytes, is_inline)
-		VALUES ($1, $2, $3, $4, $5, $6, $7)
+		INSERT INTO notes.note_attachments (id, note_id, external_file_id, file_url, file_type, file_name, file_size_bytes, is_inline)
+		VALUES (COALESCE(NULLIF($1, '')::uuid, gen_random_uuid()), $2, $3, $4, $5, $6, $7, $8)
 		RETURNING id, note_id, external_file_id, file_url, file_type, file_name, file_size_bytes, is_inline, copied_from_attachment_id, created_at
 	`
-	err := db.QueryRow(ctx, query, noteID, externalFileID, fileURL, fileType, fileName, fileSize, isInline).Scan(
+	err := db.QueryRow(ctx, query, id, noteID, externalFileID, fileURL, fileType, fileName, fileSize, isInline).Scan(
 		&a.ID, &a.NoteID, &a.ExternalFileID, &a.FileURL, &a.FileType, &a.FileName, &a.FileSizeBytes, &a.IsInline, &a.CopiedFromAttachmentID, &a.CreatedAt,
 	)
 	if err != nil {
 		return nil, fmt.Errorf("create attachment: %w", err)
+	}
+	return &a, nil
+}
+
+// UpdateDriveFile actualiza external_file_id y file_url de un adjunto existente
+// conservando su UUID para mantener intactas las referencias attachment:<id>.
+func (r *AttachmentRepository) UpdateDriveFile(ctx context.Context, db DBTX, id, externalFileID, fileURL string) (*model.Attachment, error) {
+	if db == nil {
+		db = r.pool
+	}
+	var a model.Attachment
+	query := `
+		UPDATE notes.note_attachments
+		   SET external_file_id = $2, file_url = $3
+		 WHERE id = $1
+		RETURNING id, note_id, external_file_id, file_url, file_type, file_name, file_size_bytes, is_inline, copied_from_attachment_id, created_at
+	`
+	err := db.QueryRow(ctx, query, id, externalFileID, fileURL).Scan(
+		&a.ID, &a.NoteID, &a.ExternalFileID, &a.FileURL, &a.FileType, &a.FileName, &a.FileSizeBytes, &a.IsInline, &a.CopiedFromAttachmentID, &a.CreatedAt,
+	)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, ErrNotFound
+	}
+	if err != nil {
+		return nil, fmt.Errorf("update attachment drive file: %w", err)
 	}
 	return &a, nil
 }

@@ -170,20 +170,23 @@ func (r *RealDriveClient) FindFileByNoteID(ctx context.Context, ownerUserID stri
 	if err != nil {
 		return "", err
 	}
-	// Excluye adjuntos (notes_attachment=1): solo el .md se adopta como
-	// archivo de la nota. Un binario con la misma notes_note_id nunca debe
-	// devolverse aquí (rompería la recuperación de huérfanos con bytes).
+	// Drive rechaza la negación `not appProperties has` en esta consulta. Busca
+	// todos los archivos de la nota y excluye los adjuntos después de listarlos;
+	// solo el .md puede adoptarse como archivo principal.
 	query := fmt.Sprintf(
-		"appProperties has { key='notes_note_id' and value='%s' } and not appProperties has { key='notes_attachment' } and trashed = false",
+		"appProperties has { key='notes_note_id' and value='%s' } and trashed = false",
 		escapeDriveQueryValue(noteID),
 	)
-	list, err := srv.Files.List().Q(query).Fields("files(id,appProperties)").PageSize(100).Context(ctx).Do()
+	list, err := srv.Files.List().Q(query).Fields("nextPageToken,files(id,appProperties)").PageSize(100).Context(ctx).Do()
 	if err != nil {
 		return "", mapGoogleError("FindFileByNoteID", err)
 	}
 	best := ""
 	for _, f := range list.Files {
 		if f.AppProperties["notes_owner_user_id"] != ownerUserID {
+			continue
+		}
+		if f.AppProperties["notes_attachment"] == "1" {
 			continue
 		}
 		if best == "" || f.Id < best {
@@ -270,6 +273,10 @@ func (r *RealDriveClient) DeleteFile(ctx context.Context, userID string, driveFi
 }
 
 func (r *RealDriveClient) UploadAttachment(ctx context.Context, userID string, noteID string, fileName string, fileType string, data []byte, isInline bool) (string, string, error) {
+	return r.UploadAttachmentWithID(ctx, userID, noteID, "", fileName, fileType, data, isInline)
+}
+
+func (r *RealDriveClient) UploadAttachmentWithID(ctx context.Context, userID, noteID, attachmentID, fileName, fileType string, data []byte, isInline bool) (string, string, error) {
 	if len(data) > 10*1024*1024 {
 		return "", "", &DriveError{Code: 413, Message: "Archivo muy grande"}
 	}
@@ -297,7 +304,7 @@ func (r *RealDriveClient) UploadAttachment(ctx context.Context, userID string, n
 	// ambos archivos quedan ligados a la misma nota en Google Drive. UploadToDrive
 	// lo invoca con noteID vacío (nota aún sin crear) y AddAttachment lo vincula
 	// después; cuando el noteID existe, el adjunto nace ya asociado.
-	props := attachmentFileProperties(userID, noteID)
+	props := attachmentFilePropertiesWithID(userID, noteID, attachmentID)
 	_ = isInline // la clase inline/adjunto vive en Postgres, no en Drive.
 	f, err := srv.Files.Create(&drive.File{
 		Name:          fileName,
@@ -317,6 +324,48 @@ func (r *RealDriveClient) UploadAttachment(ctx context.Context, userID string, n
 		url = fmt.Sprintf("https://drive.google.com/file/d/%s/view", f.Id)
 	}
 	return f.Id, url, nil
+}
+
+// FindAttachmentByID busca en la cuenta Drive conectada un adjunto previamente
+// indexado con notes_attachment_id=attachmentID.
+func (r *RealDriveClient) FindAttachmentByID(ctx context.Context, ownerUserID, noteID, attachmentID string) (string, string, error) {
+	if strings.TrimSpace(attachmentID) == "" {
+		return "", "", nil
+	}
+	srv, err := r.serviceFor(ctx, ownerUserID)
+	if err != nil {
+		return "", "", err
+	}
+	query := fmt.Sprintf(
+		"appProperties has { key='notes_attachment_id' and value='%s' } and appProperties has { key='notes_attachment' and value='1' } and trashed = false",
+		escapeDriveQueryValue(attachmentID),
+	)
+	bestID := ""
+	bestURL := ""
+	err = srv.Files.List().Q(query).Fields("nextPageToken,files(id,webViewLink,appProperties)").PageSize(100).Pages(ctx, func(list *drive.FileList) error {
+		for _, f := range list.Files {
+			if f.AppProperties["notes_owner_user_id"] != ownerUserID {
+				continue
+			}
+			if noteID != "" && f.AppProperties["notes_note_id"] != noteID {
+				continue
+			}
+			if bestID == "" || f.Id < bestID {
+				bestID, bestURL = f.Id, f.WebViewLink
+			}
+		}
+		return nil
+	})
+	if err != nil {
+		return "", "", mapGoogleError("FindAttachmentByID", err)
+	}
+	if bestID == "" {
+		return "", "", nil
+	}
+	if bestURL == "" {
+		bestURL = fmt.Sprintf("https://drive.google.com/file/d/%s/view", bestID)
+	}
+	return bestID, bestURL, nil
 }
 
 func (r *RealDriveClient) DeleteAttachment(ctx context.Context, userID string, externalFileID string) error {
@@ -601,3 +650,4 @@ func (r *RealDriveClient) RevokeAllPermissions(ctx context.Context, ownerUserID 
 
 // Ensure interface compliance
 var _ Client = (*RealDriveClient)(nil)
+var _ AttachmentIdentityClient = (*RealDriveClient)(nil)

@@ -5,6 +5,7 @@ import (
 	"errors"
 	"log"
 	"regexp"
+	"strings"
 
 	"github.com/kurovoxx/tallerintegracion3/back/notes/internal/drive"
 	"github.com/kurovoxx/tallerintegracion3/back/notes/internal/model"
@@ -71,6 +72,14 @@ func (s *NoteService) reconcileOneNote(ctx context.Context, userID string, n *mo
 	}
 	if mdID == "" {
 		return nil // Nunca sincronizada: la crea el pipeline, no este run.
+	}
+	if s.driveAccount != nil && s.driveLocations != nil {
+		if activeEmail, e := s.driveAccount.ConnectedDriveEmail(ctx, userID); e == nil && activeEmail != "" {
+			loc, e := s.driveLocations.GetCurrent(ctx, model.DriveEntityNote, n.ID)
+			if e != nil || loc == nil || !strings.EqualFold(loc.DriveAccountEmail, activeEmail) {
+				return nil // no interpretar el ID de otra cuenta como borrado
+			}
+		}
 	}
 	if _, ok := active[mdID]; !ok {
 		gone, err := s.confirmDriveGone(ctx, userID, mdID)

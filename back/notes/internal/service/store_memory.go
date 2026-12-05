@@ -481,14 +481,31 @@ func (m *MemoryAttachmentStore) SetNoteStore(notes *MemoryNoteStore) {
 	m.notes = notes
 }
 func (m *MemoryAttachmentStore) Create(ctx context.Context, noteID, externalFileID, fileURL, fileType string, fileName *string, fileSize *int, isInline bool) (*model.Attachment, error) {
+	return m.CreateWithID(ctx, "", noteID, externalFileID, fileURL, fileType, fileName, fileSize, isInline)
+}
+func (m *MemoryAttachmentStore) CreateWithID(ctx context.Context, id, noteID, externalFileID, fileURL, fileType string, fileName *string, fileSize *int, isInline bool) (*model.Attachment, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	id := uuid.NewString()
+	if strings.TrimSpace(id) == "" {
+		id = uuid.NewString()
+	}
 	a := &model.Attachment{
 		ID: id, NoteID: noteID, ExternalFileID: externalFileID, FileURL: fileURL, FileType: fileType,
 		FileName: fileName, FileSizeBytes: fileSize, IsInline: isInline, CreatedAt: time.Now().UTC(),
 	}
 	m.atts[id] = a
+	cop := *a
+	return &cop, nil
+}
+func (m *MemoryAttachmentStore) UpdateDriveFile(ctx context.Context, id, externalFileID, fileURL string) (*model.Attachment, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	a, ok := m.atts[id]
+	if !ok {
+		return nil, repository.ErrNotFound
+	}
+	a.ExternalFileID = externalFileID
+	a.FileURL = fileURL
 	cop := *a
 	return &cop, nil
 }

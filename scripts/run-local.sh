@@ -55,13 +55,35 @@ $COMPOSE build notes auth social infacadem ai
 
 echo ">> Prepara Postgres para migraciones locales..."
 $COMPOSE up -d postgres
-for _ in $(seq 1 60); do
-  if $DOCKER exec ti3-postgres pg_isready -U postgres >/dev/null 2>&1; then
+# La imagen oficial de Postgres inicia un servidor temporal mientras aplica
+# /docker-entrypoint-initdb.d y luego lo apaga antes de arrancar el servidor
+# definitivo. pg_isready puede responder durante esa fase temporal; esperar
+# solo por él deja una carrera con las migraciones ejecutadas abajo.
+POSTGRES_INIT_READY=0
+for _ in $(seq 1 120); do
+  if $DOCKER logs ti3-postgres 2>&1 | grep -Eq 'PostgreSQL init process complete; ready for start up\.|Skipping initialization'; then
+    POSTGRES_INIT_READY=1
     break
   fi
   sleep 1
 done
-$DOCKER exec ti3-postgres pg_isready -U postgres >/dev/null
+if [ "$POSTGRES_INIT_READY" != "1" ]; then
+  echo "ERROR: Postgres no terminó su inicialización. Revisa: $DOCKER logs ti3-postgres"
+  exit 1
+fi
+POSTGRES_READY=0
+for _ in $(seq 1 60); do
+  if $DOCKER exec ti3-postgres pg_isready -U postgres >/dev/null 2>&1 && \
+     $DOCKER exec ti3-postgres psql -U postgres -d postgres -v ON_ERROR_STOP=1 -Atqc 'SELECT 1' >/dev/null 2>&1; then
+    POSTGRES_READY=1
+    break
+  fi
+  sleep 1
+done
+if [ "$POSTGRES_READY" != "1" ]; then
+  echo "ERROR: Postgres no acepta consultas. Revisa: $DOCKER logs ti3-postgres"
+  exit 1
+fi
 
 # Volúmenes locales creados antes del PR de confirmación no tienen 007/008.
 # Son idempotentes: en una base nueva init.sql ya las incluye.
