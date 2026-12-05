@@ -534,6 +534,9 @@ class _MainShellState extends State<MainShell> {
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: <Widget>[
           Row(
+            mainAxisAlignment: isCollapsed
+                ? MainAxisAlignment.center
+                : MainAxisAlignment.start,
             children: <Widget>[
               UserAvatar(
                 name: name ?? 'Mi cuenta',

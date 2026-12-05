@@ -83,8 +83,7 @@ class _CoursesScreenState extends State<CoursesScreen> {
   bool _hasError = false;
 
   String _searchQuery = '';
-  String _statusFilter =
-      'Todos los estados'; // Todos | Cursando | Pendiente | Finalizado
+  String _statusFilter = 'Cursando'; // Todos | Cursando | Pendiente | Finalizado
 
   // Backend Academic: con sesión se listan/crean materias por API
   // (fan-out de horarios multi-día); sin sesión rige el mock local.
@@ -835,7 +834,7 @@ class _CoursesScreenState extends State<CoursesScreen> {
             variant: NeobrutalistButtonVariant.secondary,
             onPressed: () => setState(() {
               _searchQuery = '';
-              _statusFilter = 'Todos los estados';
+              _statusFilter = 'Cursando';
             }),
           )
         : null;
@@ -1005,7 +1004,7 @@ class _CoursesScreenState extends State<CoursesScreen> {
               variant: NeobrutalistButtonVariant.secondary,
               onPressed: () => setState(() {
                 _searchQuery = '';
-                _statusFilter = 'Todos los estados';
+                _statusFilter = 'Cursando';
               }),
             ),
           ],

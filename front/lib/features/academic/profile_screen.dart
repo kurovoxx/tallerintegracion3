@@ -22,9 +22,6 @@ import '../notes/notes_api.dart';
 import 'profile_photo_crop.dart';
 import 'public_profile_screen.dart';
 
-/// Resultado de comprobar un perfil antes de abrirlo desde «Buscar perfil».
-enum _ProfileLookup { found, notFound, unavailable }
-
 const String kSubjectApproved = 'approved';
 const String kSubjectInProgress = 'in_progress';
 const String kSubjectFailed = 'failed';
@@ -117,9 +114,6 @@ class _ProfileScreenState extends State<ProfileScreen> {
   // Viaja como login_hint en OAuth y como expected_email al backend,
   // que lo compara con el email real de userinfo (anti cuenta equivocada).
   final _googleEmailController = TextEditingController();
-  final _publicProfileSearchController = TextEditingController();
-  String? _publicProfileSearchError;
-  bool _searchingProfile = false;
   String _draftVisibility = 'public';
   _DriveStatus _driveStatus = _DriveStatus.idle;
   final GlobalKey _driveCardKey = GlobalKey(debugLabel: 'profile-drive-card');
@@ -151,8 +145,6 @@ class _ProfileScreenState extends State<ProfileScreen> {
       _phoneController.clear();
       _institutionController.clear();
       _descriptionController.clear();
-      _publicProfileSearchController.clear();
-      _publicProfileSearchError = null;
     });
     if (SessionManager.isLoggedIn) {
       _restoreDriveStatus();
@@ -185,7 +177,6 @@ class _ProfileScreenState extends State<ProfileScreen> {
     _institutionController.dispose();
     _descriptionController.dispose();
     _googleEmailController.dispose();
-    _publicProfileSearchController.dispose();
     if (widget._serviceOverride == null) _service.dispose();
     _ownedDeletionService?.dispose();
     super.dispose();
@@ -672,71 +663,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
     );
   }
 
-  /// «Buscar perfil»: interpreta el código escrito, comprueba que el perfil
-  /// existe y lo abre en pantalla completa. No busca por nombre, correo,
-  /// teléfono ni identificador interno, y no acepta enlaces.
-  Future<void> _handleSearchProfile() async {
-    if (_searchingProfile) return;
-    final parsed = parsePublicIdInput(_publicProfileSearchController.text);
-    if (!parsed.isValid) {
-      setState(() {
-        _publicProfileSearchError = publicIdInputMessage(parsed.error!);
-      });
-      return;
-    }
-    final publicId = parsed.publicId!;
-    FocusScope.of(context).unfocus();
-    setState(() {
-      _publicProfileSearchError = null;
-      _searchingProfile = true;
-    });
-    final lookup = await _lookupPublicProfile(publicId);
-    if (!mounted) return;
-    setState(() {
-      _searchingProfile = false;
-      switch (lookup) {
-        case _ProfileLookup.found:
-          break;
-        case _ProfileLookup.notFound:
-          _publicProfileSearchError =
-              'No encontramos un perfil con ese código.';
-        case _ProfileLookup.unavailable:
-          _publicProfileSearchError =
-              'No pudimos buscar el perfil en este momento. Inténtalo más tarde.';
-      }
-    });
-    if (lookup == _ProfileLookup.found) {
-      await openPublicProfile(context, publicId);
-    }
-  }
 
-  /// Auth responde 200 tanto para perfiles públicos como privados (estos solo
-  /// con nombre y foto). Un 404 de Auth se confirma contra Notes (compatible
-  /// con un Auth anterior que respondía 404 a los privados): solo es
-  /// «inexistente» si Notes también responde 404.
-  Future<_ProfileLookup> _lookupPublicProfile(String publicId) async {
-    try {
-      await _service.getPublicProfile(publicId);
-      return _ProfileLookup.found;
-    } on ProfileApiException catch (e) {
-      if (e.statusCode != 404) return _ProfileLookup.unavailable;
-    } catch (_) {
-      return _ProfileLookup.unavailable;
-    }
-    final notes = widget._notesApiOverride ?? NotesApi();
-    try {
-      await notes.listPublicByPublicId(publicId, limit: 1);
-      return _ProfileLookup.found;
-    } on NotesApiException catch (e) {
-      return e.statusCode == 404
-          ? _ProfileLookup.notFound
-          : _ProfileLookup.unavailable;
-    } catch (_) {
-      return _ProfileLookup.unavailable;
-    } finally {
-      if (widget._notesApiOverride == null) notes.dispose();
-    }
-  }
 
   Future<void> _handleLogout() async {
     final refreshToken = SessionManager.refreshToken;
@@ -916,8 +843,6 @@ class _ProfileScreenState extends State<ProfileScreen> {
     return [
       _buildIdentityCard(isDesktop),
       const SizedBox(height: AppDimens.spaceLg),
-      _buildProfileSearchCard(isDesktop),
-      const SizedBox(height: AppDimens.spaceLg),
       _buildPersonalDataCard(isDesktop),
       const SizedBox(height: AppDimens.spaceLg),
       KeyedSubtree(key: _driveCardKey, child: _buildDriveCard(isDesktop)),
@@ -1047,82 +972,6 @@ class _ProfileScreenState extends State<ProfileScreen> {
                 identityText,
               ],
             ),
-    );
-  }
-
-  Widget _buildProfileSearchCard(bool isDesktop) {
-    final searchButton = NeobrutalistButton(
-      key: const ValueKey('public-profile-open'),
-      label: _searchingProfile ? 'BUSCANDO…' : 'BUSCAR',
-      icon: Icons.person_search_rounded,
-      variant: NeobrutalistButtonVariant.info,
-      expand: !isDesktop,
-      onPressed: _searchingProfile ? null : _handleSearchProfile,
-    );
-
-    return _ProfileCard(
-      title: 'Buscar perfil',
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          Text(
-            'Encuentra el perfil de otra persona con el código que te '
-            'compartió.',
-            style: TextStyle(
-              fontSize: 12.5,
-              fontWeight: FontWeight.w600,
-              color: AppColors.mutedStrong,
-              height: 1.4,
-            ),
-          ),
-          const SizedBox(height: AppDimens.spaceMd),
-          TextField(
-            key: const ValueKey('public-profile-search'),
-            controller: _publicProfileSearchController,
-            enabled: !_searchingProfile,
-            onSubmitted: (_) => _handleSearchProfile(),
-            onChanged: (_) {
-              // El error deja de ser válido en cuanto el usuario corrige el
-              // texto; se limpia al editar para no bloquear el campo.
-              if (_publicProfileSearchError != null) {
-                setState(() => _publicProfileSearchError = null);
-              }
-            },
-            style: TextStyle(
-              fontWeight: FontWeight.w700,
-              fontSize: 14,
-              color: AppColors.text,
-            ),
-            decoration:
-                appInputDecoration(
-                  'Ingresa el código del perfil que deseas buscar',
-                ).copyWith(
-                  prefixIcon: Icon(
-                    Icons.person_search_rounded,
-                    size: 18,
-                    color: AppColors.text,
-                  ),
-                  errorText: _publicProfileSearchError,
-                  errorMaxLines: 3,
-                ),
-          ),
-          if (_searchingProfile) ...[
-            const SizedBox(height: AppDimens.spaceSm),
-            LinearProgressIndicator(
-              key: ValueKey('public-profile-searching'),
-              color: AppColors.border,
-              backgroundColor: AppColors.surface,
-            ),
-          ],
-          const SizedBox(height: AppDimens.spaceMd),
-          isDesktop
-              ? Align(
-                  alignment: Alignment.centerRight,
-                  child: SizedBox(width: 240, child: searchButton),
-                )
-              : searchButton,
-        ],
-      ),
     );
   }
 

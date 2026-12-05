@@ -502,13 +502,16 @@ class _SprintSheetScreenState extends State<SprintSheetScreen> {
                       ),
                       decoration: appInputDecoration('Horas estimadas'),
                     ),
+                    const SizedBox(height: 8),
+                    const AppFieldLabel('PRIORIDAD'),
+                    const SizedBox(height: 4),
+                    _SegmentedPicker(
+                      options: const ['alta', 'media', 'baja'],
+                      value: priority,
+                      onChanged: (v) => setDialogState(() => priority = v),
+                    ),
                   ],
                 ),
-              ),
-              const SizedBox(height: 8),
-              const Text(
-                'Prioridad: alta, media o baja. Estado inicial: sin empezar.',
-                style: TextStyle(fontSize: 11),
               ),
             ],
           ),
@@ -593,7 +596,7 @@ class _SprintSheetScreenState extends State<SprintSheetScreen> {
         selectedUserId = m.userId;
       }
     }
-    String priority = row.priority;
+    String priority = row.priority.trim().toLowerCase();
     String status = row.status;
     final ok = await showNeobrutalistDialog<bool>(
       context: context,
@@ -646,6 +649,14 @@ class _SprintSheetScreenState extends State<SprintSheetScreen> {
                         decimal: true,
                       ),
                       decoration: appInputDecoration('Ej: 2.0'),
+                    ),
+                    const SizedBox(height: 8),
+                    const AppFieldLabel('PRIORIDAD'),
+                    const SizedBox(height: 4),
+                    _SegmentedPicker(
+                      options: const ['alta', 'media', 'baja'],
+                      value: priority,
+                      onChanged: (v) => setDialogState(() => priority = v),
                     ),
                   ],
                 ),
@@ -979,12 +990,6 @@ class _SprintSheetScreenState extends State<SprintSheetScreen> {
   // -------------------------------------------------------------------------
   // ACCIONES
   // -------------------------------------------------------------------------
-
-  void _selectSprint(int index) {
-    setState(() {
-      _activeSprint = index;
-    });
-  }
 
   Future<void> _showNewSprintDialog() async {
     final nameCtrl = TextEditingController(
@@ -1359,121 +1364,157 @@ class _SprintSheetScreenState extends State<SprintSheetScreen> {
 
   Widget _buildSprintSelector() {
     if (_usingRealTable) return _buildRealSheetSelector();
-    return SingleChildScrollView(
-      scrollDirection: Axis.horizontal,
-      physics: const BouncingScrollPhysics(),
-      child: Row(
-        children: [
-          for (var i = 0; i < _sprints.length; i++) ...[
-            if (i != 0) const SizedBox(width: 8),
-            _SprintChip(
-              label: _sprints[i].name,
-              dates: '${_sprints[i].start} → ${_sprints[i].end}',
-              selected: i == _activeSprint,
-              taskCount: _sprints[i].tasks.length,
-              onTap: () => _selectSprint(i),
+    return Row(
+      children: [
+        NeobrutalistButton(
+          label: '',
+          icon: Icons.chevron_left_rounded,
+          variant: NeobrutalistButtonVariant.secondary,
+          onPressed: _activeSprint > 0
+              ? () => setState(() => _activeSprint--)
+              : null,
+        ),
+        const SizedBox(width: 8),
+        Expanded(
+          child: Container(
+            padding: const EdgeInsets.symmetric(vertical: 10, horizontal: 12),
+            decoration: BoxDecoration(
+              color: AppColors.accentYellow,
+              border: Border.all(color: AppColors.outline, width: 2),
+              borderRadius: BorderRadius.circular(AppDimens.radius),
+              boxShadow: AppShadows.button,
             ),
-          ],
-          const SizedBox(width: 8),
-          NeobrutalistButton(
-            label: 'NUEVO SPRINT',
-            icon: Icons.add_circle_outline_rounded,
-            variant: NeobrutalistButtonVariant.primary,
-            onPressed: _showNewSprintDialog,
-          ),
-          const SizedBox(width: 8),
-          NeobrutalistButton(
-            label: 'VER GRÁFICO BURNDOWN',
-            icon: Icons.show_chart_rounded,
-            variant: NeobrutalistButtonVariant.accent,
-            onPressed: _showBurndownDialog,
-          ),
-        ],
-      ),
-    );
-  }
-
-  /// Elimina la hoja con confirmación neobrutalista y reselección vecina:
-  /// siguiente si existe, si no anterior, nunca sin selección. La X solo se
-  /// muestra con 2+ sprints; el backend también protege el último.
-  Future<void> _confirmDeleteSheet(SprintSheetInfo sheet) async {
-    final groupId = widget.groupId!.trim();
-    final sheets = _realSheets;
-    if (sheets.length <= 1) {
-      if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(
-          content: Text('No puedes eliminar el único sprint del grupo.'),
-        ),
-      );
-      return;
-    }
-    final sure = await showNeobrutalistDialog<bool>(
-      context: context,
-      dialog: NeobrutalistDialog(
-        title: 'ELIMINAR SPRINT',
-        cancelLabel: 'CANCELAR',
-        confirmLabel: 'ELIMINAR',
-        confirmVariant: NeobrutalistButtonVariant.danger,
-        closeOnConfirm: false,
-        onConfirm: () => Navigator.of(context).pop(true),
-        content: Text(
-          '¿Eliminar ${sheet.name}? También se eliminarán sus tareas y horas registradas.',
-          style: TextStyle(
-            fontWeight: FontWeight.w600,
-            color: AppColors.text,
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.center,
+              children: [
+                Text(
+                  'SPRINT ${_activeSprint + 1} DE ${_sprints.length}',
+                  style: TextStyle(
+                    fontWeight: FontWeight.w900,
+                    fontSize: 11,
+                    color: AppColors.text,
+                    letterSpacing: 0.6,
+                  ),
+                ),
+                const SizedBox(height: 4),
+                Text(
+                  _sprints[_activeSprint].name.toUpperCase(),
+                  style: TextStyle(
+                    fontWeight: FontWeight.w900,
+                    fontSize: 12,
+                    color: AppColors.text,
+                  ),
+                  textAlign: TextAlign.center,
+                ),
+                const SizedBox(height: 2),
+                Text(
+                  '${_sprints[_activeSprint].start} → ${_sprints[_activeSprint].end}',
+                  style: TextStyle(
+                    fontSize: 9,
+                    color: AppColors.muted,
+                  ),
+                  textAlign: TextAlign.center,
+                ),
+              ],
+            ),
           ),
         ),
-      ),
+        const SizedBox(width: 8),
+        NeobrutalistButton(
+          label: '',
+          icon: Icons.chevron_right_rounded,
+          variant: NeobrutalistButtonVariant.secondary,
+          onPressed: _activeSprint < _sprints.length - 1
+              ? () => setState(() => _activeSprint++)
+              : null,
+        ),
+        const SizedBox(width: 8),
+        NeobrutalistButton(
+          label: 'NUEVO SPRINT',
+          icon: Icons.add_circle_outline_rounded,
+          variant: NeobrutalistButtonVariant.primary,
+          onPressed: _showNewSprintDialog,
+        ),
+        const SizedBox(width: 8),
+        NeobrutalistButton(
+          label: 'VER GRÁFICO BURNDOWN',
+          icon: Icons.show_chart_rounded,
+          variant: NeobrutalistButtonVariant.accent,
+          onPressed: _showBurndownDialog,
+        ),
+      ],
     );
-    // 12. Cancelar no elimina nada.
-    if (sure != true || !mounted || groupId != widget.groupId?.trim()) return;
-    final idx = sheets.indexWhere((s) => s.id == sheet.id);
-    final neighborId = idx >= 0 && idx < sheets.length - 1
-        ? sheets[idx + 1].id
-        : sheets[idx > 0 ? idx - 1 : 0].id;
-    try {
-      await _social.deleteSprintSheet(groupId: groupId, sheetId: sheet.id);
-      if (!mounted || groupId != widget.groupId?.trim()) return;
-      await _loadReal(selectId: neighborId);
-    } on SocialApiException catch (e) {
-      if (!mounted) return;
-      ScaffoldMessenger.of(
-        context,
-      ).showSnackBar(SnackBar(content: Text(e.message)));
-    } catch (_) {
-      if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('No se pudo eliminar el sprint.')),
-      );
-    }
   }
 
   /// Acciones visibles para todas las hojas, incluida la primera sin fechas.
   Widget _buildRealSheetSelector() {
     final sheets = _realSheets;
-    return Wrap(
-      spacing: 8,
-      runSpacing: 8,
+    return Row(
       children: [
-        for (var i = 0; i < sheets.length; i++) ...[
-          if (i != 0) const SizedBox(width: 8),
-          _SprintChip(
-            label: sheets[i].name,
-            dates:
-                '${_fmtDateLabel(sheets[i].periodStart)} → ${_fmtDateLabel(sheets[i].periodEnd)}',
-            selected: i == _realSheetIndex,
-            taskCount: _realTasks
-                .where((t) => t.sheetId == sheets[i].id)
-                .length,
-            onTap: () => setState(() => _realSheetIndex = i),
-            // Sin trato especial para Sprint 1; con un solo sprint no hay X.
-            onDelete: sheets.length <= 1
-                ? null
-                : () => _confirmDeleteSheet(sheets[i]),
-            sheetId: sheets[i].id,
+        NeobrutalistButton(
+          label: '',
+          icon: Icons.chevron_left_rounded,
+          variant: NeobrutalistButtonVariant.secondary,
+          onPressed: _realSheetIndex > 0
+              ? () => setState(() => _realSheetIndex--)
+              : null,
+        ),
+        const SizedBox(width: 8),
+        Expanded(
+          child: Container(
+            padding: const EdgeInsets.symmetric(vertical: 10, horizontal: 12),
+            decoration: BoxDecoration(
+              color: AppColors.accentYellow,
+              border: Border.all(color: AppColors.outline, width: 2),
+              borderRadius: BorderRadius.circular(AppDimens.radius),
+              boxShadow: AppShadows.button,
+            ),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.center,
+              children: [
+                Text(
+                  'SPRINT ${_realSheetIndex + 1} DE ${sheets.length}',
+                  style: TextStyle(
+                    fontWeight: FontWeight.w900,
+                    fontSize: 11,
+                    color: AppColors.text,
+                    letterSpacing: 0.6,
+                  ),
+                ),
+                const SizedBox(height: 4),
+                Text(
+                  sheets[_realSheetIndex].name.toUpperCase(),
+                  style: TextStyle(
+                    fontWeight: FontWeight.w900,
+                    fontSize: 12,
+                    color: AppColors.text,
+                  ),
+                  textAlign: TextAlign.center,
+                ),
+                const SizedBox(height: 2),
+                Text(
+                  '${_fmtDateLabel(sheets[_realSheetIndex].periodStart)} → ${_fmtDateLabel(sheets[_realSheetIndex].periodEnd)}',
+                  style: TextStyle(
+                    fontSize: 9,
+                    color: AppColors.muted,
+                  ),
+                  textAlign: TextAlign.center,
+                ),
+              ],
+            ),
           ),
-        ],
+        ),
+        const SizedBox(width: 8),
+        NeobrutalistButton(
+          label: '',
+          icon: Icons.chevron_right_rounded,
+          variant: NeobrutalistButtonVariant.secondary,
+          onPressed: _realSheetIndex < sheets.length - 1
+              ? () => setState(() => _realSheetIndex++)
+              : null,
+        ),
         const SizedBox(width: 8),
         NeobrutalistButton(
           label: '+ NUEVO SPRINT',
@@ -1924,99 +1965,6 @@ class _SprintSheetScreenState extends State<SprintSheetScreen> {
 // DIALOGOS
 // ---------------------------------------------------------------------------
 
-class _SprintChip extends StatelessWidget {
-  const _SprintChip({
-    required this.label,
-    required this.dates,
-    required this.selected,
-    required this.taskCount,
-    required this.onTap,
-    this.onDelete,
-    this.sheetId,
-  });
-
-  final String label;
-  final String dates;
-  final bool selected;
-  final int taskCount;
-  final VoidCallback onTap;
-
-  /// X pequeña integrada para eliminar. Null = sin X (último sprint).
-  final VoidCallback? onDelete;
-
-  /// Id para la key `delete-sheet-<id>` usada en tests.
-  final String? sheetId;
-
-  @override
-  Widget build(BuildContext context) {
-    return ClickCursor(
-      child: GestureDetector(
-        behavior: HitTestBehavior.opaque,
-        onTap: onTap,
-        child: AnimatedContainer(
-          duration: AppMotion.fast,
-          curve: AppMotion.standard,
-          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-          decoration: BoxDecoration(
-            color: selected ? AppColors.accentYellow : AppColors.surface,
-            border: Border.all(color: AppColors.outline, width: 2),
-            borderRadius: BorderRadius.circular(AppDimens.radius),
-            boxShadow: selected ? AppShadows.button : const <BoxShadow>[],
-          ),
-          child: Row(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Text(
-                label.toUpperCase(),
-                style: TextStyle(
-                  fontSize: 11,
-                  fontWeight: FontWeight.w900,
-                  color: selected ? AppColors.text : AppColors.muted,
-                ),
-              ),
-              const SizedBox(width: 8),
-              NeobrutalistBadge(
-                label: taskCount == 0 ? 'VACÍO' : '$taskCount TAREAS',
-                tone: selected
-                    ? NeobrutalistTone.neutral
-                    : NeobrutalistTone.accent,
-                compact: true,
-              ),
-              if (onDelete != null) ...[
-                const SizedBox(width: 6),
-                MouseRegion(
-                  cursor: SystemMouseCursors.click,
-                  child: GestureDetector(
-                    key: sheetId == null
-                        ? null
-                        : ValueKey('delete-sheet-$sheetId'),
-                    onTap: onDelete,
-                    child: Container(
-                      padding: const EdgeInsets.all(2),
-                      decoration: BoxDecoration(
-                        color: AppColors.surface,
-                        border: Border.all(color: AppColors.outline, width: 1.5),
-                        borderRadius: BorderRadius.circular(
-                          AppDimens.radiusChip,
-                        ),
-                      ),
-                      child: Icon(
-                        Icons.close_rounded,
-                        size: 12,
-                        color: AppColors.text,
-                      ),
-                    ),
-                  ),
-                ),
-              ],
-            ],
-          ),
-        ),
-      ),
-    );
-  }
-}
-
 class _TaskDraft {
   _TaskDraft({
     required this.member,
@@ -2459,7 +2407,8 @@ class _PriorityChip extends StatelessWidget {
   const _PriorityChip({required this.priority, this.onChanged});
 
   Color get _bg {
-    switch (priority) {
+    final p = priority.trim().toLowerCase();
+    switch (p) {
       case 'alta':
         return AppColors.errorDeep;
       case 'media':
@@ -2469,7 +2418,7 @@ class _PriorityChip extends StatelessWidget {
     }
   }
 
-  Color get _fg => priority == 'alta' ? AppColors.surface : AppColors.text;
+  Color get _fg => priority.trim().toLowerCase() == 'alta' ? AppColors.surface : AppColors.text;
 
   @override
   Widget build(BuildContext context) {

@@ -362,30 +362,11 @@ class _LoginScreenState extends State<LoginScreen> {
   Widget _buildBrandHeader() {
     return Row(
       children: [
-        Container(
+        Image.asset(
+          'assets/LogoDentro.png',
           width: 52,
           height: 52,
-          decoration: BoxDecoration(
-            color: AppColors.accentYellow,
-            border: Border.all(
-              color: AppColors.outline,
-              width: AppDimens.borderWidth,
-            ),
-            borderRadius: BorderRadius.circular(AppDimens.radius),
-            boxShadow: [
-              AppShadows.hard3,
-            ],
-          ),
-          child: Center(
-            child: Text(
-              'S',
-              style: TextStyle(
-                fontSize: 22,
-                fontWeight: FontWeight.w900,
-                color: AppColors.text,
-              ),
-            ),
-          ),
+          fit: BoxFit.cover,
         ),
         const SizedBox(width: 16),
         Expanded(
