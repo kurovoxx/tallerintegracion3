@@ -42,6 +42,7 @@ func AdminSchemaReady(ctx context.Context, q SchemaQuerier) (bool, error) {
 
 // PromoteAdminsByEmail asigna platform_role=admin a los correos dados
 // (PLATFORM_ADMIN_EMAILS). Idempotente; devuelve cuántas filas cambiaron.
+// No toca cuentas suspendidas: un admin nunca queda suspendido.
 func (r *AdminRepository) PromoteAdminsByEmail(ctx context.Context, emails []string) (int64, error) {
 	clean := make([]string, 0, len(emails))
 	for _, e := range emails {
@@ -54,7 +55,7 @@ func (r *AdminRepository) PromoteAdminsByEmail(ctx context.Context, emails []str
 	}
 	tag, err := r.pool.Exec(ctx, `
 		UPDATE identity.users SET platform_role = 'admin'
-		WHERE lower(email) = ANY($1) AND platform_role <> 'admin'`, clean)
+		WHERE lower(email) = ANY($1) AND platform_role <> 'admin' AND status = 'active'`, clean)
 	if err != nil {
 		return 0, fmt.Errorf("promote admins: %w", err)
 	}

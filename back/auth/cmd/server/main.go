@@ -155,6 +155,7 @@ func main() {
 		log.Printf("auth: ADVERTENCIA panel admin sin esquema (aplica back/auth/db/migrations/010_platform_admin.sql); /admin responde 503")
 	} else {
 		authSvc.SetPlatformAccess(adminRepo)
+		authSvc.SetPlatformAdminSeed(adminRepo, cfg.PlatformAdminEmails)
 		if n, err := adminRepo.PromoteAdminsByEmail(context.Background(), cfg.PlatformAdminEmails); err != nil {
 			log.Printf("auth: no se pudo promover PLATFORM_ADMIN_EMAILS: %v", err)
 		} else {

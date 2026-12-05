@@ -242,3 +242,54 @@ func TestAdminListUsers_LimitesYFiltros(t *testing.T) {
 		t.Fatalf("filtro: %+v %v", store.lastFilter, err)
 	}
 }
+
+// --- Seed por PLATFORM_ADMIN_EMAILS en Login ------------------------------
+
+type fakeSeeder struct {
+	access *fakePlatformAccess
+	uid    string
+	calls  []string
+}
+
+func (f *fakeSeeder) PromoteAdminsByEmail(_ context.Context, emails []string) (int64, error) {
+	f.calls = append(f.calls, emails...)
+	f.access.admins[f.uid] = true
+	return 1, nil
+}
+
+func TestLogin_CorreoConfiguradoQuedaAdminAunqueSeRegistreDespues(t *testing.T) {
+	svc, access, _, uid := newPlatformAuth(t)
+	seeder := &fakeSeeder{access: access, uid: uid}
+	svc.SetPlatformAdminSeed(seeder, []string{" Admin@Example.INVALID ", "otro@example.invalid"})
+
+	res, err := svc.Login(context.Background(), "admin@example.invalid", "Pass1234")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(seeder.calls) != 1 || seeder.calls[0] != "admin@example.invalid" {
+		t.Fatalf("seed calls = %v", seeder.calls)
+	}
+	if loginClaims(t, res.AccessToken)["platform_admin"] != true {
+		t.Fatal("el correo configurado debe salir con platform_admin")
+	}
+}
+
+func TestLogin_CorreoNoConfiguradoNoSePromueve(t *testing.T) {
+	svc, access, _, uid := newPlatformAuth(t)
+	seeder := &fakeSeeder{access: access, uid: uid}
+	svc.SetPlatformAdminSeed(seeder, []string{"otro@example.invalid"})
+	if _, err := svc.Login(context.Background(), "admin@example.invalid", "Pass1234"); err != nil {
+		t.Fatal(err)
+	}
+	if len(seeder.calls) != 0 {
+		t.Fatalf("no debía promover: %v", seeder.calls)
+	}
+	// Credenciales incorrectas nunca llegan al seed.
+	svc.SetPlatformAdminSeed(seeder, []string{"admin@example.invalid"})
+	if _, err := svc.Login(context.Background(), "admin@example.invalid", "Mala1234"); err == nil {
+		t.Fatal("login con clave mala debía fallar")
+	}
+	if len(seeder.calls) != 0 {
+		t.Fatalf("seed con credenciales malas: %v", seeder.calls)
+	}
+}

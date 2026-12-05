@@ -2,6 +2,7 @@ package service
 
 import (
 	"context"
+	"log"
 	"strings"
 	"time"
 
@@ -59,6 +60,37 @@ type AuthService struct {
 	verifier      NewUserVerifier
 	emailGate     EmailVerificationGate
 	platform      PlatformAccessChecker
+	adminSeeder   PlatformAdminSeeder
+	adminEmails   map[string]bool
+}
+
+// PlatformAdminSeeder promueve a admin los correos de PLATFORM_ADMIN_EMAILS.
+type PlatformAdminSeeder interface {
+	PromoteAdminsByEmail(ctx context.Context, emails []string) (int64, error)
+}
+
+// SetPlatformAdminSeed hace que un correo de PLATFORM_ADMIN_EMAILS quede
+// como admin en su primer Login aunque la cuenta se haya registrado después
+// de arrancar auth (el seed de arranque solo cubre cuentas ya existentes).
+func (s *AuthService) SetPlatformAdminSeed(seeder PlatformAdminSeeder, emails []string) {
+	s.adminSeeder = seeder
+	s.adminEmails = make(map[string]bool, len(emails))
+	for _, e := range emails {
+		if e = strings.ToLower(strings.TrimSpace(e)); e != "" {
+			s.adminEmails[e] = true
+		}
+	}
+}
+
+// ensureSeededAdmin es best-effort: si falla, el login sigue como usuario.
+func (s *AuthService) ensureSeededAdmin(ctx context.Context, email string) {
+	email = strings.ToLower(strings.TrimSpace(email))
+	if s.adminSeeder == nil || !s.adminEmails[email] {
+		return
+	}
+	if _, err := s.adminSeeder.PromoteAdminsByEmail(ctx, []string{email}); err != nil {
+		log.Printf("auth: no se pudo promover admin configurado en login: %v", err)
+	}
 }
 
 // PlatformAccessChecker lee rol de plataforma y suspensión desde la BD
@@ -276,6 +308,7 @@ func (s *AuthService) Login(ctx context.Context, email, password string) (*Login
 		return nil, &ServiceError{Code: "internal_error", Message: "jwt service no configurado"}
 	}
 	// Access token: user_id + iss/aud/iat/exp; platform_admin solo si aplica.
+	s.ensureSeededAdmin(ctx, user.Email)
 	subject, err := s.tokenSubject(ctx, user.ID)
 	if err != nil {
 		return nil, err

@@ -4,7 +4,7 @@
 - Migración `back/auth/db/migrations/010_platform_admin.sql` (también en `docker/postgres/init.sql`):
   `identity.users.platform_role` (`user` | `admin`), `status` (`active` | `suspended`) y `suspended_at`.
 - Es **independiente** del rol `admin` de grupos (`social.group_memberships.role`), que no cambia.
-- **Admin inicial**: define `PLATFORM_ADMIN_EMAILS=correo1@x.cl,correo2@x.cl` en el entorno de auth. Al arrancar, auth promueve esos correos (idempotente). Quitar un correo de la variable no lo degrada: eso se hace desde el panel. Alternativa manual:
+- **Admin inicial**: define `PLATFORM_ADMIN_EMAILS=correo1@x.cl,correo2@x.cl` en el entorno de auth. Auth promueve esos correos al arrancar (cuentas ya existentes) y también en cada login exitoso, así una cuenta registrada después del arranque queda como admin en su primer inicio de sesión. Las cuentas suspendidas no se promueven. Para degradar a alguien de forma permanente hay que sacarlo de la variable y además quitarle el rol desde el panel; si sigue en la lista, vuelve a ser admin en su siguiente login. Alternativa manual:
   `UPDATE identity.users SET platform_role = 'admin' WHERE email = 'tu@correo.cl';`
 - Sin la migración aplicada, auth arranca igual: `/admin/*` responde `503 admin_unavailable` y nadie es admin.
 
