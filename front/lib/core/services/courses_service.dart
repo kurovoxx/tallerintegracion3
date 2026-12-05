@@ -6,6 +6,7 @@ class CoursesService extends ChangeNotifier {
   static final CoursesService instance = CoursesService._();
 
   final List<Map<String, dynamic>> _courses = _initialCourses();
+  Map<String, dynamic>? _lastDeletedCourse;
 
   static List<Map<String, dynamic>> _initialCourses() {
     return [
@@ -175,6 +176,14 @@ class CoursesService extends ChangeNotifier {
 
   List<Map<String, dynamic>> get courses => List.unmodifiable(_courses);
 
+  /// Último curso borrado explícitamente (no al recargar desde el backend).
+  /// La malla lo consume una sola vez para podar el mismo ramo.
+  Map<String, dynamic>? takeLastDeletedCourse() {
+    final deleted = _lastDeletedCourse;
+    _lastDeletedCourse = null;
+    return deleted;
+  }
+
   void addCourse(Map<String, dynamic> course) {
     _courses.insert(0, course);
     notifyListeners();
@@ -188,13 +197,18 @@ class CoursesService extends ChangeNotifier {
     notifyListeners();
   }
 
-  void removeCourse(String id) {
-    final before = _courses.length;
-    _courses.removeWhere((c) => c['id'] == id);
-    if (_courses.length != before) notifyListeners();
+  void removeCourse(String id, {bool asDeletion = false}) {
+    final index = _courses.indexWhere((c) => c['id'] == id);
+    if (index == -1) return;
+    final removed = _courses.removeAt(index);
+    if (asDeletion) {
+      _lastDeletedCourse = Map<String, dynamic>.from(removed);
+    }
+    notifyListeners();
   }
 
   void reset() {
+    _lastDeletedCourse = null;
     _courses
       ..clear()
       ..addAll(_initialCourses());

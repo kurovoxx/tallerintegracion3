@@ -1,8 +1,12 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:taller_integracion_front/core/services/courses_service.dart';
 import 'package:taller_integracion_front/features/academic/curriculum_screen.dart';
 
 void main() {
+  setUp(() => CoursesService.instance.reset());
+  tearDown(() => CoursesService.instance.reset());
+
   Future<void> pumpCurriculum(WidgetTester tester, Size size) async {
     tester.view.physicalSize = size;
     tester.view.devicePixelRatio = 1.0;
@@ -43,6 +47,19 @@ void main() {
         .state<ScrollableState>(horizontalScrollable.first)
         .position;
     expect(position.maxScrollExtent, greaterThan(0));
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('elimina de la malla un curso borrado en Mis Cursos', (
+    tester,
+  ) async {
+    await pumpCurriculum(tester, const Size(1600, 1000));
+    expect(find.text('Cálculo III'), findsOneWidget);
+
+    CoursesService.instance.removeCourse('calc-3', asDeletion: true);
+    await tester.pumpAndSettle();
+
+    expect(find.text('Cálculo III'), findsNothing);
     expect(tester.takeException(), isNull);
   });
 

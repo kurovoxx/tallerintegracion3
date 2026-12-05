@@ -13,7 +13,7 @@
 ## Invocación (Front / Otros Servicios)
 - **Frontend Flutter:**
   - Cliente API: `front/lib/features/academic/academic_api.dart` (`deleteSubject`)
-  - Pantalla: `front/lib/features/academic/courses_screen.dart:410` (eliminar materia)
+  - Pantalla: `front/lib/features/academic/courses_screen.dart:1200` (eliminar curso y quitarlo de la malla)
 - **Otros Microservicios:** No se consume por otros microservicios.
 
 ## Flujo

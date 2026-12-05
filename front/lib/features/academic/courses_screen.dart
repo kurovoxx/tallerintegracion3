@@ -255,6 +255,7 @@ class _CoursesScreenState extends State<CoursesScreen> {
           course: course,
           onRefresh: _refreshCourse,
           onEdit: _showEditCourseDialog,
+          onDelete: _deleteCourse,
         ),
       ),
     );
@@ -267,6 +268,19 @@ class _CoursesScreenState extends State<CoursesScreen> {
       if (course['id'] == id) return course;
     }
     return null;
+  }
+
+  /// Borra la materia en backend (si aplica) y del store local. La malla
+  /// escucha la marca de borrado para quitar el mismo ramo de su vista.
+  Future<void> _deleteCourse(Map<String, dynamic> course) async {
+    final id = course['id'] as String?;
+    if (id == null || id.isEmpty) {
+      throw AcademicApiException('El curso no tiene identificador.');
+    }
+    if (_backendMode) {
+      await _academicApi.deleteSubject(id);
+    }
+    CoursesService.instance.removeCourse(id, asDeletion: true);
   }
 
   Future<void> _showCreateCourseDialog() async {
@@ -1150,11 +1164,13 @@ class CourseDetailScreen extends StatefulWidget {
     required this.course,
     required this.onRefresh,
     this.onEdit,
+    this.onDelete,
   });
 
   final Map<String, dynamic> course;
   final Future<Map<String, dynamic>?> Function(String id) onRefresh;
   final Future<void> Function(Map<String, dynamic> course)? onEdit;
+  final Future<void> Function(Map<String, dynamic> course)? onDelete;
 
   @override
   State<CourseDetailScreen> createState() => _CourseDetailScreenState();
@@ -1163,6 +1179,7 @@ class CourseDetailScreen extends StatefulWidget {
 class _CourseDetailScreenState extends State<CourseDetailScreen> {
   late Map<String, dynamic> _course = widget.course;
   bool _refreshing = false;
+  bool _deleting = false;
 
   Future<void> _refresh() async {
     if (_refreshing) return;
@@ -1181,6 +1198,50 @@ class _CourseDetailScreenState extends State<CourseDetailScreen> {
     await onEdit(_course);
     if (!mounted) return;
     await _refresh();
+  }
+
+  Future<void> _delete() async {
+    final onDelete = widget.onDelete;
+    if (onDelete == null || _deleting) return;
+    final ok = await showNeobrutalistDialog<bool>(
+      context: context,
+      dialog: NeobrutalistDialog(
+        title: 'Eliminar curso',
+        content: Text(
+          '¿Estás seguro de que quieres eliminar este curso? También será '
+          'eliminado de tu malla.',
+          style: TextStyle(color: AppColors.text),
+        ),
+        cancelLabel: 'Cancelar',
+        confirmLabel: 'Eliminar',
+        confirmVariant: NeobrutalistButtonVariant.danger,
+        onConfirm: () => Navigator.of(context).pop(true),
+        closeOnConfirm: false,
+      ),
+    );
+    if (ok != true || !mounted) return;
+    setState(() => _deleting = true);
+    final messenger = ScaffoldMessenger.of(context);
+    try {
+      await onDelete(_course);
+      messenger.showSnackBar(
+        SnackBar(
+          content: Text('Curso eliminado'),
+          backgroundColor: AppColors.border,
+        ),
+      );
+      if (!mounted) return;
+      Navigator.of(context).pop();
+    } catch (e) {
+      if (!mounted) return;
+      setState(() => _deleting = false);
+      messenger.showSnackBar(
+        SnackBar(
+          content: Text('No se pudo eliminar el curso: $e'),
+          backgroundColor: AppColors.border,
+        ),
+      );
+    }
   }
 
   @override
@@ -1206,7 +1267,7 @@ class _CourseDetailScreenState extends State<CourseDetailScreen> {
             child: NeobrutalistIconButton(
               icon: Icons.refresh_rounded,
               tooltip: 'Actualizar',
-              onPressed: _refreshing ? null : _refresh,
+              onPressed: _refreshing || _deleting ? null : _refresh,
             ),
           ),
         ],
@@ -1305,15 +1366,34 @@ class _CourseDetailScreenState extends State<CourseDetailScreen> {
                         ),
                         const SizedBox(height: AppDimens.spaceLg),
                         _CourseProgress(progress: progress),
-                        if (widget.onEdit != null) ...[
+                        if (widget.onEdit != null || widget.onDelete != null) ...[
                           const SizedBox(height: AppDimens.spaceLg),
                           Align(
                             alignment: Alignment.centerLeft,
-                            child: NeobrutalistButton(
-                              label: 'Editar curso',
-                              icon: Icons.edit_rounded,
-                              variant: NeobrutalistButtonVariant.secondary,
-                              onPressed: _refreshing ? null : _edit,
+                            child: Wrap(
+                              spacing: AppDimens.spaceMd,
+                              runSpacing: AppDimens.spaceSm,
+                              children: [
+                                if (widget.onEdit != null)
+                                  NeobrutalistButton(
+                                    label: 'Editar curso',
+                                    icon: Icons.edit_rounded,
+                                    variant:
+                                        NeobrutalistButtonVariant.secondary,
+                                    onPressed: _refreshing || _deleting
+                                        ? null
+                                        : _edit,
+                                  ),
+                                if (widget.onDelete != null)
+                                  NeobrutalistButton(
+                                    label: 'Eliminar curso',
+                                    icon: Icons.delete_outline_rounded,
+                                    variant: NeobrutalistButtonVariant.danger,
+                                    onPressed: _refreshing || _deleting
+                                        ? null
+                                        : _delete,
+                                  ),
+                              ],
                             ),
                           ),
                         ],
