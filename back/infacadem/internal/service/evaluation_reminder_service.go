@@ -97,10 +97,24 @@ func (c EvaluationReminderConfig) withDefaults() EvaluationReminderConfig {
 }
 
 // deliveryTimeout acota el trabajo de una entrega (Auth + SMTP). Es la
-// mitad del lease: una entrega en curso termina (o falla) mucho antes de
-// que otro worker pueda retomarla.
+// mitad del lease. Invariante de seguridad entre réplicas: el lease se
+// cuenta desde la hora real del claim y una entrega tomada termina en a lo
+// más deliveryTimeout + finishTimeout (con el lease mínimo de 1m: 30s + 10s
+// < 60s), así que ninguna otra réplica puede retomarla mientras sigue en
+// curso. Por eso no hace falta renovar el lease.
 func (c EvaluationReminderConfig) deliveryTimeout() time.Duration {
 	return c.Lease / 2
+}
+
+// finishTimeout acota el cierre (Finish) de una entrega.
+const finishTimeout = 10 * time.Second
+
+// passClock devuelve la hora actual de la pasada: el `now` con que empezó
+// más el tiempo real transcurrido según cfg.Now. En producción es la hora
+// real; en tests permite simular el paso del tiempo con un reloj falso.
+func (s *EvaluationReminderService) passClock(now time.Time) func() time.Time {
+	started := s.cfg.Now()
+	return func() time.Time { return now.Add(s.cfg.Now().Sub(started)) }
 }
 
 // SantiagoLocation devuelve America/Santiago (tzdata embebido; si aun así
@@ -166,6 +180,7 @@ func (s *EvaluationReminderService) inWindow(local time.Time) bool {
 //  4. procesa hasta BatchSize entregas abiertas, de a una.
 func (s *EvaluationReminderService) RunOnce(ctx context.Context, now time.Time) (RunStats, error) {
 	var stats RunStats
+	current := s.passClock(now)
 	local := now.In(s.cfg.Location)
 	// Fechas civiles en hora de Chile (ver civil_date.go: sin medianoches
 	// locales, que no existen en el cambio de horario de septiembre).
@@ -200,7 +215,14 @@ func (s *EvaluationReminderService) RunOnce(ctx context.Context, now time.Time) 
 		if err := ctx.Err(); err != nil {
 			return stats, err
 		}
-		d, err := s.store.ClaimNext(ctx, now, s.cfg.Lease)
+		// Hora real del claim: el lease se cuenta desde aquí (no desde el
+		// inicio de la pasada, que puede durar minutos) y no se toman
+		// entregas nuevas fuera de la ventana ni de otro día.
+		claimAt := current()
+		if civilDateIn(claimAt, s.cfg.Location) != today || !s.inWindow(claimAt.In(s.cfg.Location)) {
+			break
+		}
+		d, err := s.store.ClaimNext(ctx, claimAt, s.cfg.Lease)
 		if err != nil {
 			return stats, err
 		}
@@ -210,12 +232,12 @@ func (s *EvaluationReminderService) RunOnce(ctx context.Context, now time.Time) 
 		// La entrega tomada no se corta si la pasada se cancela (apagado
 		// ordenado, ver ReminderWorker.Stop): termina con su propio plazo.
 		workCtx, cancelWork := context.WithTimeout(context.WithoutCancel(ctx), s.cfg.deliveryTimeout())
-		outcome := s.process(workCtx, *d, today, now)
+		outcome := s.process(workCtx, *d, today, current)
 		cancelWork()
 		// El cierre no depende del contexto de la pasada: si este vence justo
 		// tras un envío aceptado, igual hay que registrar `sent` para no
 		// reenviar al vencer el lease.
-		finishCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
+		finishCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), finishTimeout)
 		ok, err := s.store.Finish(finishCtx, *d, outcome)
 		cancel()
 		if err != nil {
@@ -243,34 +265,33 @@ func (s *EvaluationReminderService) RunOnce(ctx context.Context, now time.Time) 
 
 // process decide el destino de una delivery tomada. Nunca devuelve error:
 // todo fallo se traduce en reintento o en un estado final con motivo.
-func (s *EvaluationReminderService) process(ctx context.Context, d model.ReminderDelivery, today string, now time.Time) model.ReminderOutcome {
-	local := now.In(s.cfg.Location)
+func (s *EvaluationReminderService) process(ctx context.Context, d model.ReminderDelivery, today string, current func() time.Time) model.ReminderOutcome {
 	if d.Attempts > s.cfg.MaxAttempts {
 		return model.ReminderOutcome{Status: model.ReminderFailed, Reason: model.ReminderReasonMaxAttempts}
 	}
 	// Solo se envía el mismo día planificado y dentro de la ventana: nada
 	// después de las 22:00 ni al día siguiente (sus evaluaciones se liberan
 	// y entran en la siguiente corrida).
-	if d.SendDate != today || !s.inWindow(local) {
+	if !s.sendAllowed(d, today, current()) {
 		return model.ReminderOutcome{Status: model.ReminderSkipped, Reason: model.ReminderReasonWindowClosed}
 	}
 	prefs, err := s.settings.Get(ctx, d.UserID)
 	if err != nil {
-		return s.retry(d, now, "settings: "+err.Error())
+		return s.retry(d, current(), "settings: "+err.Error())
 	}
 	if !prefs.EvaluationEmailReminders {
 		return model.ReminderOutcome{Status: model.ReminderSkipped, Reason: model.ReminderReasonDisabled}
 	}
 	items, err := s.store.ListValidItems(ctx, d.ID)
 	if err != nil {
-		return s.retry(d, now, err.Error())
+		return s.retry(d, current(), err.Error())
 	}
 	if len(items) == 0 {
 		return model.ReminderOutcome{Status: model.ReminderSkipped, Reason: model.ReminderReasonNoEvaluations}
 	}
 	found, err := s.recipients.LookupRecipients(ctx, []string{d.UserID})
 	if err != nil {
-		return s.retry(d, now, err.Error())
+		return s.retry(d, current(), err.Error())
 	}
 	r, ok := found[d.UserID]
 	switch {
@@ -285,6 +306,13 @@ func (s *EvaluationReminderService) process(ctx context.Context, d model.Reminde
 	if err != nil {
 		return model.ReminderOutcome{Status: model.ReminderFailed, Reason: model.ReminderReasonNoEvaluations, Err: err.Error()}
 	}
+	// Última comprobación con la hora real justo antes de abrir la sesión
+	// SMTP: si Auth o la BD tardaron y ya son las 22:00, no se empieza el
+	// envío. Un envío ya iniciado no se puede cancelar una vez que el
+	// servidor lo aceptó; termina a lo más deliveryTimeout después.
+	if !s.sendAllowed(d, today, current()) {
+		return model.ReminderOutcome{Status: model.ReminderSkipped, Reason: model.ReminderReasonWindowClosed}
+	}
 	err = s.mailer.Send(ctx, mail.Message{
 		To:        r.Email,
 		Subject:   email.Subject,
@@ -297,13 +325,19 @@ func (s *EvaluationReminderService) process(ctx context.Context, d model.Reminde
 		if errors.As(err, &se) && se.Permanent() {
 			return model.ReminderOutcome{Status: model.ReminderFailed, Reason: model.ReminderReasonRejected, Err: err.Error()}
 		}
-		return s.retry(d, now, err.Error())
+		return s.retry(d, current(), err.Error())
 	}
 	notified := make([]string, 0, len(items))
 	for _, it := range items {
 		notified = append(notified, it.GradeID)
 	}
 	return model.ReminderOutcome{Status: model.ReminderSent, NotifiedGradeIDs: notified}
+}
+
+// sendAllowed: la entrega es del día de hoy y la hora at (real) está dentro
+// de la ventana de envío.
+func (s *EvaluationReminderService) sendAllowed(d model.ReminderDelivery, today string, at time.Time) bool {
+	return d.SendDate == today && civilDateIn(at, s.cfg.Location) == today && s.inWindow(at.In(s.cfg.Location))
 }
 
 // retry vuelve la delivery a pending con backoff exponencial, o la marca
