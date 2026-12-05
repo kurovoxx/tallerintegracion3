@@ -99,43 +99,61 @@ func (h *MeetingHandler) CreateMeeting(c *gin.Context) {
 	})
 }
 
-// maxMeetingRange acota ?from/?to: un mes con semanas completas a cada
-// lado cabe holgado (vista mensual del horario, 5_4_1).
+// maxMeetingRange acota ?from&to: un mes con semanas completas a cada lado
+// cabe holgado (vista mensual del horario, 5_4_1).
 const maxMeetingRange = 62 * 24 * time.Hour
 
-// parseMeetingRange lee ?from y ?to (RFC3339, from incluido, to excluido).
-// Sin ninguno: ok=false (modo "próximas"). Con uno solo, mal formado,
-// from >= to o más de 62 días: error.
-func parseMeetingRange(c *gin.Context) (from, to time.Time, ok bool, err error) {
+// meetingQuery es la ventana pedida en GET /groups/{id}/meetings.
+type meetingQuery struct {
+	from, to time.Time
+	hasTo    bool
+}
+
+// parseMeetingQuery lee ?from y ?to (RFC3339, con o sin fracción de
+// segundo, p. ej. el toIso8601String() en UTC del front):
+//   - ninguno: desde ahora, sin límite (próximas reuniones, 3_5_14).
+//   - solo from: desde from, sin límite (vista mensual de Development).
+//   - from y to: [from, to), máximo 62 días.
+//   - solo to: error, el rango no tiene inicio.
+//
+// Devuelve el código de error (invalid_from, invalid_to o invalid_range) y
+// su detalle cuando la consulta no es válida.
+func parseMeetingQuery(c *gin.Context, now time.Time) (q meetingQuery, code, msg string) {
 	rawFrom := strings.TrimSpace(c.Query("from"))
 	rawTo := strings.TrimSpace(c.Query("to"))
-	if rawFrom == "" && rawTo == "" {
-		return time.Time{}, time.Time{}, false, nil
+	q.from = now
+	if rawFrom != "" {
+		from, err := time.Parse(time.RFC3339Nano, rawFrom)
+		if err != nil {
+			return q, "invalid_from", "from must be an RFC3339 timestamp"
+		}
+		q.from = from
 	}
-	if rawFrom == "" || rawTo == "" {
-		return time.Time{}, time.Time{}, false, errors.New("from and to are both required")
+	if rawTo == "" {
+		return q, "", ""
 	}
-	if from, err = time.Parse(time.RFC3339, rawFrom); err != nil {
-		return time.Time{}, time.Time{}, false, errors.New("from must be RFC3339")
+	if rawFrom == "" {
+		return q, "invalid_range", "to requires from"
 	}
-	if to, err = time.Parse(time.RFC3339, rawTo); err != nil {
-		return time.Time{}, time.Time{}, false, errors.New("to must be RFC3339")
+	to, err := time.Parse(time.RFC3339Nano, rawTo)
+	if err != nil {
+		return q, "invalid_to", "to must be an RFC3339 timestamp"
 	}
-	if !from.Before(to) {
-		return time.Time{}, time.Time{}, false, errors.New("from must be before to")
+	if !q.from.Before(to) {
+		return q, "invalid_range", "from must be before to"
 	}
-	if to.Sub(from) > maxMeetingRange {
-		return time.Time{}, time.Time{}, false, errors.New("range must not exceed 62 days")
+	if to.Sub(q.from) > maxMeetingRange {
+		return q, "invalid_range", "range must not exceed 62 days"
 	}
-	return from, to, true, nil
+	q.to, q.hasTo = to, true
+	return q, "", ""
 }
 
 // ListMeetings maneja GET /groups/{id}/meetings. Solo miembros, en orden
-// cronológico, 200 {data: [...]}.
-//   - Sin query (tarea 3_5_14, ventana "próximas reuniones"): scheduled_at >= now.
-//   - ?from=&to= (RFC3339, 5_4_1, vista mensual del horario): scheduled_at
-//     en [from, to), incluidas las pasadas. 400 invalid_range si el rango
-//     es incompleto, inválido o supera 62 días.
+// cronológico, 200 {data: [...]}. Ventana según parseMeetingQuery:
+// sin query = próximas (scheduled_at >= now, 3_5_14); ?from = desde from
+// sin límite; ?from&to = [from, to) hasta 62 días (5_4_1). 400
+// invalid_from / invalid_to / invalid_range si la consulta no es válida.
 func (h *MeetingHandler) ListMeetings(c *gin.Context) {
 	groupID := strings.TrimSpace(c.Param("id"))
 	if _, err := uuid.Parse(groupID); err != nil {
@@ -147,17 +165,17 @@ func (h *MeetingHandler) ListMeetings(c *gin.Context) {
 		fail(c, "ListMeetings", http.StatusUnauthorized, "unauthorized", "unauthorized")
 		return
 	}
-	from, to, ranged, rangeErr := parseMeetingRange(c)
-	if rangeErr != nil {
-		fail(c, "ListMeetings", http.StatusBadRequest, "invalid_range", rangeErr.Error())
+	q, code, msg := parseMeetingQuery(c, time.Now())
+	if code != "" {
+		fail(c, "ListMeetings", http.StatusBadRequest, code, msg)
 		return
 	}
 	var meetings []sqlc.SocialMeeting
 	var err error
-	if ranged {
-		meetings, err = h.svc.ListMeetingsInRange(c.Request.Context(), groupID, userID, from, to)
+	if q.hasTo {
+		meetings, err = h.svc.ListMeetingsInRange(c.Request.Context(), groupID, userID, q.from, q.to)
 	} else {
-		meetings, err = h.svc.ListUpcomingMeetings(c.Request.Context(), groupID, userID, time.Now())
+		meetings, err = h.svc.ListUpcomingMeetings(c.Request.Context(), groupID, userID, q.from)
 	}
 	if err != nil {
 		switch {
