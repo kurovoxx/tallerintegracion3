@@ -99,8 +99,8 @@ func (h *MeetingHandler) CreateMeeting(c *gin.Context) {
 }
 
 // ListMeetings maneja GET /groups/{id}/meetings (tarea 3_5_14: ventana
-// "próximas reuniones" del front). Solo miembros; scheduled_at >= now,
-// en orden cronológico. 200 {data: [...]}.
+// "próximas reuniones" del front). Solo miembros; scheduled_at >= now o >=
+// from cuando se proporciona ese parámetro RFC3339. 200 {data: [...]}.
 func (h *MeetingHandler) ListMeetings(c *gin.Context) {
 	groupID := strings.TrimSpace(c.Param("id"))
 	if _, err := uuid.Parse(groupID); err != nil {
@@ -112,7 +112,16 @@ func (h *MeetingHandler) ListMeetings(c *gin.Context) {
 		fail(c, "ListMeetings", http.StatusUnauthorized, "unauthorized", "unauthorized")
 		return
 	}
-	meetings, err := h.svc.ListUpcomingMeetings(c.Request.Context(), groupID, userID, time.Now())
+	from := time.Now()
+	if rawFrom := strings.TrimSpace(c.Query("from")); rawFrom != "" {
+		parsedFrom, err := time.Parse(time.RFC3339Nano, rawFrom)
+		if err != nil {
+			fail(c, "ListMeetings", http.StatusBadRequest, "invalid_from", "from must be an RFC3339 timestamp")
+			return
+		}
+		from = parsedFrom
+	}
+	meetings, err := h.svc.ListUpcomingMeetings(c.Request.Context(), groupID, userID, from)
 	if err != nil {
 		switch {
 		case errors.Is(err, service.ErrGroupNotFound):

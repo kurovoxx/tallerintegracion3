@@ -924,14 +924,22 @@ class SocialService {
 
   // GET /groups/:id/meetings -> 200 {data: [...]}. Solo miembros, futuras.
   // Ventana "próximas reuniones" (tarea 3_5_14).
-  Future<List<MeetingItem>> listMeetings(String groupId) async {
+  Future<List<MeetingItem>> listMeetings(
+    String groupId, {
+    DateTime? from,
+  }) async {
     final id = groupId.trim();
     if (id.isEmpty) {
       throw SocialApiException('groupId vacío.', code: 'invalid_group_id');
     }
+    final uri = Uri.parse('$baseUrl/groups/$id/meetings').replace(
+      queryParameters: from == null
+          ? null
+          : {'from': from.toUtc().toIso8601String()},
+    );
     final res = await AuthedHttp.run(
       () => _client
-          .get(Uri.parse('$baseUrl/groups/$id/meetings'), headers: _headers())
+          .get(uri, headers: _headers())
           .timeout(const Duration(seconds: 10)),
     );
     if (res.statusCode != 200) throw _toError(res);
