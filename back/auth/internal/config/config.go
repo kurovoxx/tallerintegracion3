@@ -31,6 +31,10 @@ type Config struct {
 	GRPCPort           string // servidor gRPC Identity (IdentityService)
 	SocialGRPCAddr     string // cliente SocialService para el borrado de cuenta
 	NotesGRPCAddr      string // cliente NotesService para el borrado de cuenta
+	// PlatformAdminEmails (PLATFORM_ADMIN_EMAILS, separados por coma): al
+	// arrancar se promueven a admin de plataforma. Idempotente; quitar un
+	// correo NO lo degrada (eso se hace desde el panel).
+	PlatformAdminEmails []string
 
 	// SMTP opcional (los valores vacíos usan los defectos del mailer).
 	SMTPFrom     string // SMTP_FROM; vacío = SMTP_USERNAME
@@ -85,6 +89,11 @@ func Load() *Config {
 		GRPCPort:           os.Getenv("AUTH_GRPC_PORT"),
 		SocialGRPCAddr:     os.Getenv("SOCIAL_GRPC_ADDR"),
 		NotesGRPCAddr:      os.Getenv("NOTES_GRPC_ADDR"),
+	}
+	for _, e := range strings.Split(os.Getenv("PLATFORM_ADMIN_EMAILS"), ",") {
+		if e = strings.TrimSpace(e); e != "" {
+			cfg.PlatformAdminEmails = append(cfg.PlatformAdminEmails, e)
+		}
 	}
 	cfg.SMTPFrom = os.Getenv("SMTP_FROM")
 	cfg.SMTPFromName = os.Getenv("SMTP_FROM_NAME")
