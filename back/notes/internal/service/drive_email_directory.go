@@ -131,3 +131,20 @@ func (s *PGDriveEmailStore) GoogleDriveEmails(ctx context.Context, userIDs []str
 	}
 	return out, nil
 }
+
+// ConnectedDriveEmail devuelve el correo de la cuenta Google Drive vigente
+// (revoked_at IS NULL) del usuario, o "" si no tiene conexión o falta el email.
+func (s *PGDriveEmailStore) ConnectedDriveEmail(ctx context.Context, userID string) (string, error) {
+	if s.pool == nil {
+		return "", nil
+	}
+	userID = strings.TrimSpace(userID)
+	if _, err := uuid.Parse(userID); err != nil {
+		return "", nil
+	}
+	emails, err := s.GoogleDriveEmails(ctx, []string{userID})
+	if err != nil {
+		return "", err
+	}
+	return strings.ToLower(strings.TrimSpace(emails[userID])), nil
+}

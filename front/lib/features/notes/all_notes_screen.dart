@@ -20,6 +20,7 @@ import '../../core/services/ai_service.dart';
 import '../../core/services/api_config.dart';
 import '../../core/services/authed_client.dart';
 import '../../core/services/session_manager.dart';
+import '../../core/services/profile_service.dart';
 import '../../core/theme/app_theme.dart';
 import '../../core/common_widgets.dart';
 import '../../core/widgets/neobrutalism.dart';
@@ -28,6 +29,7 @@ import 'attachment_bytes_opener.dart';
 import 'attachment_content.dart';
 import 'attachment_resources.dart';
 import 'drive_connect_suggestion.dart';
+import 'drive_sync_signal.dart';
 import 'note_copy_runner.dart';
 import 'note_file_picker.dart';
 import 'note_id_search_screen.dart';
@@ -379,6 +381,8 @@ class AllNotesScreenState extends State<AllNotesScreen> {
         : null;
     _notesFuture = AppDatabaseManager.instance.guard(_initAndLoad);
     NoteCopyRunner.completed.addListener(_onNoteCopyCompleted);
+    DriveSyncSignal.requests.addListener(_onDriveSyncRequested);
+    DriveSyncSignal.localRefreshes.addListener(_onLocalNotesRefreshRequested);
     if (widget.autoOpenCreate) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (mounted) {
@@ -388,6 +392,28 @@ class AllNotesScreenState extends State<AllNotesScreen> {
           );
         }
       });
+    }
+  }
+
+  void _onDriveSyncRequested() {
+    if (!mounted || _isReconciling) return;
+    unawaited(_syncWithDrive());
+  }
+
+  void _onLocalNotesRefreshRequested() {
+    if (!mounted || _useMemoryFallback || _repo == null) return;
+    unawaited(_refreshLocalNotes());
+  }
+
+  Future<void> _refreshLocalNotes() async {
+    try {
+      final local = await _repo!.getAllNotes(ownerId: _ownerId());
+      for (final note in local) {
+        _latestNotes[note.id] = note;
+      }
+      await _applySearch(_currentQuery);
+    } catch (e) {
+      debugPrint('[Notes] No se pudo recargar la copia local: $e');
     }
   }
 
@@ -473,6 +499,7 @@ class AllNotesScreenState extends State<AllNotesScreen> {
           // Con sesión no se siembran demos nuevas: se intenta backend y,
           // si falla, se muestra vacío/error real (nunca ejemplos).
           await _syncFromBackend();
+          await _syncWithDrive();
         } else {
           final demo = _demoNotes();
           for (final n in demo) {
@@ -487,7 +514,12 @@ class AllNotesScreenState extends State<AllNotesScreen> {
           _isLiked.putIfAbsent(n.id, () => false);
           _isSaved.putIfAbsent(n.id, () => false);
         }
-        unawaited(_syncFromBackend().then((_) => _applySearch(_currentQuery)));
+        unawaited(
+          _syncFromBackend().then((_) async {
+            await _syncWithDrive();
+            await _applySearch(_currentQuery);
+          }),
+        );
       }
 
       await _applySearch(_currentQuery);
@@ -978,6 +1010,16 @@ class AllNotesScreenState extends State<AllNotesScreen> {
       );
       return;
     }
+    final profileService = ProfileService();
+    bool driveConnected;
+    try {
+      driveConnected = await profileService.getDriveStatus();
+    } catch (_) {
+      driveConnected = false;
+    } finally {
+      profileService.dispose();
+    }
+    if (!driveConnected) return;
     setState(() => _isReconciling = true);
     var pushed = 0;
     var refreshed = 0;
@@ -1094,8 +1136,11 @@ class AllNotesScreenState extends State<AllNotesScreen> {
     int removedNotes = 0;
     int removedAttachments = 0;
     var driveNotConnected = false;
-    final reconcile = await _reconcileDriveDeletions();
-    if (reconcile == null) {
+    final reconcile = failed == 0 ? await _reconcileDriveDeletions() : null;
+    if (failed > 0) {
+      // Una migración/edición pendiente puede apuntar a otra cuenta Drive.
+      // No correr Drive→App tras fallar el push; podría borrar la nota origen.
+    } else if (reconcile == null) {
       failed++;
     } else if (reconcile[_kDriveNotConnected] == true) {
       driveNotConnected = true;
@@ -1203,13 +1248,16 @@ class AllNotesScreenState extends State<AllNotesScreen> {
   ) async {
     var content = note.content;
     final matches = RegExp(
-      r'\((attachment-pending://[^)]+)\)',
+      r'\((attachment-pending://[^)]+|attachment:[0-9a-fA-F-]{36})\)',
     ).allMatches(content).toList();
     for (final match in matches) {
       final url = match.group(1);
       if (url == null) continue;
       if (!_sessionStillOwner()) break;
       final stored = await _repo?.pendingAttachment(url, _ownerId());
+      final preservedAttachmentId = url.startsWith('attachment:')
+          ? url.substring('attachment:'.length)
+          : null;
       final file = stored == null
           ? _pendingAttachmentFiles[url]
           : PickedNoteFile(stored.fileName, stored.bytes, stored.mime);
@@ -1228,14 +1276,17 @@ class AllNotesScreenState extends State<AllNotesScreen> {
         bytes: file.bytes,
         fileName: file.name,
         isInline: file.isImage,
+        attachmentId: preservedAttachmentId,
       );
       if (result.ok && result.attachmentId != null) {
         await _repo?.recordAttachmentUpload(url, result.attachmentId!);
         _pendingAttachmentFiles.remove(url);
-        content = content.replaceAll(
-          '($url)',
-          '(attachment:${result.attachmentId})',
-        );
+        if (preservedAttachmentId == null) {
+          content = content.replaceAll(
+            '($url)',
+            '(attachment:${result.attachmentId})',
+          );
+        }
         uploadedIds.add(result.attachmentId!);
       } else {
         failedNames.add(file.name);
@@ -1491,6 +1542,29 @@ class AllNotesScreenState extends State<AllNotesScreen> {
         );
       } catch (e) {
         debugPrint('[Notes] promote temp=$tempId real=$realId falló: $e');
+        // Recuperación de una promoción fallida: no dejar que el GET posterior
+        // muestre simultáneamente la fila temporal y la remota.
+        try {
+          final temp = await _repo!.getNoteById(tempId);
+          if (temp != null) {
+            current = LocalNote(
+              id: realId,
+              version: _versions[realId] ?? temp.version,
+              title: temp.title,
+              content: temp.content,
+              visibility: temp.visibility,
+              updatedAt: temp.updatedAt,
+              ownerUserId: temp.ownerUserId ?? _ownerId(),
+              needsSync: true,
+            );
+            await _repo!.upsertNote(current!);
+            await _repo!.deleteNote(tempId);
+          }
+        } catch (fallbackError) {
+          debugPrint(
+            '[Notes] fallback promote temp=$tempId real=$realId falló: $fallbackError',
+          );
+        }
       }
       // null: otra sincronización ya la promovió (o el usuario la borró justo
       // ahora). En ambos casos no hay fila temporal que renombrar.
@@ -1894,6 +1968,8 @@ class AllNotesScreenState extends State<AllNotesScreen> {
   /// impone (403 si no es autor); aquí se decide visibilidad de los botones.
   bool _isMine(LocalNote note) {
     if (_ownedNoteIds.contains(note.id)) return true;
+    final ownerId = _ownerId();
+    if (ownerId != null && note.ownerUserId == ownerId) return true;
     return !note.id.contains('-');
   }
 
@@ -1916,34 +1992,35 @@ class AllNotesScreenState extends State<AllNotesScreen> {
   }
 
   /// Etiqueta del badge de sincronización en la tarjeta, o null si no aplica.
-  String? _syncBadgeFor(String id) {
+  String? _syncBadgeFor(String id, {LocalNote? note}) {
     switch (_noteSyncState[id]) {
       case _NoteSyncState.syncing:
         return 'SINCRONIZANDO…';
       case _NoteSyncState.error:
-        return 'SOLO LOCAL';
+        return 'LOCAL';
       default:
-        return null;
+        return (note?.needsSync ?? _latestNotes[id]?.needsSync ?? false)
+            ? 'LOCAL'
+            : null;
     }
   }
 
   /// Nota vigente por id (caché, memoria o Drift). Null si ya no existe.
   Future<LocalNote?> _currentNoteById(String id) async {
-    final cached = _latestNotes[id];
-    if (cached != null) return cached;
     if (_useMemoryFallback || _repo == null) {
       for (final n in _memoryFallback) {
         if (n.id == id) return n;
       }
-      return null;
+      return _latestNotes[id];
     }
     try {
-      final all = await _repo!.getAllNotes(ownerId: _ownerId());
-      for (final n in all) {
-        if (n.id == id) return n;
+      final stored = await _repo!.getNoteById(id);
+      if (stored != null) {
+        _latestNotes[id] = stored;
+        return stored;
       }
     } catch (_) {}
-    return null;
+    return _latestNotes[id];
   }
 
   /// true si el resultado indica nota no disponible en Drive (404/403 Drive,
@@ -2059,13 +2136,18 @@ class AllNotesScreenState extends State<AllNotesScreen> {
       note = _latestNotes[remoteId] ?? note.copyWith(id: remoteId);
     }
     final visibilityChanged = visibility != note.visibility;
-    if (!_isRemoteNote(note.id)) {
+    final localMode =
+        !_isRemoteNote(note.id) ||
+        note.needsSync ||
+        _noteSyncState[note.id] == _NoteSyncState.error;
+    if (localMode) {
       await _applyLocalUpsert(
         note.copyWith(
           title: title,
           content: content,
           visibility: visibility,
           updatedAt: DateTime.now(),
+          needsSync: _isRemoteNote(note.id) || note.needsSync,
         ),
       );
       if (visibilityChanged) _syncAutoTag(note.id, visibility);
@@ -2104,6 +2186,18 @@ class AllNotesScreenState extends State<AllNotesScreen> {
     if (remote.status == 409) return _EditSaveOutcome.conflict;
     if (remote.code == 'missing_version') {
       return _EditSaveOutcome.missingVersion;
+    }
+    if (remote.code == 'note_unavailable' || remote.status == 404) {
+      await _applyLocalUpsert(
+        note.copyWith(
+          title: title,
+          content: content,
+          visibility: visibility,
+          updatedAt: DateTime.now(),
+          needsSync: true,
+        ),
+      );
+      return _EditSaveOutcome.synced;
     }
     if (remote.status == -1) return _EditSaveOutcome.offline;
     if (remote.status == 403 && remote.code == 'forbidden') {
@@ -2151,8 +2245,12 @@ class AllNotesScreenState extends State<AllNotesScreen> {
   /// Borra en backend y, con 200/204, elimina local. Con 404 (el recurso ya no
   /// existe en el backend) también limpia local para no dejar la referencia bloqueada.
   Future<_RemoteResult> _deleteFlow(LocalNote note) async {
+    final fresh = await _currentNoteById(note.id);
+    if (fresh != null) note = fresh;
     final realId = _remoteIds[note.id];
-    if (realId != null) note = note.copyWith(id: realId);
+    if (realId != null) {
+      note = _latestNotes[realId] ?? note.copyWith(id: realId);
+    }
     if (!_isRemoteNote(note.id)) {
       // Nota local cuyo CREATE ya se intentó (tiene intención persistida): el
       // backend pudo crearla aunque el cliente no recibiera la respuesta
@@ -2174,6 +2272,19 @@ class AllNotesScreenState extends State<AllNotesScreen> {
       await _applyLocalDelete(note);
       return const _RemoteResult(ok: true, status: 204);
     }
+    final localOnly =
+        note.needsSync || _noteSyncState[note.id] == _NoteSyncState.error;
+    if (localOnly) {
+      await _applyLocalDelete(
+        note,
+        remotePending: true,
+        lastError: 'local_delete_pending',
+      );
+      _notifySnack(
+        'El apunte se quitó de este equipo; también se borrará del servidor y de los grupos al reconectar Drive.',
+      );
+      return const _RemoteResult(ok: true, status: 202);
+    }
     final remote = await _deleteNoteRemote(note);
     if (remote.ok) {
       await _applyLocalDelete(note);
@@ -2190,7 +2301,10 @@ class AllNotesScreenState extends State<AllNotesScreen> {
           backgroundColor: AppColors.border,
           content: Text(
             'La nota ya no existía en el servidor; se eliminó la copia local.',
-            style: TextStyle(color: AppColors.onPrimary, fontWeight: FontWeight.w800),
+            style: TextStyle(
+              color: AppColors.onPrimary,
+              fontWeight: FontWeight.w800,
+            ),
           ),
         ),
       );
@@ -2212,7 +2326,10 @@ class AllNotesScreenState extends State<AllNotesScreen> {
           backgroundColor: AppColors.border,
           content: Text(
             'La nota se eliminó de este equipo; se borrará del servidor al recuperar la conexión.',
-            style: TextStyle(color: AppColors.onPrimary, fontWeight: FontWeight.w800),
+            style: TextStyle(
+              color: AppColors.onPrimary,
+              fontWeight: FontWeight.w800,
+            ),
           ),
         ),
       );
@@ -2313,16 +2430,14 @@ class AllNotesScreenState extends State<AllNotesScreen> {
   Future<void> _pickAndConvertPdf() async {
     final XFile? file = await openFile(
       acceptedTypeGroups: <XTypeGroup>[
-        XTypeGroup(
-          label: 'PDF',
-          extensions: <String>['pdf'],
-        ),
+        XTypeGroup(label: 'PDF', extensions: <String>['pdf']),
       ],
     );
     if (file == null || !mounted) return;
     setState(() {
       _convertingPdf = true;
-      _convertingWord = _kConvertingWords[Random().nextInt(_kConvertingWords.length)];
+      _convertingWord =
+          _kConvertingWords[Random().nextInt(_kConvertingWords.length)];
     });
     try {
       final bytes = await file.readAsBytes();
@@ -2344,8 +2459,13 @@ class AllNotesScreenState extends State<AllNotesScreen> {
         _convertingPdf = false;
         _convertingWord = null;
       });
-      debugPrint('[IA] ApiException status=${e.statusCode} code=${e.code}: ${e.message}');
-      _notifySnack('Error IA (${e.statusCode ?? '?'})${e.code != null ? ' [${e.code}]' : ''}: ${e.message}', ok: false);
+      debugPrint(
+        '[IA] ApiException status=${e.statusCode} code=${e.code}: ${e.message}',
+      );
+      _notifySnack(
+        'Error IA (${e.statusCode ?? '?'})${e.code != null ? ' [${e.code}]' : ''}: ${e.message}',
+        ok: false,
+      );
     } catch (e, st) {
       if (!mounted) return;
       setState(() {
@@ -2642,16 +2762,16 @@ class AllNotesScreenState extends State<AllNotesScreen> {
           color: AppColors.surface,
           border: Border.all(color: AppColors.outline, width: 2),
           borderRadius: const BorderRadius.vertical(top: Radius.circular(0)),
-          boxShadow: [
-            AppShadows.hard4,
-          ],
+          boxShadow: [AppShadows.hard4],
         ),
         padding: const EdgeInsets.all(20),
         child: Column(
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            Center(child: Container(width: 40, height: 4, color: AppColors.text)),
+            Center(
+              child: Container(width: 40, height: 4, color: AppColors.text),
+            ),
             const SizedBox(height: 16),
             Text(
               'COMPARTIR NOTA',
@@ -2839,6 +2959,13 @@ class AllNotesScreenState extends State<AllNotesScreen> {
       debugPrint('[Notes] OPEN id=${note.id} waitSync=false');
     }
     if (!mounted) return;
+    target = await _currentNoteById(target.id) ?? target;
+    if (_noteSyncState[target.id] == _NoteSyncState.error &&
+        !target.needsSync) {
+      target = target.copyWith(needsSync: true);
+      await _applyLocalUpsert(target);
+    }
+    if (!mounted) return;
     await _refreshInteractions(target);
     if (!mounted) return;
     final opened = target;
@@ -2864,6 +2991,7 @@ class AllNotesScreenState extends State<AllNotesScreen> {
           scrollController: scroll,
           note: opened,
           isMine: _isMine(opened),
+          isLocalOnly: _syncBadgeFor(opened.id, note: opened) == 'LOCAL',
           tag: _noteTags[opened.id] ?? 'General',
           likesCount: _likesCount[opened.id] ?? 0,
           isLiked: _isLiked[opened.id] ?? false,
@@ -2899,6 +3027,10 @@ class AllNotesScreenState extends State<AllNotesScreen> {
   @override
   void dispose() {
     NoteCopyRunner.completed.removeListener(_onNoteCopyCompleted);
+    DriveSyncSignal.requests.removeListener(_onDriveSyncRequested);
+    DriveSyncSignal.localRefreshes.removeListener(
+      _onLocalNotesRefreshRequested,
+    );
     _debounce?.cancel();
     _searchController.dispose();
     _aiService.dispose();
@@ -3330,7 +3462,10 @@ class AllNotesScreenState extends State<AllNotesScreen> {
                       ),
                       decoration: BoxDecoration(
                         color: AppColors.accentYellow,
-                        border: Border.all(color: AppColors.outline, width: 1.5),
+                        border: Border.all(
+                          color: AppColors.outline,
+                          width: 1.5,
+                        ),
                         borderRadius: BorderRadius.circular(
                           AppDimens.radiusChip,
                         ),
@@ -3661,9 +3796,7 @@ class AllNotesScreenState extends State<AllNotesScreen> {
 
   Widget _buildBody(bool isDesktop) {
     if (_isLoading) {
-      return Center(
-        child: CircularProgressIndicator(color: AppColors.text),
-      );
+      return Center(child: CircularProgressIndicator(color: AppColors.text));
     }
     if (_error != null) {
       return Center(
@@ -3672,9 +3805,7 @@ class AllNotesScreenState extends State<AllNotesScreen> {
           decoration: BoxDecoration(
             color: AppColors.surface,
             border: Border.all(color: AppColors.outline, width: 2),
-            boxShadow: [
-              AppShadows.hard4,
-            ],
+            boxShadow: [AppShadows.hard4],
           ),
           child: Column(
             mainAxisSize: MainAxisSize.min,
@@ -3735,10 +3866,11 @@ class AllNotesScreenState extends State<AllNotesScreen> {
                         padding: const EdgeInsets.all(18),
                         decoration: BoxDecoration(
                           color: AppColors.surface,
-                          border: Border.all(color: AppColors.outline, width: 2),
-                          boxShadow: [
-                            AppShadows.hard3,
-                          ],
+                          border: Border.all(
+                            color: AppColors.outline,
+                            width: 2,
+                          ),
+                          boxShadow: [AppShadows.hard3],
                         ),
                         child: Icon(
                           Icons.search_off_rounded,
@@ -3787,9 +3919,7 @@ class AllNotesScreenState extends State<AllNotesScreen> {
                       decoration: BoxDecoration(
                         color: AppColors.surface,
                         border: Border.all(color: AppColors.outline, width: 2),
-                        boxShadow: [
-                          AppShadows.hard3,
-                        ],
+                        boxShadow: [AppShadows.hard3],
                       ),
                       child: Icon(
                         Icons.note_add_rounded,
@@ -3872,7 +4002,7 @@ class AllNotesScreenState extends State<AllNotesScreen> {
             isLiked: _isLiked[note.id] ?? false,
             isSaved: _isSaved[note.id] ?? false,
             tag: _noteTags[note.id] ?? 'General',
-            syncLabel: _syncBadgeFor(note.id),
+            syncLabel: _syncBadgeFor(note.id, note: note),
             onTap: () => _openNoteViewer(note),
             onLike: () => _toggleLike(note),
             // El autor no puede guardar su propio apunte.
@@ -3901,7 +4031,7 @@ class AllNotesScreenState extends State<AllNotesScreen> {
               isLiked: _isLiked[note.id] ?? false,
               isSaved: _isSaved[note.id] ?? false,
               tag: _noteTags[note.id] ?? 'General',
-              syncLabel: _syncBadgeFor(note.id),
+              syncLabel: _syncBadgeFor(note.id, note: note),
               onTap: () => _openNoteViewer(note),
               onLike: () => _toggleLike(note),
               // El autor no puede guardar su propio apunte.
@@ -4520,8 +4650,12 @@ class _ActionButton extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final background = isActive ? (activeColor ?? AppColors.accentYellow) : AppColors.surface;
-    final foreground = isActive ? (activeForeground ?? AppColors.text) : AppColors.text;
+    final background = isActive
+        ? (activeColor ?? AppColors.accentYellow)
+        : AppColors.surface;
+    final foreground = isActive
+        ? (activeForeground ?? AppColors.text)
+        : AppColors.text;
     return MouseRegion(
       cursor: SystemMouseCursors.click,
       child: InkWell(
@@ -4625,6 +4759,7 @@ class _NoteDetailSheet extends StatefulWidget {
   final ScrollController scrollController;
   final LocalNote note;
   final bool isMine;
+  final bool isLocalOnly;
   final String tag;
   final int likesCount;
   final bool isLiked;
@@ -4652,6 +4787,7 @@ class _NoteDetailSheet extends StatefulWidget {
     required this.scrollController,
     required this.note,
     required this.isMine,
+    required this.isLocalOnly,
     required this.tag,
     required this.likesCount,
     required this.isLiked,
@@ -4695,6 +4831,8 @@ class _NoteDetailSheetState extends State<_NoteDetailSheet> {
   late bool _saved;
   bool _loadingRemote = true;
   String? _driveWarning;
+  bool _remoteNoteUnavailable = false;
+  bool _hasPendingLocalCopy = false;
   bool _editing = false;
   bool _saving = false;
   String? _editError;
@@ -4704,6 +4842,13 @@ class _NoteDetailSheetState extends State<_NoteDetailSheet> {
   bool _attachNoticeOk = false;
   TextEditingController? _titleCtrl;
   TextEditingController? _contentCtrl;
+
+  bool get _canManageNoteLocally =>
+      widget.isMine ||
+      widget.isLocalOnly ||
+      !_isRemoteNote(widget.note.id) ||
+      widget.note.needsSync ||
+      _hasPendingLocalCopy;
 
   @override
   void initState() {
@@ -4715,6 +4860,7 @@ class _NoteDetailSheetState extends State<_NoteDetailSheet> {
     _likes = widget.likesCount;
     _liked = widget.isLiked;
     _saved = widget.isSaved;
+    _hasPendingLocalCopy = widget.note.needsSync || widget.isLocalOnly;
     _loadRemote();
     // Si la apertura alcanzó al sync en curso, refrescar solo al
     // finalizarlo (una vez, sin polling): el usuario no cierra/reabre.
@@ -4786,6 +4932,16 @@ class _NoteDetailSheetState extends State<_NoteDetailSheet> {
   }
 
   Future<void> _loadRemote() async {
+    final local = await widget.refreshNote?.call(widget.note.id);
+    if (!mounted) return;
+    if (local != null && local.needsSync) {
+      setState(() {
+        _hasPendingLocalCopy = true;
+        _title = local.title;
+        _content = local.content;
+        _visibility = local.visibility;
+      });
+    }
     final res = await widget.onFetchRemote();
     if (!mounted) return;
     setState(() {
@@ -4803,7 +4959,14 @@ class _NoteDetailSheetState extends State<_NoteDetailSheet> {
       } else if (res.status == -1) {
         // Offline: se mantiene el contenido local como fallback.
       } else {
-        _driveWarning = _remoteWarningFor(widget.note.id, res);
+        _remoteNoteUnavailable =
+            res.code == 'note_unavailable' ||
+            (res.status == 404 && res.code != 'note_deleted');
+        final hasLocalCopy =
+            widget.note.needsSync || widget.note.content.isNotEmpty;
+        _driveWarning = _remoteNoteUnavailable && hasLocalCopy
+            ? null
+            : _remoteWarningFor(widget.note.id, res);
       }
     });
   }
@@ -4812,7 +4975,9 @@ class _NoteDetailSheetState extends State<_NoteDetailSheet> {
   /// visible se bloquea mostrando el mismo motivo.
   /// Eliminar permanece habilitado para limpiar la referencia local.
   void _onEditTap() {
-    if (_driveWarning != null) {
+    if (_driveWarning != null &&
+        !_remoteNoteUnavailable &&
+        !_canManageNoteLocally) {
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
           backgroundColor: AppColors.border,
@@ -5794,7 +5959,7 @@ class _NoteDetailSheetState extends State<_NoteDetailSheet> {
           ),
           // El autor no puede guardar su propio apunte (el backend también
           // lo rechaza con cannot_save_own_note).
-          if (!widget.isMine)
+          if (!_canManageNoteLocally)
             _ActionButton(
               icon: Icons.bookmark_rounded,
               label: 'Guardar',
@@ -5810,14 +5975,14 @@ class _NoteDetailSheetState extends State<_NoteDetailSheet> {
             label: 'Compartir',
             onTap: widget.onShare,
           ),
-          if (!widget.isMine) ...[
+          if (!_canManageNoteLocally) ...[
             _ActionButton(
               icon: Icons.copy_rounded,
               label: _cloning ? '…' : 'Copiar a mis apuntes',
               onTap: _cloning ? () {} : _confirmClone,
             ),
           ],
-          if (widget.isMine && !_editing) ...[
+          if (_canManageNoteLocally && !_editing) ...[
             _ActionButton(
               icon: Icons.edit_rounded,
               label: 'Editar',
@@ -6406,6 +6571,7 @@ Future<_BinaryAttachmentResult> _uploadAttachmentBinary({
   required List<int> bytes,
   required String fileName,
   required bool isInline,
+  String? attachmentId,
 }) async {
   final sessionToken = SessionManager.token;
   if (sessionToken == null || sessionToken.isEmpty) {
@@ -6441,6 +6607,9 @@ Future<_BinaryAttachmentResult> _uploadAttachmentBinary({
         );
         request.headers['Authorization'] = 'Bearer ${SessionManager.token}';
         request.fields['is_inline'] = isInline ? 'true' : 'false';
+        if (attachmentId != null) {
+          request.fields['attachment_id'] = attachmentId;
+        }
         request.files.add(
           http.MultipartFile.fromBytes('file', bytes, filename: fileName),
         );
@@ -7020,11 +7189,7 @@ class _DetectedAttachmentsPreview extends StatelessWidget {
         children: [
           Row(
             children: [
-              Icon(
-                Icons.attach_file_rounded,
-                size: 14,
-                color: AppColors.text,
-              ),
+              Icon(Icons.attach_file_rounded, size: 14, color: AppColors.text),
               const SizedBox(width: 6),
               Expanded(
                 child: Text(
@@ -8106,9 +8271,7 @@ class _ResourceViewerDialogState extends State<_ResourceViewerDialog> {
                     return Container(
                       color: AppColors.bg,
                       alignment: Alignment.center,
-                      child: CircularProgressIndicator(
-                        color: AppColors.border,
-                      ),
+                      child: CircularProgressIndicator(color: AppColors.border),
                     );
                   },
                 ),

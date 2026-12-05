@@ -279,3 +279,23 @@ type ReconcileSummary struct {
 	Pending            int
 	RemovedNoteIDs     []string
 }
+
+// Tipos de entidad en notes.drive_file_locations.
+const (
+	DriveEntityNote       = "note"
+	DriveEntityAttachment = "attachment"
+)
+
+// DriveFileLocation registra en qué archivo de una cuenta Google Drive
+// específica vive una nota o un adjunto, permitiendo migración A -> B y
+// regreso A -> B -> C -> A sin duplicar archivos en Drive.
+type DriveFileLocation struct {
+	OwnerUserID       string    `json:"-"`
+	EntityType        string    `json:"-"`
+	EntityID          string    `json:"-"`
+	DriveAccountEmail string    `json:"-"`
+	ExternalFileID    string    `json:"-"`
+	FileURL           *string   `json:"-"`
+	IsCurrent         bool      `json:"-"`
+	UpdatedAt         time.Time `json:"-"`
+}
