@@ -24,6 +24,10 @@ var (
 
 type ClaimsPersonalizadas struct {
 	UserID string `json:"user_id"`
+	// PlatformAdmin solo viaja (true) para admins de plataforma; el resto de
+	// tokens queda igual que antes. Es una pista para la interfaz: la
+	// autorización real de /admin se verifica contra la BD en cada request.
+	PlatformAdmin bool `json:"platform_admin,omitempty"`
 	jwt.RegisteredClaims
 }
 
@@ -40,7 +44,8 @@ type ResultadoToken struct {
 }
 
 type UsuarioAutenticado struct {
-	ID string
+	ID            string
+	PlatformAdmin bool
 }
 
 type JWTService struct {
@@ -80,7 +85,8 @@ func (s *JWTService) GenerarAccessToken(usuario UsuarioAutenticado) (ResultadoTo
 	expiraEn := ahora.Add(s.config.Duracion)
 
 	claims := ClaimsPersonalizadas{
-		UserID: usuario.ID,
+		UserID:        usuario.ID,
+		PlatformAdmin: usuario.PlatformAdmin,
 		RegisteredClaims: jwt.RegisteredClaims{
 			Issuer:    s.config.Issuer,
 			Audience:  jwt.ClaimStrings{s.config.Audience},
@@ -136,6 +142,7 @@ func (s *JWTService) ValidarAccessToken(tokenString string) (UsuarioAutenticado,
 	}
 
 	return UsuarioAutenticado{
-		ID: claims.UserID,
+		ID:            claims.UserID,
+		PlatformAdmin: claims.PlatformAdmin,
 	}, nil
 }

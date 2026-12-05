@@ -58,6 +58,39 @@ type AuthService struct {
 	accountGate   AccountAccessGate
 	verifier      NewUserVerifier
 	emailGate     EmailVerificationGate
+	platform      PlatformAccessChecker
+}
+
+// PlatformAccessChecker lee rol de plataforma y suspensión desde la BD
+// (identity.users, migración 010). nil = migración no aplicada: nadie es
+// admin y nadie está suspendido (comportamiento anterior).
+type PlatformAccessChecker interface {
+	PlatformAccess(ctx context.Context, userID string) (isAdmin, suspended bool, err error)
+}
+
+// SetPlatformAccess activa el rol de plataforma en los tokens y el bloqueo
+// de cuentas suspendidas en Login/Refresh.
+func (s *AuthService) SetPlatformAccess(p PlatformAccessChecker) {
+	s.platform = p
+}
+
+// tokenSubject resuelve los datos del access token y rechaza cuentas
+// suspendidas. Se evalúa tras validar credenciales/refresh, así que no
+// revela si un correo existe.
+func (s *AuthService) tokenSubject(ctx context.Context, userID string) (UsuarioAutenticado, error) {
+	subject := UsuarioAutenticado{ID: userID}
+	if s.platform == nil {
+		return subject, nil
+	}
+	isAdmin, suspended, err := s.platform.PlatformAccess(ctx, userID)
+	if err != nil {
+		return subject, &ServiceError{Code: "internal_error", Message: "no se pudo comprobar el estado de la cuenta"}
+	}
+	if suspended {
+		return subject, NewServiceError(utils.ErrAccountSuspended)
+	}
+	subject.PlatformAdmin = isAdmin
+	return subject, nil
 }
 
 // EmailVerificationGate dice si la cuenta confirmó su correo. Solo se
@@ -242,8 +275,12 @@ func (s *AuthService) Login(ctx context.Context, email, password string) (*Login
 	if s.jwt == nil {
 		return nil, &ServiceError{Code: "internal_error", Message: "jwt service no configurado"}
 	}
-	// Generar access token (JWT) sin role global — solo user_id + iss/aud/iat/exp
-	jwtRes, err := s.jwt.GenerarAccessToken(UsuarioAutenticado{ID: user.ID})
+	// Access token: user_id + iss/aud/iat/exp; platform_admin solo si aplica.
+	subject, err := s.tokenSubject(ctx, user.ID)
+	if err != nil {
+		return nil, err
+	}
+	jwtRes, err := s.jwt.GenerarAccessToken(subject)
 	if err != nil {
 		return nil, err
 	}
@@ -313,8 +350,13 @@ func (s *AuthService) Refresh(ctx context.Context, rawToken string) (*RefreshRes
 	if err := s.requireVerifiedEmail(ctx, rt.UserID); err != nil {
 		return nil, err
 	}
-	// Emitir nuevo access_token para el user_id del refresh_token
-	jwtRes, err := s.jwt.GenerarAccessToken(UsuarioAutenticado{ID: rt.UserID})
+	// Emitir nuevo access_token para el user_id del refresh_token. Una
+	// cuenta suspendida no renueva; un cambio de rol se refleja aquí.
+	subject, err := s.tokenSubject(ctx, rt.UserID)
+	if err != nil {
+		return nil, err
+	}
+	jwtRes, err := s.jwt.GenerarAccessToken(subject)
 	if err != nil {
 		return nil, err
 	}

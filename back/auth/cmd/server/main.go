@@ -18,6 +18,7 @@ import (
 	"github.com/kurovoxx/tallerintegracion3/back/auth/internal/middleware"
 	"github.com/kurovoxx/tallerintegracion3/back/auth/internal/repository"
 	"github.com/kurovoxx/tallerintegracion3/back/auth/internal/service"
+	"github.com/kurovoxx/tallerintegracion3/back/auth/internal/utils"
 	"google.golang.org/grpc"
 )
 
@@ -145,6 +146,23 @@ func main() {
 	deletionH := httpHandler.NewAccountDeletionHandler(deletionCoordinator)
 	authMw := middleware.NewAuthMiddleware(jwtSvc, deletionRepo)
 
+	// Panel de administración de plataforma (5_2_1). Requiere la migración
+	// 010_platform_admin.sql; sin ella se desactiva con un aviso.
+	adminRepo := repository.NewAdminRepository(pool)
+	adminReady, err := repository.AdminSchemaReady(context.Background(), pool)
+	if err != nil || !adminReady {
+		adminReady = false
+		log.Printf("auth: ADVERTENCIA panel admin sin esquema (aplica back/auth/db/migrations/010_platform_admin.sql); /admin responde 503")
+	} else {
+		authSvc.SetPlatformAccess(adminRepo)
+		if n, err := adminRepo.PromoteAdminsByEmail(context.Background(), cfg.PlatformAdminEmails); err != nil {
+			log.Printf("auth: no se pudo promover PLATFORM_ADMIN_EMAILS: %v", err)
+		} else {
+			log.Printf("auth: admins de plataforma configurados=%d promovidos_ahora=%d", len(cfg.PlatformAdminEmails), n)
+		}
+	}
+	adminH := httpHandler.NewAdminHandler(service.NewAdminService(adminRepo))
+
 	// Profile: Handler → Service → Repository (Sprint 1)
 	// Con email de identity.users (fuente de verdad, best-effort).
 	profileRepo := repository.NewProfileRepository(pool)
@@ -228,11 +246,28 @@ func main() {
 	{
 		protected.GET("/auth/me", func(c *gin.Context) {
 			uid, _ := middleware.GetUserID(c)
-			c.JSON(http.StatusOK, gin.H{"user_id": uid})
+			// platform_admin sale de la BD (no del JWT) para que el front
+			// muestre el acceso al panel solo a admins vigentes.
+			isAdmin := false
+			if adminReady {
+				isAdmin, _, _ = adminRepo.PlatformAccess(c.Request.Context(), uid)
+			}
+			c.JSON(http.StatusOK, gin.H{"user_id": uid, "platform_admin": isAdmin})
 		})
 		protected.GET("/profile/me", profileH.GetProfile)
 		protected.PATCH("/profile/me", profileH.PatchProfile)
 		followH.RegisterRoutes(protected)
+	}
+
+	// /admin/*: JWT + rol de plataforma verificado en BD en cada request.
+	adminGroup := r.Group("")
+	if adminReady {
+		adminGroup.Use(authMw.RequireAuth(), middleware.RequirePlatformAdmin(adminRepo))
+		adminH.RegisterRoutes(adminGroup)
+	} else {
+		adminGroup.Any("/admin/*path", func(c *gin.Context) {
+			utils.RespondError(c, http.StatusServiceUnavailable, "admin_unavailable", "Panel de administración no disponible: falta la migración 010")
+		})
 	}
 
 	r.GET("/health", func(c *gin.Context) {

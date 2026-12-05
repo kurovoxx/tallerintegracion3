@@ -77,8 +77,19 @@ CREATE TABLE identity.users (
         CONSTRAINT users_public_id_format
             CHECK (public_id ~ '^[0-9a-hj-km-np-tv-z]{12}$'),
     email_verified_at timestamptz, -- NULL = correo sin confirmar (migración auth 007)
+    -- Rol de plataforma (panel admin) y estado de cuenta (migración auth 010).
+    -- Independiente del rol admin de grupos de social.
+    platform_role varchar(20) NOT NULL DEFAULT 'user'
+        CONSTRAINT users_platform_role_check CHECK (platform_role IN ('user', 'admin')),
+    status varchar(20) NOT NULL DEFAULT 'active'
+        CONSTRAINT users_status_check CHECK (status IN ('active', 'suspended')),
+    suspended_at timestamptz,
     created_at timestamptz NOT NULL DEFAULT now()
 );
+CREATE INDEX idx_users_platform_role
+    ON identity.users (platform_role) WHERE platform_role <> 'user';
+CREATE INDEX idx_users_status_suspended
+    ON identity.users (status) WHERE status <> 'active';
 
 -- Tombstones are not FK-linked to users: completed deletions invalidate old JWTs.
 CREATE TABLE identity.account_deletions (
