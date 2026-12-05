@@ -190,6 +190,8 @@ services:
       JWT_SECRET: ${JWT_SECRET}
       PORT: 8081
       GRPC_PORT: 9081
+      # Fallback opcional de IA para sugerir nombres de ramo (vacío = off).
+      AI_SERVICE_URL: ${ACADEMIC_AI_SERVICE_URL:-http://ai:8084}
     depends_on:
       postgres:
         condition: service_healthy
