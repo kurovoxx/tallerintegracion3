@@ -304,6 +304,22 @@ class AcademicApi {
     }
   }
 
+  // DELETE /subjects/:id -> 204 (horarios y demás hijos caen por cascada).
+  // La materia también desaparece de la malla: es la misma fila de academic.
+  Future<void> deleteSubject(String subjectId) async {
+    final res = await AuthedHttp.run(
+      () => _client
+          .delete(
+            Uri.parse('$_baseUrl/subjects/$subjectId'),
+            headers: _headers(),
+          )
+          .timeout(const Duration(seconds: 10)),
+    );
+    if (res.statusCode != 204) {
+      throw _toError(res, 'No se pudo eliminar la materia.');
+    }
+  }
+
   // GET /subjects/:id/schedules -> horarios de la materia.
   Future<List<AcademicScheduleSlot>> listSchedules(String subjectId) async {
     final res = await AuthedHttp.run(

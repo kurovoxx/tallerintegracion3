@@ -67,7 +67,34 @@ class _CurriculumScreenState extends State<CurriculumScreen> {
 
   void _onCoursesChanged() {
     if (!mounted) return;
-    setState(_syncWithCoursesService);
+    setState(() {
+      _dropDeletedCourseFromMalla();
+      _syncWithCoursesService();
+    });
+  }
+
+  /// Un curso borrado en Mis Cursos también se elimina de la malla local y
+  /// del combobox. El aviso se consume una sola vez para no re-borrar.
+  void _dropDeletedCourseFromMalla() {
+    final deleted = CoursesService.instance.takeLastDeletedCourse();
+    if (deleted == null) return;
+    final id = deleted['id'] as String?;
+    final code = (deleted['code'] as String?)?.trim().toUpperCase() ?? '';
+    bool matches(String? rawId, String? rawCode) {
+      final sameId = id != null && id.isNotEmpty && rawId == id;
+      final sameCode =
+          code.isNotEmpty && (rawCode ?? '').trim().toUpperCase() == code;
+      return sameId || sameCode;
+    }
+
+    for (final list in _semesters.values) {
+      list.removeWhere(
+        (ramo) => matches(ramo['id'] as String?, ramo['code'] as String?),
+      );
+    }
+    _backendSubjects = _backendSubjects
+        .where((subject) => !matches(subject.id, subject.code))
+        .toList();
   }
 
   @override

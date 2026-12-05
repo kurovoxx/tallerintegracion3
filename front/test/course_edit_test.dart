@@ -72,6 +72,56 @@ void main() {
     );
   });
 
+  testWidgets('Eliminar curso pide confirmación y lo quita del store', (
+    tester,
+  ) async {
+    await pumpCourses(tester);
+    await openCourseDetail(tester);
+
+    final delete = find.text('ELIMINAR CURSO');
+    await tester.ensureVisible(delete);
+    await tester.pumpAndSettle();
+    await tester.tap(delete);
+    await tester.pumpAndSettle();
+
+    expect(
+      find.text(
+        '¿Estás seguro de que quieres eliminar este curso? También será '
+        'eliminado de tu malla.',
+      ),
+      findsOneWidget,
+    );
+
+    await tester.tap(find.text('ELIMINAR'));
+    await tester.pumpAndSettle();
+
+    expect(find.text('CÁLCULO III'), findsNothing);
+    expect(
+      CoursesService.instance.courses.any((c) => c['id'] == 'calc-3'),
+      isFalse,
+    );
+  });
+
+  testWidgets('Cancelar el borrado conserva el curso', (tester) async {
+    await pumpCourses(tester);
+    await openCourseDetail(tester);
+
+    final delete = find.text('ELIMINAR CURSO');
+    await tester.ensureVisible(delete);
+    await tester.pumpAndSettle();
+    await tester.tap(delete);
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.text('CANCELAR'));
+    await tester.pumpAndSettle();
+
+    expect(find.text('CÁLCULO III'), findsOneWidget);
+    expect(
+      CoursesService.instance.courses.any((c) => c['id'] == 'calc-3'),
+      isTrue,
+    );
+  });
+
   testWidgets('Editar curso guarda cambios y refresca el detalle', (
     tester,
   ) async {
