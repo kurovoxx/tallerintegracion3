@@ -349,7 +349,7 @@ INSERT INTO academic.subject_name_catalog (name) VALUES
     ('Señales y Sistemas'), ('Control Automático')
 ON CONFLICT (name) DO NOTHING;
 
--- Preferencias de notificación académicas (5_4_4, migración 005). Sin fila =
+-- Preferencias de notificación académicas (5_4_4, migración 006). Sin fila =
 -- recordatorios de evaluaciones por correo activados.
 CREATE TABLE IF NOT EXISTS academic.notification_settings (
     user_id uuid PRIMARY KEY,
@@ -357,13 +357,13 @@ CREATE TABLE IF NOT EXISTS academic.notification_settings (
     updated_at timestamptz NOT NULL DEFAULT now()
 );
 
--- Recordatorios de evaluaciones por correo (5_4_4, migraciones 006 y 007).
--- Estado final equivalente a aplicar 006 + 007 (mismo orden de columnas).
+-- Recordatorios de evaluaciones por correo (5_4_4, migraciones 007 y 008).
+-- Estado final equivalente a aplicar 007 + 008 (mismo orden de columnas).
 -- Ver las migraciones y documentation/evaluation-reminders.md.
 CREATE TABLE IF NOT EXISTS academic.evaluation_reminder_deliveries (
     id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
     user_id uuid NOT NULL,
-    evaluation_date date, -- histórica (esquema 006); las entregas nuevas usan send_date
+    evaluation_date date, -- histórica (migración 007); las entregas nuevas usan send_date
     status varchar(20) NOT NULL DEFAULT 'pending'
         CHECK (status IN ('pending', 'processing', 'sent', 'failed', 'skipped')),
     attempts int NOT NULL DEFAULT 0 CHECK (attempts >= 0),

@@ -1,4 +1,5 @@
 -- Recordatorios de evaluaciones por correo (5_4_4). Idempotente.
+-- (Antes 006_evaluation_reminders.sql; renumerada junto con 006 y 008.)
 --
 -- Una "delivery" es un correo resumen para un usuario con sus evaluaciones
 -- de un día (evaluation_date), enviado el día anterior desde las 09:00 de

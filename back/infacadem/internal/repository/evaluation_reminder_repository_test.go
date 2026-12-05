@@ -23,15 +23,15 @@ const (
 
 var t0 = time.Date(2026, 12, 5, 12, 0, 0, 0, time.UTC) // 09:00 en Chile
 
-// reminderTestPool: schema de prueba + migraciones reales 005, 006 y 007.
+// reminderTestPool: schema de prueba + migraciones reales 006, 007 y 008.
 func reminderTestPool(t *testing.T) *pgxpool.Pool {
 	t.Helper()
 	pool := repoTestPool(t)
 	exec := func(sql string) error { _, err := pool.Exec(context.Background(), sql); return err }
-	for _, m := range []string{"005_notification_settings.sql", "006_evaluation_reminders.sql", "007_evaluation_reminder_batches.sql"} {
+	for _, m := range []string{"006_notification_settings.sql", "007_evaluation_reminders.sql", "008_evaluation_reminder_batches.sql"} {
 		applyMigration(t, exec, m)
 	}
-	applyMigration(t, exec, "007_evaluation_reminder_batches.sql") // idempotente
+	applyMigration(t, exec, "008_evaluation_reminder_batches.sql") // idempotente
 	return pool
 }
 

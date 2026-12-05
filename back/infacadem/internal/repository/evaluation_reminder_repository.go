@@ -16,7 +16,7 @@ import (
 const planLockKey = "academic.evaluation_reminders.plan"
 
 // EvaluationReminderRepository persiste el ciclo de vida de los
-// recordatorios de evaluaciones (migraciones 006 y 007, 5_4_4).
+// recordatorios de evaluaciones (migraciones 007 y 008, 5_4_4).
 type EvaluationReminderRepository struct {
 	pool *pgxpool.Pool
 }

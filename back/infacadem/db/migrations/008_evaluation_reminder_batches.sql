@@ -1,5 +1,6 @@
 -- Resúmenes agrupados de recordatorios de evaluaciones (5_4_4). Idempotente.
--- Requiere 006. No modifica la 006: la extiende.
+-- Requiere 007. No modifica la 007: la extiende.
+-- (Antes 007_evaluation_reminder_batches.sql; renumerada junto con 006 y 007.)
 --
 -- Reglas (ver documentation/evaluation-reminders.md):
 --   * Ventana diaria de envío [09:00, 22:00) America/Santiago.
@@ -30,7 +31,7 @@ ALTER TABLE academic.evaluation_reminder_deliveries
     ALTER COLUMN send_date SET NOT NULL,
     ALTER COLUMN evaluation_date DROP NOT NULL;
 
--- Entregas del esquema 006 (sin corrida) que sigan abiertas se cierran: el
+-- Entregas del esquema anterior (007, sin corrida) que sigan abiertas se cierran: el
 -- nuevo worker vuelve a planificar sus evaluaciones dentro de las reglas.
 -- Aplicar con los workers detenidos (ver documentación de despliegue).
 UPDATE academic.evaluation_reminder_deliveries

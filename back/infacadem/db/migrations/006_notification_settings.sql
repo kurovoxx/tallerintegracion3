@@ -1,4 +1,7 @@
 -- Preferencias de notificación académicas por usuario (5_4_4).
+-- (Antes 005_notification_settings.sql: renumerada porque Development usa
+-- 005_calendar_events.sql. Mismo contenido, idempotente: re-aplicarla sobre
+-- una base que ya tenía la versión 005 no cambia nada.)
 -- evaluation_email_reminders: recibir por correo el resumen de evaluaciones
 -- del día siguiente. Sin fila = valores por defecto (activado), así que no
 -- hace falta backfill: solo se escribe cuando el usuario cambia algo.

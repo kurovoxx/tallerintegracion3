@@ -23,4 +23,4 @@
 
 ## Tests
 - `back/infacadem/internal/handler/http/notification_settings_handler_test.go`.
-- `back/infacadem/internal/repository/notification_settings_repository_test.go` (opt-in con `ACADEMIC_TEST_DATABASE_URL`, aplica la migración `005` real).
+- `back/infacadem/internal/repository/notification_settings_repository_test.go` (opt-in con `ACADEMIC_TEST_DATABASE_URL`, aplica la migración `006` real).

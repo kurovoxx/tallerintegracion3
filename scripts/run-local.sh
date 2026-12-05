@@ -87,10 +87,15 @@ for migration in 006_member_permissions.sql 007_group_member_defaults.sql 008_me
     -f - < "$PROJECT_ROOT/back/social/db/migrations/$migration"
 done
 
-# Recordatorios de evaluaciones por correo (Academic 005/006/007, 5_4_4).
-# Idempotentes; deben existir antes de que arranque el worker de infacadem.
-echo ">> Aplicando migraciones de recordatorios de evaluaciones (Academic 005/006/007)..."
-for migration in 005_notification_settings.sql 006_evaluation_reminders.sql 007_evaluation_reminder_batches.sql; do
+# Academic (infacadem): todas las migraciones versionadas, en orden
+# lexicográfico estricto (LC_ALL=C), igual que scripts/validate-migrations.sh.
+# Son idempotentes (IF NOT EXISTS / ON CONFLICT DO NOTHING) y el proyecto no
+# registra migraciones aplicadas en ninguna tabla, así que re-aplicarlas en
+# un volumen existente no cambia nada. Incluye p. ej. 005_calendar_events y
+# 006-008 de recordatorios de evaluaciones (5_4_4), que deben existir antes de
+# que arranque el worker de infacadem.
+echo ">> Aplicando migraciones de Academic (infacadem)..."
+for migration in $(cd "$PROJECT_ROOT/back/infacadem/db/migrations" && ls -1 -- *.sql | LC_ALL=C sort); do
   echo "   $migration"
   $COMPOSE exec -T postgres psql -U postgres -d postgres -v ON_ERROR_STOP=1 -q \
     -f - < "$PROJECT_ROOT/back/infacadem/db/migrations/$migration"

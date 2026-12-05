@@ -24,9 +24,9 @@ func TestRepository_NotificationSettings(t *testing.T) {
 	pool := repoTestPool(t)
 	ctx := context.Background()
 	exec := func(sql string) error { _, err := pool.Exec(ctx, sql); return err }
-	applyMigration(t, exec, "005_notification_settings.sql")
+	applyMigration(t, exec, "006_notification_settings.sql")
 	// Idempotente: aplicarla dos veces no falla.
-	applyMigration(t, exec, "005_notification_settings.sql")
+	applyMigration(t, exec, "006_notification_settings.sql")
 
 	r := NewNotificationSettingsRepository(pool)
 	got, err := r.Get(ctx, repoUserA)
