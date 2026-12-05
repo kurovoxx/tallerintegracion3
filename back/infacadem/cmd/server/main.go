@@ -196,9 +196,20 @@ func main() {
 
 		protected.GET("/academic/overview", ovH.Overview)
 		protected.GET("/subjects/:id/detail", ovH.SubjectDetail)
+
+		// Recomendación de nombres al crear un ramo (5_2_3). La IA es opcional:
+		// sin AI_SERVICE_URL solo se usan catálogo + nombres frecuentes.
+		var nameAI service.SubjectNameAI
+		if cfg.AIServiceURL != "" {
+			nameAI = service.NewHTTPSubjectNameAI(cfg.AIServiceURL, nil)
+		}
+		namesH := httpHandler.NewSubjectNamesHandler(
+			service.NewSubjectNameService(repository.NewSubjectNameRepository(pool), nameAI),
+		)
+		protected.GET("/subject-names/suggest", namesH.Suggest)
 	} else {
 		for _, method := range []string{"GET", "POST", "PATCH", "DELETE"} {
-			for _, path := range []string{"/curricula", "/curricula/:id", "/curricula/:id/subjects", "/subjects/:id", "/subjects/:id/schedules", "/schedules/:id", "/subjects/:id/grades", "/grades/:id", "/grades/:id/children", "/subjects/:id/average", "/subjects/:id/requirements", "/requirements/:id", "/subjects/:id/absences", "/absences/:id", "/subjects/:id/attendance", "/subjects/:id/contents", "/contents/:id", "/academic/overview", "/subjects/:id/detail"} {
+			for _, path := range []string{"/curricula", "/curricula/:id", "/curricula/:id/subjects", "/subjects/:id", "/subjects/:id/schedules", "/schedules/:id", "/subjects/:id/grades", "/grades/:id", "/grades/:id/children", "/subjects/:id/average", "/subjects/:id/requirements", "/requirements/:id", "/subjects/:id/absences", "/absences/:id", "/subjects/:id/attendance", "/subjects/:id/contents", "/contents/:id", "/academic/overview", "/subjects/:id/detail", "/subject-names/suggest"} {
 				protected.Handle(method, path, serviceUnavailable)
 			}
 		}

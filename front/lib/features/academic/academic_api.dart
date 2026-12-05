@@ -16,6 +16,7 @@ import '../../core/services/session_manager.dart';
 import 'academic_mappers.dart';
 import 'academic_models.dart';
 import 'evaluation_dates.dart';
+import 'subject_name_suggestions.dart';
 
 /// Borrador de 1 POST de nota (top o hija): score en escala backend
 /// (10-70, null = pendiente), peso como fracción 0-1.
@@ -639,6 +640,30 @@ class AcademicApi {
       throw AcademicApiException('Respuesta inesperada del servidor.');
     }
     return AcademicAverage.fromJson(Map<String, dynamic>.from(body));
+  }
+
+  // GET /subject-names/suggest?q=..&ai=.. -> nombre recomendado + similares.
+  // ai=true solo cuando el usuario lo pide y no hubo coincidencia local.
+  Future<SubjectNameSuggestions> suggestSubjectNames(
+    String query, {
+    bool ai = false,
+  }) async {
+    final uri = Uri.parse('$_baseUrl/subject-names/suggest').replace(
+      queryParameters: {'q': query, if (ai) 'ai': 'true'},
+    );
+    final res = await AuthedHttp.run(
+      () => _client
+          .get(uri, headers: _headers())
+          .timeout(Duration(seconds: ai ? 8 : 5)),
+    );
+    if (res.statusCode != 200) {
+      throw _toError(res, 'No se pudieron cargar sugerencias.');
+    }
+    final body = jsonDecode(utf8.decode(res.bodyBytes));
+    if (body is! Map) {
+      throw AcademicApiException('Respuesta inesperada del servidor.');
+    }
+    return SubjectNameSuggestions.fromJson(Map<String, dynamic>.from(body));
   }
 
   // GET /subjects/:id/requirements (lectura).
