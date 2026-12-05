@@ -5,6 +5,7 @@ import (
 	"errors"
 	"net/url"
 	"regexp"
+	"sort"
 	"strings"
 	"time"
 
@@ -272,6 +273,24 @@ func (s *MeetingService) CreateMeeting(ctx context.Context, groupID, userID, tit
 // ListUpcomingMeetings devuelve las reuniones del grupo con scheduled_at >= now,
 // en orden cronológico. Solo para miembros.
 func (s *MeetingService) ListUpcomingMeetings(ctx context.Context, groupID, userID string, now time.Time) ([]sqlc.SocialMeeting, error) {
+	return s.listMeetingsWhere(ctx, groupID, userID, func(at time.Time) bool {
+		return !at.Before(now)
+	})
+}
+
+// ListMeetingsInRange lista las reuniones del grupo con scheduled_at en
+// [from, to), en orden cronológico, incluidas las pasadas (vista mensual
+// del horario, 5_4_1). Mismas reglas de acceso que ListUpcomingMeetings.
+// El rango lo valida el handler.
+func (s *MeetingService) ListMeetingsInRange(ctx context.Context, groupID, userID string, from, to time.Time) ([]sqlc.SocialMeeting, error) {
+	return s.listMeetingsWhere(ctx, groupID, userID, func(at time.Time) bool {
+		return !at.Before(from) && at.Before(to)
+	})
+}
+
+// listMeetingsWhere exige grupo existente y membresía, y filtra las
+// reuniones con fecha según keep (las sin fecha nunca se listan).
+func (s *MeetingService) listMeetingsWhere(ctx context.Context, groupID, userID string, keep func(time.Time) bool) ([]sqlc.SocialMeeting, error) {
 	gid, err := parseGroupUUID(groupID)
 	if err != nil {
 		return nil, err
@@ -290,11 +309,16 @@ func (s *MeetingService) ListUpcomingMeetings(ctx context.Context, groupID, user
 	if err != nil {
 		return nil, err
 	}
-	upcoming := make([]sqlc.SocialMeeting, 0, len(all))
+	out := make([]sqlc.SocialMeeting, 0, len(all))
 	for _, m := range all {
-		if m.ScheduledAt.Valid && !m.ScheduledAt.Time.Before(now) {
-			upcoming = append(upcoming, m)
+		if m.ScheduledAt.Valid && keep(m.ScheduledAt.Time) {
+			out = append(out, m)
 		}
 	}
-	return upcoming, nil
+	// Orden cronológico garantizado aunque el store no ordene (el SQL ya
+	// trae ORDER BY scheduled_at; el store en memoria no).
+	sort.SliceStable(out, func(i, j int) bool {
+		return out[i].ScheduledAt.Time.Before(out[j].ScheduledAt.Time)
+	})
+	return out, nil
 }

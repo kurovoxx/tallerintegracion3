@@ -10,6 +10,7 @@ import (
 	"github.com/gin-gonic/gin"
 	"github.com/google/uuid"
 	"github.com/kurovoxx/tallerintegracion3/back/social/internal/middleware"
+	"github.com/kurovoxx/tallerintegracion3/back/social/internal/repository/sqlc"
 	"github.com/kurovoxx/tallerintegracion3/back/social/internal/service"
 )
 
@@ -98,9 +99,43 @@ func (h *MeetingHandler) CreateMeeting(c *gin.Context) {
 	})
 }
 
-// ListMeetings maneja GET /groups/{id}/meetings (tarea 3_5_14: ventana
-// "próximas reuniones" del front). Solo miembros; scheduled_at >= now,
-// en orden cronológico. 200 {data: [...]}.
+// maxMeetingRange acota ?from/?to: un mes con semanas completas a cada
+// lado cabe holgado (vista mensual del horario, 5_4_1).
+const maxMeetingRange = 62 * 24 * time.Hour
+
+// parseMeetingRange lee ?from y ?to (RFC3339, from incluido, to excluido).
+// Sin ninguno: ok=false (modo "próximas"). Con uno solo, mal formado,
+// from >= to o más de 62 días: error.
+func parseMeetingRange(c *gin.Context) (from, to time.Time, ok bool, err error) {
+	rawFrom := strings.TrimSpace(c.Query("from"))
+	rawTo := strings.TrimSpace(c.Query("to"))
+	if rawFrom == "" && rawTo == "" {
+		return time.Time{}, time.Time{}, false, nil
+	}
+	if rawFrom == "" || rawTo == "" {
+		return time.Time{}, time.Time{}, false, errors.New("from and to are both required")
+	}
+	if from, err = time.Parse(time.RFC3339, rawFrom); err != nil {
+		return time.Time{}, time.Time{}, false, errors.New("from must be RFC3339")
+	}
+	if to, err = time.Parse(time.RFC3339, rawTo); err != nil {
+		return time.Time{}, time.Time{}, false, errors.New("to must be RFC3339")
+	}
+	if !from.Before(to) {
+		return time.Time{}, time.Time{}, false, errors.New("from must be before to")
+	}
+	if to.Sub(from) > maxMeetingRange {
+		return time.Time{}, time.Time{}, false, errors.New("range must not exceed 62 days")
+	}
+	return from, to, true, nil
+}
+
+// ListMeetings maneja GET /groups/{id}/meetings. Solo miembros, en orden
+// cronológico, 200 {data: [...]}.
+//   - Sin query (tarea 3_5_14, ventana "próximas reuniones"): scheduled_at >= now.
+//   - ?from=&to= (RFC3339, 5_4_1, vista mensual del horario): scheduled_at
+//     en [from, to), incluidas las pasadas. 400 invalid_range si el rango
+//     es incompleto, inválido o supera 62 días.
 func (h *MeetingHandler) ListMeetings(c *gin.Context) {
 	groupID := strings.TrimSpace(c.Param("id"))
 	if _, err := uuid.Parse(groupID); err != nil {
@@ -112,7 +147,18 @@ func (h *MeetingHandler) ListMeetings(c *gin.Context) {
 		fail(c, "ListMeetings", http.StatusUnauthorized, "unauthorized", "unauthorized")
 		return
 	}
-	meetings, err := h.svc.ListUpcomingMeetings(c.Request.Context(), groupID, userID, time.Now())
+	from, to, ranged, rangeErr := parseMeetingRange(c)
+	if rangeErr != nil {
+		fail(c, "ListMeetings", http.StatusBadRequest, "invalid_range", rangeErr.Error())
+		return
+	}
+	var meetings []sqlc.SocialMeeting
+	var err error
+	if ranged {
+		meetings, err = h.svc.ListMeetingsInRange(c.Request.Context(), groupID, userID, from, to)
+	} else {
+		meetings, err = h.svc.ListUpcomingMeetings(c.Request.Context(), groupID, userID, time.Now())
+	}
 	if err != nil {
 		switch {
 		case errors.Is(err, service.ErrGroupNotFound):
