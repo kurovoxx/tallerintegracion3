@@ -2,6 +2,7 @@ package service
 
 import (
 	"context"
+	"log"
 	"strings"
 	"time"
 
@@ -58,6 +59,70 @@ type AuthService struct {
 	accountGate   AccountAccessGate
 	verifier      NewUserVerifier
 	emailGate     EmailVerificationGate
+	platform      PlatformAccessChecker
+	adminSeeder   PlatformAdminSeeder
+	adminEmails   map[string]bool
+}
+
+// PlatformAdminSeeder promueve a admin los correos de PLATFORM_ADMIN_EMAILS.
+type PlatformAdminSeeder interface {
+	PromoteAdminsByEmail(ctx context.Context, emails []string) (int64, error)
+}
+
+// SetPlatformAdminSeed hace que un correo de PLATFORM_ADMIN_EMAILS quede
+// como admin en su primer Login aunque la cuenta se haya registrado después
+// de arrancar auth (el seed de arranque solo cubre cuentas ya existentes).
+func (s *AuthService) SetPlatformAdminSeed(seeder PlatformAdminSeeder, emails []string) {
+	s.adminSeeder = seeder
+	s.adminEmails = make(map[string]bool, len(emails))
+	for _, e := range emails {
+		if e = strings.ToLower(strings.TrimSpace(e)); e != "" {
+			s.adminEmails[e] = true
+		}
+	}
+}
+
+// ensureSeededAdmin es best-effort: si falla, el login sigue como usuario.
+func (s *AuthService) ensureSeededAdmin(ctx context.Context, email string) {
+	email = strings.ToLower(strings.TrimSpace(email))
+	if s.adminSeeder == nil || !s.adminEmails[email] {
+		return
+	}
+	if _, err := s.adminSeeder.PromoteAdminsByEmail(ctx, []string{email}); err != nil {
+		log.Printf("auth: no se pudo promover admin configurado en login: %v", err)
+	}
+}
+
+// PlatformAccessChecker lee rol de plataforma y suspensión desde la BD
+// (identity.users, migración 010). nil = migración no aplicada: nadie es
+// admin y nadie está suspendido (comportamiento anterior).
+type PlatformAccessChecker interface {
+	PlatformAccess(ctx context.Context, userID string) (isAdmin, suspended bool, err error)
+}
+
+// SetPlatformAccess activa el rol de plataforma en los tokens y el bloqueo
+// de cuentas suspendidas en Login/Refresh.
+func (s *AuthService) SetPlatformAccess(p PlatformAccessChecker) {
+	s.platform = p
+}
+
+// tokenSubject resuelve los datos del access token y rechaza cuentas
+// suspendidas. Se evalúa tras validar credenciales/refresh, así que no
+// revela si un correo existe.
+func (s *AuthService) tokenSubject(ctx context.Context, userID string) (UsuarioAutenticado, error) {
+	subject := UsuarioAutenticado{ID: userID}
+	if s.platform == nil {
+		return subject, nil
+	}
+	isAdmin, suspended, err := s.platform.PlatformAccess(ctx, userID)
+	if err != nil {
+		return subject, &ServiceError{Code: "internal_error", Message: "no se pudo comprobar el estado de la cuenta"}
+	}
+	if suspended {
+		return subject, NewServiceError(utils.ErrAccountSuspended)
+	}
+	subject.PlatformAdmin = isAdmin
+	return subject, nil
 }
 
 // EmailVerificationGate dice si la cuenta confirmó su correo. Solo se
@@ -242,8 +307,13 @@ func (s *AuthService) Login(ctx context.Context, email, password string) (*Login
 	if s.jwt == nil {
 		return nil, &ServiceError{Code: "internal_error", Message: "jwt service no configurado"}
 	}
-	// Generar access token (JWT) sin role global — solo user_id + iss/aud/iat/exp
-	jwtRes, err := s.jwt.GenerarAccessToken(UsuarioAutenticado{ID: user.ID})
+	// Access token: user_id + iss/aud/iat/exp; platform_admin solo si aplica.
+	s.ensureSeededAdmin(ctx, user.Email)
+	subject, err := s.tokenSubject(ctx, user.ID)
+	if err != nil {
+		return nil, err
+	}
+	jwtRes, err := s.jwt.GenerarAccessToken(subject)
 	if err != nil {
 		return nil, err
 	}
@@ -313,8 +383,13 @@ func (s *AuthService) Refresh(ctx context.Context, rawToken string) (*RefreshRes
 	if err := s.requireVerifiedEmail(ctx, rt.UserID); err != nil {
 		return nil, err
 	}
-	// Emitir nuevo access_token para el user_id del refresh_token
-	jwtRes, err := s.jwt.GenerarAccessToken(UsuarioAutenticado{ID: rt.UserID})
+	// Emitir nuevo access_token para el user_id del refresh_token. Una
+	// cuenta suspendida no renueva; un cambio de rol se refleja aquí.
+	subject, err := s.tokenSubject(ctx, rt.UserID)
+	if err != nil {
+		return nil, err
+	}
+	jwtRes, err := s.jwt.GenerarAccessToken(subject)
 	if err != nil {
 		return nil, err
 	}

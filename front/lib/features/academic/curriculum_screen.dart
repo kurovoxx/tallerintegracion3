@@ -8,6 +8,7 @@ import '../../core/widgets/neobrutalism.dart';
 import 'academic_api.dart';
 import 'academic_mappers.dart';
 import 'academic_models.dart';
+import 'subject_name_field.dart';
 
 const String kSubjectApproved = 'approved';
 const String kSubjectInProgress = 'in_progress';
@@ -66,7 +67,34 @@ class _CurriculumScreenState extends State<CurriculumScreen> {
 
   void _onCoursesChanged() {
     if (!mounted) return;
-    setState(_syncWithCoursesService);
+    setState(() {
+      _dropDeletedCourseFromMalla();
+      _syncWithCoursesService();
+    });
+  }
+
+  /// Un curso borrado en Mis Cursos también se elimina de la malla local y
+  /// del combobox. El aviso se consume una sola vez para no re-borrar.
+  void _dropDeletedCourseFromMalla() {
+    final deleted = CoursesService.instance.takeLastDeletedCourse();
+    if (deleted == null) return;
+    final id = deleted['id'] as String?;
+    final code = (deleted['code'] as String?)?.trim().toUpperCase() ?? '';
+    bool matches(String? rawId, String? rawCode) {
+      final sameId = id != null && id.isNotEmpty && rawId == id;
+      final sameCode =
+          code.isNotEmpty && (rawCode ?? '').trim().toUpperCase() == code;
+      return sameId || sameCode;
+    }
+
+    for (final list in _semesters.values) {
+      list.removeWhere(
+        (ramo) => matches(ramo['id'] as String?, ramo['code'] as String?),
+      );
+    }
+    _backendSubjects = _backendSubjects
+        .where((subject) => !matches(subject.id, subject.code))
+        .toList();
   }
 
   @override
@@ -1427,14 +1455,11 @@ class _AddSubjectDialogState extends State<_AddSubjectDialog> {
               if (!_pickExisting || widget.existing.isEmpty) ...[
               const AppFieldLabel('NOMBRE DE LA ASIGNATURA'),
               const SizedBox(height: 6),
-              TextFormField(
+              // Recomienda el nombre canónico y similares mientras se escribe.
+              SubjectNameField(
                 controller: _nameCtrl,
-                style: TextStyle(
-                  fontWeight: FontWeight.w700,
-                  fontSize: 13,
-                  color: AppColors.text,
-                ),
-                decoration: appInputDecoration('Ej. Programación III'),
+                hint: 'Ej. Programación III',
+                fontSize: 13,
                 validator: (v) {
                   if (v == null || v.trim().isEmpty) return 'Requerido';
                   if (v.trim().length < 3) return 'Mínimo 3 caracteres';

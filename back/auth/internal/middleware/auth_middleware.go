@@ -147,3 +147,35 @@ func containsIgnoreCase(s, substr string) bool {
 	substr = strings.ToLower(substr)
 	return strings.Contains(s, substr)
 }
+
+// PlatformAdminChecker consulta en BD el rol de plataforma y la suspensión.
+type PlatformAdminChecker interface {
+	PlatformAccess(ctx context.Context, userID string) (isAdmin, suspended bool, err error)
+}
+
+// RequirePlatformAdmin va DESPUÉS de RequireAuth. Verifica el rol contra la
+// BD en cada request (no confía en el claim platform_admin del JWT, que
+// puede quedar desfasado hasta que el token caduque). No toca el rol admin
+// de grupos de social. 403 si no es admin o está suspendido.
+func RequirePlatformAdmin(checker PlatformAdminChecker) gin.HandlerFunc {
+	return func(c *gin.Context) {
+		userID, ok := GetUserID(c)
+		if !ok || userID == "" {
+			utils.RespondError(c, http.StatusUnauthorized, utils.ErrUnauthorized, utils.MessageForCode(utils.ErrUnauthorized))
+			c.Abort()
+			return
+		}
+		isAdmin, suspended, err := checker.PlatformAccess(c.Request.Context(), userID)
+		if err != nil {
+			utils.RespondError(c, http.StatusServiceUnavailable, "account_status_unavailable", "No se pudo comprobar el rol de la cuenta")
+			c.Abort()
+			return
+		}
+		if !isAdmin || suspended {
+			utils.RespondError(c, http.StatusForbidden, utils.ErrPlatformAdminRequired, utils.MessageForCode(utils.ErrPlatformAdminRequired))
+			c.Abort()
+			return
+		}
+		c.Next()
+	}
+}

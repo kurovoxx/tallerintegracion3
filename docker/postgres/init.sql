@@ -77,8 +77,19 @@ CREATE TABLE identity.users (
         CONSTRAINT users_public_id_format
             CHECK (public_id ~ '^[0-9a-hj-km-np-tv-z]{12}$'),
     email_verified_at timestamptz, -- NULL = correo sin confirmar (migración auth 007)
+    -- Rol de plataforma (panel admin) y estado de cuenta (migración auth 010).
+    -- Independiente del rol admin de grupos de social.
+    platform_role varchar(20) NOT NULL DEFAULT 'user'
+        CONSTRAINT users_platform_role_check CHECK (platform_role IN ('user', 'admin')),
+    status varchar(20) NOT NULL DEFAULT 'active'
+        CONSTRAINT users_status_check CHECK (status IN ('active', 'suspended')),
+    suspended_at timestamptz,
     created_at timestamptz NOT NULL DEFAULT now()
 );
+CREATE INDEX idx_users_platform_role
+    ON identity.users (platform_role) WHERE platform_role <> 'user';
+CREATE INDEX idx_users_status_suspended
+    ON identity.users (status) WHERE status <> 'active';
 
 -- Tombstones are not FK-linked to users: completed deletions invalidate old JWTs.
 CREATE TABLE identity.account_deletions (
@@ -167,6 +178,22 @@ CREATE TABLE identity.oauth_connections (
     updated_at timestamptz NOT NULL DEFAULT now(),
     UNIQUE (user_id, provider)
 );
+
+-- Relación de "seguir" entre usuarios (ver back/auth/db/migrations/009_user_follows.sql).
+CREATE TABLE identity.user_follows (
+    follower_id uuid NOT NULL,
+    following_id uuid NOT NULL,
+    created_at timestamptz NOT NULL DEFAULT now(),
+    CONSTRAINT user_follows_pkey PRIMARY KEY (follower_id, following_id),
+    CONSTRAINT user_follows_follower_fkey FOREIGN KEY (follower_id)
+        REFERENCES identity.users(id) ON DELETE CASCADE,
+    CONSTRAINT user_follows_following_fkey FOREIGN KEY (following_id)
+        REFERENCES identity.users(id) ON DELETE CASCADE,
+    CONSTRAINT user_follows_no_self_check CHECK (follower_id <> following_id)
+);
+
+CREATE INDEX idx_user_follows_following ON identity.user_follows(following_id);
+CREATE INDEX idx_user_follows_follower ON identity.user_follows(follower_id);
 
 -- =====================================================
 -- ACADEMIC SERVICE
@@ -276,6 +303,52 @@ CREATE TABLE academic.absences (
 );
 
 CREATE INDEX idx_absences_subject_id ON academic.absences(subject_id);
+
+-- Catálogo de nombres canónicos de asignaturas (5_2_3, migración 004).
+CREATE TABLE IF NOT EXISTS academic.subject_name_catalog (
+    name varchar(200) PRIMARY KEY
+);
+
+INSERT INTO academic.subject_name_catalog (name) VALUES
+    ('Cálculo I'), ('Cálculo II'), ('Cálculo III'), ('Cálculo Diferencial'),
+    ('Cálculo Integral'), ('Cálculo Vectorial'), ('Precálculo'),
+    ('Álgebra'), ('Álgebra I'), ('Álgebra II'), ('Álgebra Lineal'),
+    ('Ecuaciones Diferenciales'), ('Matemáticas Discretas'),
+    ('Matemáticas Generales'), ('Introducción a la Matemática'),
+    ('Geometría Analítica'), ('Análisis Numérico'), ('Métodos Numéricos'),
+    ('Probabilidad y Estadística'), ('Estadística'), ('Estadística Descriptiva'),
+    ('Estadística Inferencial'), ('Investigación de Operaciones'),
+    ('Física I'), ('Física II'), ('Física III'), ('Física Mecánica'),
+    ('Electricidad y Magnetismo'), ('Ondas y Óptica'), ('Termodinámica'),
+    ('Mecánica de Fluidos'), ('Química General'), ('Química Orgánica'),
+    ('Bioquímica'), ('Biología Celular'), ('Biología General'),
+    ('Introducción a la Programación'), ('Programación'), ('Programación I'),
+    ('Programación II'), ('Programación Orientada a Objetos'),
+    ('Programación Web'), ('Programación Avanzada'), ('Estructuras de Datos'),
+    ('Algoritmos y Estructuras de Datos'), ('Análisis de Algoritmos'),
+    ('Bases de Datos'), ('Bases de Datos II'), ('Sistemas Operativos'),
+    ('Redes de Computadores'), ('Arquitectura de Computadores'),
+    ('Ingeniería de Software'), ('Ingeniería de Requisitos'),
+    ('Desarrollo de Aplicaciones Móviles'), ('Desarrollo Web'),
+    ('Inteligencia Artificial'), ('Aprendizaje Automático'),
+    ('Sistemas Inteligentes'), ('Computación Gráfica'), ('Compiladores'),
+    ('Teoría de Grafos'), ('Teoría de la Computación'),
+    ('Lenguajes de Programación'), ('Seguridad Informática'),
+    ('Sistemas de Información'), ('Gestión de Proyectos'),
+    ('Taller de Integración'), ('Proyecto de Título'), ('Práctica Profesional'),
+    ('Economía'), ('Microeconomía'), ('Macroeconomía'), ('Contabilidad'),
+    ('Contabilidad General'), ('Finanzas'), ('Administración'),
+    ('Administración de Empresas'), ('Marketing'), ('Derecho Civil'),
+    ('Derecho Constitucional'), ('Introducción al Derecho'),
+    ('Anatomía'), ('Fisiología'), ('Psicología General'),
+    ('Metodología de la Investigación'), ('Comunicación Oral y Escrita'),
+    ('Inglés I'), ('Inglés II'), ('Inglés III'), ('Inglés IV'),
+    ('Ética Profesional'), ('Antropología Cristiana'), ('Filosofía'),
+    ('Dibujo Técnico'), ('Resistencia de Materiales'), ('Mecánica Racional'),
+    ('Circuitos Eléctricos'), ('Electrónica'), ('Sistemas Digitales'),
+    ('Señales y Sistemas'), ('Control Automático')
+ON CONFLICT (name) DO NOTHING;
+
 
 -- =====================================================
 -- NOTES SERVICE
@@ -538,6 +611,28 @@ CREATE INDEX idx_group_memberships_user_id ON social.group_memberships(user_id);
 -- Soporta la query de sucesión automática de admin al borrar una cuenta
 -- (filtra por group_id + role, ordena por joined_at)
 CREATE INDEX idx_group_memberships_succession ON social.group_memberships(group_id, role, joined_at);
+
+-- Invitaciones a grupos (ver back/social/db/migrations/009_group_invitations.sql).
+CREATE TABLE social.group_invitations (
+    id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+    group_id uuid NOT NULL REFERENCES social.groups(id) ON DELETE CASCADE,
+    invited_user_id uuid NOT NULL REFERENCES identity.users(id) ON DELETE CASCADE,
+    invited_by_user_id uuid NOT NULL REFERENCES identity.users(id) ON DELETE CASCADE,
+    status varchar(20) NOT NULL DEFAULT 'pending'
+        CHECK (status IN ('pending', 'accepted', 'rejected')),
+    created_at timestamptz NOT NULL DEFAULT now(),
+    responded_at timestamptz
+);
+
+CREATE UNIQUE INDEX group_invitations_unique_pending
+    ON social.group_invitations (group_id, invited_user_id)
+    WHERE status = 'pending';
+CREATE INDEX idx_group_invitations_invited_user_id
+    ON social.group_invitations (invited_user_id, status);
+CREATE INDEX idx_group_invitations_group_id
+    ON social.group_invitations (group_id);
+CREATE INDEX idx_group_invitations_invited_by_user_id
+    ON social.group_invitations (invited_by_user_id);
 
 -- Durable Social deletion tombstones and per-group retries. These deliberately
 -- have no FK to groups; the last-member path deletes the group before Notes' ACL

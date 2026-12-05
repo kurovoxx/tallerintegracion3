@@ -41,6 +41,12 @@ const (
 	ErrInvalidRedirect    = "invalid_redirect_uri"
 	ErrUserNotFound       = "user_not_found"
 	ErrEmailNotVerified   = "email_not_verified"
+	// Panel de administración de plataforma (5_2_1).
+	ErrAccountSuspended      = "account_suspended"
+	ErrPlatformAdminRequired = "platform_admin_required"
+	ErrInvalidAdminUpdate    = "invalid_admin_update"
+	ErrAdminSelfChange       = "admin_self_change"
+	ErrCannotSuspendAdmin    = "cannot_suspend_admin"
 )
 
 func MessageForCode(code string) string {
@@ -71,6 +77,16 @@ func MessageForCode(code string) string {
 		return "redirect_uri no permitido para este cliente"
 	case ErrUserNotFound:
 		return "Usuario no encontrado"
+	case ErrAccountSuspended:
+		return "Tu cuenta está suspendida. Contacta a un administrador."
+	case ErrPlatformAdminRequired:
+		return "Se requiere rol de administrador de plataforma"
+	case ErrInvalidAdminUpdate:
+		return "Cambio inválido: platform_role debe ser user|admin y status active|suspended"
+	case ErrAdminSelfChange:
+		return "No puedes cambiar tu propio rol ni estado"
+	case ErrCannotSuspendAdmin:
+		return "Quita el rol de administrador antes de suspender esta cuenta"
 	case ErrEmailNotVerified:
 		return "Confirma tu correo para iniciar sesión. Revisa tu bandeja de entrada o solicita un nuevo correo de confirmación."
 	default:
@@ -84,8 +100,12 @@ func StatusForCode(code string) int {
 	case ErrInvalidEmail, ErrWeakPassword, ErrInvalidDisplayName, ErrInvalidVisibility,
 		ErrEmailMismatch, ErrInvalidRedirect:
 		return http.StatusBadRequest
-	case ErrEmailTaken:
+	case ErrEmailTaken, ErrAdminSelfChange, ErrCannotSuspendAdmin:
 		return http.StatusConflict
+	case ErrInvalidAdminUpdate:
+		return http.StatusBadRequest
+	case ErrAccountSuspended, ErrPlatformAdminRequired:
+		return http.StatusForbidden
 	case ErrInvalidCredentials, ErrUnauthorized, ErrInvalidToken, ErrTokenExpired:
 		return http.StatusUnauthorized
 	case ErrForbidden, ErrEmailNotVerified:

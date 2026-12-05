@@ -3,6 +3,8 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 
 import '../../features/academic/followed_screen.dart';
+import '../../features/admin/admin_api.dart';
+import '../../features/admin/admin_panel_screen.dart';
 import '../../features/academic/grade_calculator_screen.dart';
 import '../../features/academic/attendance_screen.dart';
 import '../../features/academic/courses_screen.dart';
@@ -38,13 +40,16 @@ class MainShell extends StatefulWidget {
     this.userData,
     SocialService? service,
     ProfileService? profileService,
+    AdminApi? adminApi,
   }) : _serviceOverride = service,
-       _profileOverride = profileService;
+       _profileOverride = profileService,
+       _adminOverride = adminApi;
 
   final int initialIndex;
   final Map<String, dynamic>? userData;
   final SocialService? _serviceOverride;
   final ProfileService? _profileOverride;
+  final AdminApi? _adminOverride;
 
   @override
   State<MainShell> createState() => _MainShellState();
@@ -55,6 +60,7 @@ class _MainShellState extends State<MainShell> {
   static const int _groupsIndex = 6;
   static const int _profileIndex = 7;
   static const int _followedIndex = 8;
+  static const int _adminIndex = 9;
 
   /// true solo cuando se llega al perfil desde la sugerencia de Drive.
   bool _profileScrollToDrive = false;
@@ -67,6 +73,10 @@ class _MainShellState extends State<MainShell> {
 
   late final SocialService _social;
   late final ProfileService _profiles;
+  late final AdminApi _admin;
+  // Entrada «Administración» solo para admins de plataforma (/auth/me lee
+  // el rol en BD). El backend vuelve a verificarlo en cada /admin/*.
+  bool _isPlatformAdmin = false;
   Overview? _overview;
   String? _sidebarError;
   bool _loadingSidebar = false;
@@ -82,6 +92,7 @@ class _MainShellState extends State<MainShell> {
     _selectedIndex = widget.initialIndex;
     _social = widget._serviceOverride ?? SocialService();
     _profiles = widget._profileOverride ?? ProfileService();
+    _admin = widget._adminOverride ?? AdminApi();
     // Fuente única reactiva: cualquier GET/PATCH exitoso actualiza el pie
     // sin logout/login.
     ProfileService.current.addListener(_onProfileChanged);
@@ -89,6 +100,7 @@ class _MainShellState extends State<MainShell> {
     SocialService.groupsChanged.addListener(_onGroupsChanged);
     _loadSidebar();
     _loadProfile();
+    _loadPlatformRole();
     _loadUnreadNotifications();
     _unreadTimer = Timer.periodic(
       const Duration(minutes: 1),
@@ -141,6 +153,7 @@ class _MainShellState extends State<MainShell> {
     SocialService.groupsChanged.removeListener(_onGroupsChanged);
     if (widget._serviceOverride == null) _social.dispose();
     if (widget._profileOverride == null) _profiles.dispose();
+    if (widget._adminOverride == null) _admin.dispose();
     super.dispose();
   }
 
@@ -153,6 +166,16 @@ class _MainShellState extends State<MainShell> {
     } catch (_) {
       // Silencioso: el perfil tiene su propia pantalla con reintento.
     }
+  }
+
+  /// Best-effort: cualquier fallo deja el panel oculto.
+  Future<void> _loadPlatformRole() async {
+    final isAdmin = await _admin.isPlatformAdmin();
+    if (!mounted || isAdmin == _isPlatformAdmin) return;
+    setState(() {
+      _isPlatformAdmin = isAdmin;
+      if (!isAdmin && _selectedIndex == _adminIndex) _selectedIndex = 0;
+    });
   }
 
   Future<void> _loadSidebar() async {
@@ -201,6 +224,7 @@ class _MainShellState extends State<MainShell> {
       scrollToDrive: _profileScrollToDrive,
     ),
     const FollowedScreen(),
+    if (_isPlatformAdmin) AdminPanelScreen(api: _admin),
   ];
 
   /// «Ir a mi perfil» desde la sugerencia de Drive en Apuntes: abre el perfil
@@ -212,7 +236,7 @@ class _MainShellState extends State<MainShell> {
     });
   }
 
-  List<_NavItem> get _navItems => const <_NavItem>[
+  List<_NavItem> get _navItems => <_NavItem>[
     _NavItem(
       icon: Icons.account_tree_rounded,
       label: 'Malla Curricular',
@@ -262,6 +286,13 @@ class _MainShellState extends State<MainShell> {
       label: 'Seguidos',
       section: 'ESPACIO DE TRABAJO GENERAL',
     ),
+    if (_isPlatformAdmin)
+      const _NavItem(
+        icon: Icons.admin_panel_settings_rounded,
+        label: 'Administración',
+        short: 'Admin',
+        section: 'PLATAFORMA',
+      ),
   ];
 
   /// Selecciona una sección y cierra el drawer si está abierto.
