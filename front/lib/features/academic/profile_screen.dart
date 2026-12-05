@@ -16,6 +16,7 @@ import '../../core/services/session_expiry_navigation.dart';
 import '../../core/services/session_manager.dart';
 import '../../core/theme/app_theme.dart';
 import '../../core/widgets/neobrutalism.dart';
+import '../../core/widgets/university_combobox.dart';
 import '../auth/account_deletion_dialog.dart';
 import '../auth/google_drive_service.dart';
 import '../notes/notes_api.dart';
@@ -1241,19 +1242,11 @@ class _ProfileScreenState extends State<ProfileScreen> {
               },
             ),
             const SizedBox(height: AppDimens.spaceLg),
-            _ProfileTextField(
-              label: 'INSTITUCIÓN',
+            const AppFieldLabel('INSTITUCIÓN'),
+            const SizedBox(height: AppDimens.spaceSm),
+            UniversityCombobox(
               controller: _institutionController,
-              hint: 'Ej. Universidad Católica de Temuco',
-              prefixIcon: Icons.apartment_rounded,
-              textInputAction: TextInputAction.next,
-              maxLength: 200,
-              validator: (value) {
-                if ((value?.trim().length ?? 0) > 200) {
-                  return 'Máximo 200 caracteres';
-                }
-                return null;
-              },
+              elevated: true,
             ),
             const SizedBox(height: AppDimens.spaceLg),
             _ProfileTextField(
