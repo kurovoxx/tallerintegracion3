@@ -78,6 +78,43 @@ func TestSubject_Fields_CreateUpdateClear(t *testing.T) {
 	}
 }
 
+func TestSubject_ClearSemester_KeepsSubject(t *testing.T) {
+	ctx := context.Background()
+	_, subSvc, _, cur, _, _ := newFixture()
+	malla, err := NewCurriculumService(cur).Create(ctx, userA, "M")
+	if err != nil {
+		t.Fatal(err)
+	}
+	sem := 6
+	created, err := subSvc.Create(ctx, userA, malla.ID, SubjectInput{
+		Name: strPtr("Álgebra"), Semester: &sem,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	upd, err := subSvc.Update(ctx, userA, created.ID, SubjectInput{ClearSemester: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if upd.Semester != nil {
+		t.Fatalf("semester no se limpió: %+v", upd)
+	}
+	if upd.Name != "Álgebra" {
+		t.Fatalf("la materia se perdió: %+v", upd)
+	}
+
+	// Reasignarla a la malla quita el NULL y conserva el resto.
+	sem = 7
+	upd, err = subSvc.Update(ctx, userA, created.ID, SubjectInput{Semester: &sem})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if upd.Semester == nil || *upd.Semester != 7 {
+		t.Fatalf("semester no reasignado: %+v", upd)
+	}
+}
+
 func TestSchedule_Modality_Create(t *testing.T) {
 	ctx := context.Background()
 	_, subSvc, schSvc, cur, _, _ := newFixture()

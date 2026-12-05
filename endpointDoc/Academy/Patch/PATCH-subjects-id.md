@@ -3,7 +3,7 @@
 ## Req
 - Método: `PATCH`, ruta: `/subjects/:id` (protegida, `back/infacadem/cmd/server/main.go:119`).
 - Headers: `Authorization: Bearer <access_token>`, `Content-Type: application/json`.
-- Body parcial: `{"credits":10}` (cualquiera de `name`, `code`, `professor`, `room`, `semester`, `credits`, `total_classes`, `min_attendance_pct`, `average_decimal_places`, `status`; `""` en `code/professor/room` limpia a NULL; al menos un campo).
+- Body parcial: `{"credits":10}` (cualquiera de `name`, `code`, `professor`, `room`, `semester`, `credits`, `total_classes`, `min_attendance_pct`, `average_decimal_places`, `status`, `clear_semester`; `""` en `code/professor/room` limpia a NULL; `clear_semester: true` deja `semester = NULL` sin borrar la materia; al menos un campo).
 
 ## Res
 - `200`: recurso actualizado.
@@ -19,6 +19,7 @@
 
 ## Flujo
 - `back/infacadem/internal/handler/http/subjects_handler.go` (`Update`) → `back/infacadem/internal/service/subject_service.go` (`Update`, PATCH parcial con `SubjectPatch`) → `back/infacadem/internal/repository/subject_repository.go` (`Update`, `SET` dinámico con placeholders numerados + check de propiedad en `WHERE EXISTS`).
+- `clear_semester: true` se usa desde la malla para quitarla de un semestre conservando la materia en Mis Cursos.
 
 ## Tests
 - `back/infacadem/internal/handler/http/academic_handler_test.go`: `TestHandler_SinToken_401`, `TestHandler_FlujoCompleto`, `TestHandler_CrossUser_404`, `TestHandler_Validaciones_400` (patch vacío).

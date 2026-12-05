@@ -72,6 +72,56 @@ void main() {
     );
   });
 
+  testWidgets('la tarjeta del listado muestra contenido y notas', (
+    tester,
+  ) async {
+    await pumpCourses(tester);
+
+    expect(find.text('CONTENIDO'), findsWidgets);
+    expect(find.text('NOTAS'), findsWidgets);
+  });
+
+  testWidgets('la tarjeta oculta contenido si el curso no tiene unidades', (
+    tester,
+  ) async {
+    for (final course in List.of(CoursesService.instance.courses)) {
+      CoursesService.instance.removeCourse(course['id'] as String);
+    }
+    CoursesService.instance.addCourse({
+      'id': 'sin-unidades',
+      'code': 'TST-100',
+      'name': 'Sin unidades',
+      'credits': 4,
+      'status': 'in_progress',
+      'professor': 'Por asignar',
+      'schedule': 'Por definir',
+      'room': 'Por asignar',
+      'requisite': 'REQ: —',
+      'requisite_alert': false,
+      'semester': 'Semestre 6',
+      'grades': [
+        {'weight': 0.3, 'score': 50},
+      ],
+    });
+
+    await pumpCourses(tester);
+
+    expect(find.text('CONTENIDO'), findsNothing);
+    expect(find.text('NOTAS'), findsOneWidget);
+  });
+
+  testWidgets('muestra avance de contenido y de notas por separado', (
+    tester,
+  ) async {
+    await pumpCourses(tester);
+    await openCourseDetail(tester);
+
+    expect(find.text('AVANCE DEL CURSO'), findsNothing);
+    expect(find.text('AVANCE DE CONTENIDO'), findsOneWidget);
+    expect(find.text('AVANCE DE NOTAS'), findsOneWidget);
+    expect(find.text('1 de 3 unidades completadas'), findsOneWidget);
+  });
+
   testWidgets('Eliminar curso pide confirmación y lo quita del store', (
     tester,
   ) async {

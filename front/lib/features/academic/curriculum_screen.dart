@@ -33,7 +33,10 @@ const int _kDefaultSemesters = 8;
 const int _kMaxSemesters = 20;
 
 class CurriculumScreen extends StatefulWidget {
-  const CurriculumScreen({super.key});
+  const CurriculumScreen({super.key, this.api});
+
+  /// Permite inyectar un cliente en tests; en producción se crea uno propio.
+  final AcademicApi? api;
 
   @override
   State<CurriculumScreen> createState() => _CurriculumScreenState();
@@ -51,12 +54,17 @@ class _CurriculumScreenState extends State<CurriculumScreen> {
 
   // Backend Academic: si hay sesión y backend, la malla se lista/crea por
   // API; si no, se usa el mock local (mismo comportamiento que antes).
-  final AcademicApi _academicApi = AcademicApi();
+  late final AcademicApi _academicApi = widget.api ?? AcademicApi();
+  bool get _ownsApi => widget.api == null;
   bool _backendMode = false;
   String? _curriculumId;
 
   /// Materias backend para el combobox del diálogo (vacío en modo local).
   List<AcademicSubject> _backendSubjects = const [];
+
+  /// Materias quitadas de la malla pero que siguen existiendo en Mis Cursos.
+  /// El backend las representa con `semester = NULL`.
+  final Set<String> _hiddenSubjectIds = <String>{};
 
   @override
   void initState() {
@@ -95,13 +103,14 @@ class _CurriculumScreenState extends State<CurriculumScreen> {
     _backendSubjects = _backendSubjects
         .where((subject) => !matches(subject.id, subject.code))
         .toList();
+    _hiddenSubjectIds.removeWhere((hiddenId) => matches(hiddenId, null));
   }
 
   @override
   void dispose() {
     CoursesService.instance.removeListener(_onCoursesChanged);
     _horizontalScrollController.dispose();
-    _academicApi.dispose();
+    if (_ownsApi) _academicApi.dispose();
     super.dispose();
   }
 
@@ -271,11 +280,15 @@ class _CurriculumScreenState extends State<CurriculumScreen> {
           ? _kCoursesInsertSemester
           : count;
       final map = <int, List<Map<String, dynamic>>>{};
+      final hidden = <String>{};
       for (final s in subjects) {
         final sem = s.semester;
-        final key = (sem != null && sem >= 1 && sem <= count)
-            ? sem
-            : fallback;
+        // semester NULL = materia conservada en Mis Cursos pero fuera de la malla.
+        if (sem == null) {
+          hidden.add(s.id);
+          continue;
+        }
+        final key = (sem >= 1 && sem <= count) ? sem : fallback;
         (map[key] ??= []).add({
           'id': s.id,
           'code': s.code ?? '',
@@ -291,6 +304,9 @@ class _CurriculumScreenState extends State<CurriculumScreen> {
         _curriculumId = malla.id;
         _backendMode = true;
         _backendSubjects = subjects;
+        _hiddenSubjectIds
+          ..clear()
+          ..addAll(hidden);
       });
       return true;
     } on AcademicApiException {
@@ -299,6 +315,7 @@ class _CurriculumScreenState extends State<CurriculumScreen> {
           _backendMode = false;
           _curriculumId = null;
           _backendSubjects = const [];
+          _hiddenSubjectIds.clear();
         });
       }
       return false;
@@ -331,6 +348,8 @@ class _CurriculumScreenState extends State<CurriculumScreen> {
         if (course['credits'] is int) match['credits'] = course['credits'];
         continue;
       }
+      // Quitada de la malla: sigue en Mis Cursos pero no se reinserta sola.
+      if (id != null && _hiddenSubjectIds.contains(id)) continue;
       final semester = _semesterFromCourse(course);
       final list = _semesters[semester] ??= [];
       list.add({
@@ -395,7 +414,7 @@ class _CurriculumScreenState extends State<CurriculumScreen> {
     return (_totalCreditsApproved * 100 / total).round();
   }
 
-  void _handleClearAll() async {
+  Future<void> _handleClearAll() async {
     final confirm = await showDialog<bool>(
       context: context,
       builder: (ctx) => AlertDialog(
@@ -434,20 +453,42 @@ class _CurriculumScreenState extends State<CurriculumScreen> {
         ],
       ),
     );
-    if (confirm == true) {
-      setState(() {
-        for (final k in _semesters.keys.toList()) {
-          _semesters[k] = [];
-        }
-      });
-      if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text('Malla limpiada'),
-          backgroundColor: AppColors.border,
-        ),
-      );
+    if (confirm != true) return;
+
+    final ids = <String>{};
+    for (final list in _semesters.values) {
+      for (final ramo in list) {
+        final id = ramo['id'];
+        if (id is String && id.isNotEmpty) ids.add(id);
+      }
     }
+
+    final failed = <String>[];
+    if (_backendMode) {
+      for (final id in ids) {
+        try {
+          await _academicApi.patchSubject(id, {'clear_semester': true});
+        } on AcademicApiException {
+          failed.add(id);
+        }
+      }
+    }
+    if (!mounted) return;
+
+    final cleared = ids.where((id) => !failed.contains(id)).toSet();
+    setState(() {
+      _hiddenSubjectIds.addAll(cleared);
+      for (final k in _semesters.keys.toList()) {
+        _semesters[k] = (_semesters[k] ?? [])
+            .where((r) => !cleared.contains(r['id']))
+            .toList();
+      }
+    });
+    _showSnack(
+      failed.isEmpty
+          ? 'Malla limpiada'
+          : 'No se pudieron quitar ${failed.length} ramos de la malla. Revisa tu conexión e intenta nuevamente.',
+    );
   }
 
   Future<void> _changeSemesterCount(int next) async {
@@ -459,10 +500,7 @@ class _CurriculumScreenState extends State<CurriculumScreen> {
     }
     if (_backendMode && _curriculumId != null) {
       try {
-        await _academicApi.updateCurriculumSemesterCount(
-          _curriculumId!,
-          next,
-        );
+        await _academicApi.updateCurriculumSemesterCount(_curriculumId!, next);
       } on AcademicApiException catch (e) {
         if (!mounted) return;
         _showSnack('No se pudo actualizar la malla: ${e.message}');
@@ -613,6 +651,7 @@ class _CurriculumScreenState extends State<CurriculumScreen> {
     }
     if (!mounted) return;
     setState(() {
+      _hiddenSubjectIds.remove(existingId);
       // Evita duplicados si ya estaba en otro semestre visible.
       for (final entry in _semesters.entries) {
         entry.value.removeWhere((r) => r['id'] == existingId);
@@ -631,26 +670,30 @@ class _CurriculumScreenState extends State<CurriculumScreen> {
     if (!mounted) return;
     ScaffoldMessenger.of(context).showSnackBar(
       SnackBar(
-        content: Text(
-          'Ramo "${result['name']}" asignado a Semestre $semester',
-        ),
+        content: Text('Ramo "${result['name']}" asignado a Semestre $semester'),
         backgroundColor: AppColors.border,
       ),
     );
   }
 
-  void _removeSubject(int semester, String id) {
-    setState(
-      () => _semesters[semester] = (_semesters[semester] ?? [])
+  Future<void> _removeSubject(int semester, String id) async {
+    if (_backendMode) {
+      try {
+        await _academicApi.patchSubject(id, {'clear_semester': true});
+      } on AcademicApiException catch (e) {
+        if (!mounted) return;
+        _showSnack('No se pudo quitar el ramo de la malla: ${e.message}');
+        return;
+      }
+    }
+    if (!mounted) return;
+    setState(() {
+      _hiddenSubjectIds.add(id);
+      _semesters[semester] = (_semesters[semester] ?? [])
           .where((r) => r['id'] != id)
-          .toList(),
-    );
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(
-        content: Text('Ramo eliminado'),
-        backgroundColor: AppColors.border,
-      ),
-    );
+          .toList();
+    });
+    _showSnack('Ramo quitado de la malla');
   }
 
   void _cycleStatus(int semester, String id) {
@@ -856,11 +899,7 @@ class _CurriculumScreenState extends State<CurriculumScreen> {
               const SizedBox(height: 6),
               Row(
                 children: [
-                  Icon(
-                    Icons.sync_rounded,
-                    size: 13,
-                    color: AppColors.muted,
-                  ),
+                  Icon(Icons.sync_rounded, size: 13, color: AppColors.muted),
                   const SizedBox(width: 6),
                   Expanded(
                     child: Text(
@@ -964,10 +1003,9 @@ class _CurriculumScreenState extends State<CurriculumScreen> {
 
   Widget _buildMallaContent(bool isDesktop, bool isMobile) {
     // Semestres visibles 1.._semesterCount, siempre con columnas vacías.
-    final semesterKeys = _semesters.keys
-        .where((s) => s >= 1 && s <= _semesterCount)
-        .toList()
-      ..sort();
+    final semesterKeys =
+        _semesters.keys.where((s) => s >= 1 && s <= _semesterCount).toList()
+          ..sort();
     for (int i = 1; i <= _semesterCount; i++) {
       _semesters.putIfAbsent(i, () => []);
       if (!semesterKeys.contains(i)) semesterKeys.add(i);
@@ -1249,13 +1287,9 @@ class _CurriculumScreenState extends State<CurriculumScreen> {
           width: AppDimens.borderWidth,
         ),
         borderRadius: BorderRadius.circular(AppDimens.radius),
-        boxShadow: [
-          AppShadows.hard4,
-        ],
+        boxShadow: [AppShadows.hard4],
       ),
-      child: Center(
-        child: CircularProgressIndicator(color: AppColors.text),
-      ),
+      child: Center(child: CircularProgressIndicator(color: AppColors.text)),
     );
   }
 
@@ -1266,11 +1300,7 @@ class _CurriculumScreenState extends State<CurriculumScreen> {
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
-            Icon(
-              Icons.error_outline_rounded,
-              size: 48,
-              color: AppColors.text,
-            ),
+            Icon(Icons.error_outline_rounded, size: 48, color: AppColors.text),
             const SizedBox(height: 12),
             Text(
               'NO SE PUDO CARGAR LA MALLA',
@@ -1453,124 +1483,124 @@ class _AddSubjectDialogState extends State<_AddSubjectDialog> {
                 ),
               ],
               if (!_pickExisting || widget.existing.isEmpty) ...[
-              const AppFieldLabel('NOMBRE DE LA ASIGNATURA'),
-              const SizedBox(height: 6),
-              // Recomienda el nombre canónico y similares mientras se escribe.
-              SubjectNameField(
-                controller: _nameCtrl,
-                hint: 'Ej. Programación III',
-                fontSize: 13,
-                validator: (v) {
-                  if (v == null || v.trim().isEmpty) return 'Requerido';
-                  if (v.trim().length < 3) return 'Mínimo 3 caracteres';
-                  return null;
-                },
-              ),
-              const SizedBox(height: 12),
-              Row(
-                children: [
-                  Expanded(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        const AppFieldLabel('CÓDIGO'),
-                        const SizedBox(height: 6),
-                        TextFormField(
-                          controller: _codeCtrl,
-                          style: TextStyle(
-                            fontWeight: FontWeight.w700,
-                            fontSize: 13,
-                            color: AppColors.text,
+                const AppFieldLabel('NOMBRE DE LA ASIGNATURA'),
+                const SizedBox(height: 6),
+                // Recomienda el nombre canónico y similares mientras se escribe.
+                SubjectNameField(
+                  controller: _nameCtrl,
+                  hint: 'Ej. Programación III',
+                  fontSize: 13,
+                  validator: (v) {
+                    if (v == null || v.trim().isEmpty) return 'Requerido';
+                    if (v.trim().length < 3) return 'Mínimo 3 caracteres';
+                    return null;
+                  },
+                ),
+                const SizedBox(height: 12),
+                Row(
+                  children: [
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          const AppFieldLabel('CÓDIGO'),
+                          const SizedBox(height: 6),
+                          TextFormField(
+                            controller: _codeCtrl,
+                            style: TextStyle(
+                              fontWeight: FontWeight.w700,
+                              fontSize: 13,
+                              color: AppColors.text,
+                            ),
+                            decoration: appInputDecoration('INFO1001'),
+                            inputFormatters: [
+                              LengthLimitingTextInputFormatter(20),
+                            ],
+                            validator: (v) {
+                              if (v == null || v.trim().isEmpty) {
+                                return 'Requerido';
+                              }
+                              return null;
+                            },
                           ),
-                          decoration: appInputDecoration('INFO1001'),
-                          inputFormatters: [
-                            LengthLimitingTextInputFormatter(20),
-                          ],
-                          validator: (v) {
-                            if (v == null || v.trim().isEmpty) {
-                              return 'Requerido';
-                            }
-                            return null;
-                          },
+                        ],
+                      ),
+                    ),
+                    const SizedBox(width: 10),
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          const AppFieldLabel('CRÉDITOS'),
+                          const SizedBox(height: 6),
+                          TextFormField(
+                            controller: _creditsCtrl,
+                            keyboardType: TextInputType.number,
+                            inputFormatters: [
+                              FilteringTextInputFormatter.digitsOnly,
+                              LengthLimitingTextInputFormatter(2),
+                            ],
+                            style: TextStyle(
+                              fontWeight: FontWeight.w700,
+                              fontSize: 13,
+                              color: AppColors.text,
+                            ),
+                            decoration: appInputDecoration('5'),
+                            validator: (v) {
+                              final n = int.tryParse(v ?? '');
+                              if (n == null) return 'Requerido';
+                              if (n < 1 || n > 10) return '1-10';
+                              return null;
+                            },
+                          ),
+                        ],
+                      ),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 12),
+                const AppFieldLabel('ESTADO'),
+                const SizedBox(height: 6),
+                Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 10),
+                  decoration: BoxDecoration(
+                    color: AppColors.bg,
+                    border: Border.all(color: AppColors.outline, width: 2),
+                    borderRadius: BorderRadius.circular(AppDimens.radius),
+                  ),
+                  child: DropdownButtonHideUnderline(
+                    child: DropdownButton<String>(
+                      value: _status,
+                      isExpanded: true,
+                      style: TextStyle(
+                        fontWeight: FontWeight.w800,
+                        fontSize: 13,
+                        color: AppColors.text,
+                      ),
+                      items: const [
+                        DropdownMenuItem(
+                          value: kSubjectApproved,
+                          child: Text('Aprobado'),
+                        ),
+                        DropdownMenuItem(
+                          value: kSubjectInProgress,
+                          child: Text('En Curso'),
+                        ),
+                        DropdownMenuItem(
+                          value: kSubjectPending,
+                          child: Text('Pendiente'),
+                        ),
+                        DropdownMenuItem(
+                          value: kSubjectFailed,
+                          child: Text('Reprobado'),
                         ),
                       ],
+                      onChanged: (v) {
+                        if (v != null) setState(() => _status = v);
+                      },
                     ),
-                  ),
-                  const SizedBox(width: 10),
-                  Expanded(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        const AppFieldLabel('CRÉDITOS'),
-                        const SizedBox(height: 6),
-                        TextFormField(
-                          controller: _creditsCtrl,
-                          keyboardType: TextInputType.number,
-                          inputFormatters: [
-                            FilteringTextInputFormatter.digitsOnly,
-                            LengthLimitingTextInputFormatter(2),
-                          ],
-                          style: TextStyle(
-                            fontWeight: FontWeight.w700,
-                            fontSize: 13,
-                            color: AppColors.text,
-                          ),
-                          decoration: appInputDecoration('5'),
-                          validator: (v) {
-                            final n = int.tryParse(v ?? '');
-                            if (n == null) return 'Requerido';
-                            if (n < 1 || n > 10) return '1-10';
-                            return null;
-                          },
-                        ),
-                      ],
-                    ),
-                  ),
-                ],
-              ),
-              const SizedBox(height: 12),
-              const AppFieldLabel('ESTADO'),
-              const SizedBox(height: 6),
-              Container(
-                padding: const EdgeInsets.symmetric(horizontal: 10),
-                decoration: BoxDecoration(
-                  color: AppColors.bg,
-                  border: Border.all(color: AppColors.outline, width: 2),
-                  borderRadius: BorderRadius.circular(AppDimens.radius),
-                ),
-                child: DropdownButtonHideUnderline(
-                  child: DropdownButton<String>(
-                    value: _status,
-                    isExpanded: true,
-                    style: TextStyle(
-                      fontWeight: FontWeight.w800,
-                      fontSize: 13,
-                      color: AppColors.text,
-                    ),
-                    items: const [
-                      DropdownMenuItem(
-                        value: kSubjectApproved,
-                        child: Text('Aprobado'),
-                      ),
-                      DropdownMenuItem(
-                        value: kSubjectInProgress,
-                        child: Text('En Curso'),
-                      ),
-                      DropdownMenuItem(
-                        value: kSubjectPending,
-                        child: Text('Pendiente'),
-                      ),
-                      DropdownMenuItem(
-                        value: kSubjectFailed,
-                        child: Text('Reprobado'),
-                      ),
-                    ],
-                    onChanged: (v) {
-                      if (v != null) setState(() => _status = v);
-                    },
                   ),
                 ),
-              ),
               ],
             ],
           ),
@@ -1834,9 +1864,7 @@ class _CurriculumCard extends StatelessWidget {
         color: cardBg,
         border: Border.all(color: AppColors.outline, width: isFailed ? 3 : 2),
         borderRadius: BorderRadius.circular(AppDimens.radius),
-        boxShadow: [
-          AppShadows.hard2,
-        ],
+        boxShadow: [AppShadows.hard2],
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,

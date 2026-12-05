@@ -38,6 +38,10 @@ class AcademicSubject {
     this.status = 'in_progress',
     this.totalClasses,
     this.minAttendancePct,
+    this.contentDone = 0,
+    this.contentTotal = 0,
+    this.gradesCount = 0,
+    this.gradedWeight = 0,
   });
 
   final String id;
@@ -51,6 +55,10 @@ class AcademicSubject {
   final String status;
   final int? totalClasses;
   final double? minAttendancePct;
+  final int contentDone;
+  final int contentTotal;
+  final int gradesCount;
+  final double gradedWeight;
 
   static String? _opt(Map<String, dynamic> j, String key) {
     final v = j[key] as String?;
@@ -77,6 +85,10 @@ class AcademicSubject {
       status: (j['status'] as String?) ?? 'in_progress',
       totalClasses: asInt(j['total_classes']),
       minAttendancePct: asDouble(j['min_attendance_pct']),
+      contentDone: asInt(j['content_done']) ?? 0,
+      contentTotal: asInt(j['content_total']) ?? 0,
+      gradesCount: asInt(j['grades_count']) ?? 0,
+      gradedWeight: asDouble(j['graded_weight']) ?? 0,
     );
   }
 
@@ -238,7 +250,9 @@ class AcademicGradeNode {
       children: ch is List
           ? ch
                 .whereType<Map>()
-                .map((e) => AcademicGrade.fromJson(Map<String, dynamic>.from(e)))
+                .map(
+                  (e) => AcademicGrade.fromJson(Map<String, dynamic>.from(e)),
+                )
                 .toList()
           : const [],
     );
