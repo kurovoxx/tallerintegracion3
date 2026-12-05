@@ -9,6 +9,7 @@ import 'academic_mappers.dart';
 import 'academic_models.dart';
 import 'attendance_screen.dart';
 import 'course_windows.dart';
+import 'subject_name_field.dart';
 import '../notes/all_notes_screen.dart';
 
 const String kSubjectApproved = 'approved';
@@ -1860,14 +1861,10 @@ class _CourseDialogState extends State<_CourseDialog> {
               children: [
                 const AppFieldLabel('NOMBRE DEL RAMO'),
                 const SizedBox(height: 6),
-                TextFormField(
+                // Recomienda el nombre canónico y similares mientras se escribe.
+                SubjectNameField(
                   controller: _nameCtrl,
-                  style: TextStyle(
-                    fontWeight: FontWeight.w700,
-                    fontSize: 14,
-                    color: AppColors.text,
-                  ),
-                  decoration: appInputDecoration('Sistemas Inteligentes'),
+                  hint: 'Sistemas Inteligentes',
                   validator: (v) {
                     if (v == null || v.trim().isEmpty) return 'Requerido';
                     if (v.trim().length < 3) return 'Mínimo 3 caracteres';

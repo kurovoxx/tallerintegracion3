@@ -8,6 +8,7 @@ import '../../core/widgets/neobrutalism.dart';
 import 'academic_api.dart';
 import 'academic_mappers.dart';
 import 'academic_models.dart';
+import 'subject_name_field.dart';
 
 const String kSubjectApproved = 'approved';
 const String kSubjectInProgress = 'in_progress';
@@ -1427,14 +1428,11 @@ class _AddSubjectDialogState extends State<_AddSubjectDialog> {
               if (!_pickExisting || widget.existing.isEmpty) ...[
               const AppFieldLabel('NOMBRE DE LA ASIGNATURA'),
               const SizedBox(height: 6),
-              TextFormField(
+              // Recomienda el nombre canónico y similares mientras se escribe.
+              SubjectNameField(
                 controller: _nameCtrl,
-                style: TextStyle(
-                  fontWeight: FontWeight.w700,
-                  fontSize: 13,
-                  color: AppColors.text,
-                ),
-                decoration: appInputDecoration('Ej. Programación III'),
+                hint: 'Ej. Programación III',
+                fontSize: 13,
                 validator: (v) {
                   if (v == null || v.trim().isEmpty) return 'Requerido';
                   if (v.trim().length < 3) return 'Mínimo 3 caracteres';
