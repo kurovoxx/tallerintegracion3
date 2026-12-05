@@ -194,10 +194,12 @@ services:
       GRPC_PORT: 9081
       # Fallback opcional de IA para sugerir nombres de ramo (vacío = off).
       AI_SERVICE_URL: ${ACADEMIC_AI_SERVICE_URL:-http://ai:8084}
-      # Recordatorios de evaluaciones por correo (5_4_4): resumen del día
-      # siguiente desde las 09:00 America/Santiago. Sin SMTP_PASSWORD el
-      # worker no arranca (se registra el motivo) y el resto sigue igual.
-      EVALUATION_REMINDERS_ENABLED: ${EVALUATION_REMINDERS_ENABLED:-true}
+      # Recordatorios de evaluaciones por correo (5_4_4): resúmenes a las
+      # 09:00 y 20:00 America/Santiago, nada desde las 22:00. APAGADO por
+      # defecto en local, aunque haya credenciales SMTP: el envío real exige
+      # EVALUATION_REMINDERS_ENABLED=true explícito (ver
+      # documentation/evaluation-reminders.md).
+      EVALUATION_REMINDERS_ENABLED: ${EVALUATION_REMINDERS_ENABLED:-false}
       EVALUATION_REMINDER_SEND_HOUR: ${EVALUATION_REMINDER_SEND_HOUR:-9}
       EVALUATION_REMINDER_INTERVAL: ${EVALUATION_REMINDER_INTERVAL:-5m}
       IDENTITY_GRPC_ADDR: ${IDENTITY_GRPC_ADDR-auth:9080}

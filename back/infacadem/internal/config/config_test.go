@@ -1,6 +1,7 @@
 package config
 
 import (
+	"strings"
 	"testing"
 	"time"
 )
@@ -72,5 +73,69 @@ func TestLoad_ValoresInvalidosUsanElPorDefecto(t *testing.T) {
 		cfg.EvaluationReminderInterval != 5*time.Minute || cfg.EvaluationReminderLease != 5*time.Minute ||
 		cfg.EvaluationReminderRetry != 5*time.Minute || cfg.EvaluationReminderShutdown != 20*time.Second {
 		t.Fatalf("inválidos deben volver a los valores por defecto: %+v", cfg)
+	}
+}
+
+// completeReminderEnv: todo lo necesario para enviar, salvo la activación.
+func completeReminderEnv(t *testing.T) {
+	t.Helper()
+	clearReminderEnv(t)
+	t.Setenv("SMTP_USERNAME", "sigma@example.com")
+	t.Setenv("SMTP_PASSWORD", "credencial-real-de-prueba")
+	t.Setenv("IDENTITY_GRPC_ADDR", "auth:9080")
+	t.Setenv("INTERNAL_API_KEY", "clave-interna")
+}
+
+// B8: con credenciales SMTP completas pero sin activación explícita, el
+// worker no arranca (seguro por defecto en desarrollo local).
+func TestReminderBlocker_ApagadoPorDefectoAunqueHayaCredenciales(t *testing.T) {
+	completeReminderEnv(t)
+	cfg := Load()
+	if cfg.EvaluationRemindersEnabled {
+		t.Fatal("sin EVALUATION_REMINDERS_ENABLED el envío real debe estar apagado")
+	}
+	if b := cfg.EvaluationReminderBlocker(); !strings.Contains(b, "EVALUATION_REMINDERS_ENABLED=true") {
+		t.Fatalf("el motivo debe pedir la activación explícita: %q", b)
+	}
+}
+
+func TestReminderBlocker_SoloTrueActiva(t *testing.T) {
+	for value, want := range map[string]bool{
+		"true": true, "TRUE": true, " true ": true,
+		"false": false, "": false, "1": false, "yes": false, "si": false, "verdadero": false,
+	} {
+		t.Run(value, func(t *testing.T) {
+			completeReminderEnv(t)
+			t.Setenv("EVALUATION_REMINDERS_ENABLED", value)
+			cfg := Load()
+			if cfg.EvaluationRemindersEnabled != want {
+				t.Fatalf("%q: enabled=%v, want %v", value, cfg.EvaluationRemindersEnabled, want)
+			}
+			if got := cfg.EvaluationReminderBlocker() == ""; got != want {
+				t.Fatalf("%q: puede arrancar=%v, want %v", value, got, want)
+			}
+		})
+	}
+}
+
+func TestReminderBlocker_ActivadoPeroIncompleto(t *testing.T) {
+	for missing, want := range map[string]string{
+		"SMTP_PASSWORD":      "SMTP_PASSWORD",
+		"SMTP_USERNAME":      "SMTP_USERNAME",
+		"IDENTITY_GRPC_ADDR": "IDENTITY_GRPC_ADDR",
+		"INTERNAL_API_KEY":   "INTERNAL_API_KEY",
+	} {
+		t.Run(missing, func(t *testing.T) {
+			completeReminderEnv(t)
+			t.Setenv("EVALUATION_REMINDERS_ENABLED", "true")
+			t.Setenv(missing, "")
+			b := Load().EvaluationReminderBlocker()
+			if !strings.Contains(b, want) {
+				t.Fatalf("falta %s: motivo %q", missing, b)
+			}
+			if strings.Contains(b, "credencial-real-de-prueba") || strings.Contains(b, "clave-interna") {
+				t.Fatalf("el motivo no debe exponer secretos: %q", b)
+			}
+		})
 	}
 }

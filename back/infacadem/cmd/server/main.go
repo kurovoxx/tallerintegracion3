@@ -294,8 +294,8 @@ func serviceUnavailable(c *gin.Context) {
 // Devuelve la función de apagado ordenado (no-op si no arrancó).
 func startEvaluationReminders(cfg *config.Config, pool *pgxpool.Pool) func() {
 	noop := func() {}
-	if !cfg.EvaluationRemindersEnabled {
-		log.Print("recordatorios de evaluaciones deshabilitados (EVALUATION_REMINDERS_ENABLED=false)")
+	if blocker := cfg.EvaluationReminderBlocker(); blocker != "" {
+		log.Printf("recordatorios de evaluaciones %s", blocker)
 		return noop
 	}
 	if pool == nil {
@@ -306,18 +306,9 @@ func startEvaluationReminders(cfg *config.Config, pool *pgxpool.Pool) func() {
 		Host: cfg.SMTPHost, Port: cfg.SMTPPort, Username: cfg.SMTPUsername, Password: cfg.SMTPPassword,
 		From: cfg.SMTPFrom, FromName: cfg.SMTPFromName, TLSMode: cfg.SMTPTLSMode,
 	}
-	if !mailer.Ready() {
-		reason := "configure SMTP_USERNAME y SMTP_PASSWORD"
-		if cfg.SMTPPassword != "" && cfg.SMTPUsername != "" {
-			if err := mailer.Validate(); err != nil {
-				reason = err.Error() // nombra el campo, nunca su valor
-			}
-		}
-		log.Printf("recordatorios de evaluaciones no iniciados: %s", reason)
-		return noop
-	}
-	if cfg.IdentityGRPCAddr == "" || cfg.InternalAPIKey == "" {
-		log.Print("recordatorios de evaluaciones no iniciados: configure IDENTITY_GRPC_ADDR e INTERNAL_API_KEY")
+	if err := mailer.Validate(); err != nil {
+		// Nombra el campo, nunca su valor.
+		log.Printf("recordatorios de evaluaciones no iniciados: %v", err)
 		return noop
 	}
 	ident, err := identity.Dial(cfg.IdentityGRPCAddr, cfg.InternalAPIKey, 5*time.Second)
@@ -339,6 +330,7 @@ func startEvaluationReminders(cfg *config.Config, pool *pgxpool.Pool) func() {
 		},
 	)
 	worker := svc.Start(cfg.EvaluationReminderInterval)
+	log.Printf("recordatorios de evaluaciones: ENVÍO REAL ACTIVO vía SMTP %s:%s (EVALUATION_REMINDERS_ENABLED=true)", cfg.SMTPHost, cfg.SMTPPort)
 	log.Printf("recordatorios de evaluaciones activos: resumen %02d:00, adicional %02d:00, corte %02d:00 America/Santiago; pasada cada %s",
 		cfg.EvaluationReminderSendHour, cfg.EvaluationReminderSecond, cfg.EvaluationReminderCutoff, cfg.EvaluationReminderInterval)
 	return func() {
