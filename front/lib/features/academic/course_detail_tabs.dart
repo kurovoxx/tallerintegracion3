@@ -5,6 +5,8 @@ import '../../core/theme/app_theme.dart';
 import '../../core/widgets/neobrutalism.dart';
 import 'academic_api.dart';
 import 'academic_models.dart';
+import 'course_evaluations_calendar.dart';
+import 'evaluation_dates.dart';
 import 'grade_calculator_screen.dart';
 
 /// Tab Unidades (UX-05b): checklist simple con check persistente (done),
@@ -468,6 +470,90 @@ class _EvaluationsTabState extends State<EvaluationsTab> {
     }
   }
 
+  void _showSnack(String message) {
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(content: Text(message), backgroundColor: AppColors.border),
+    );
+  }
+
+  /// Ejecuta un cambio de fecha y recarga en silencio (sin spinner) para no
+  /// desmontar el calendario ni perder el mes que se está viendo.
+  Future<void> _persistDateChange(
+    Future<void> Function() action, {
+    required String success,
+    required String failure,
+  }) async {
+    try {
+      await action();
+      await _load(silent: true);
+      _showSnack(success);
+    } on AcademicApiException catch (e) {
+      _showSnack('$failure: ${e.message}');
+    } catch (_) {
+      _showSnack('$failure: error inesperado');
+    }
+  }
+
+  Future<void> _scheduleOnDay(DateTime day) async {
+    final usedWeight = _nodes.fold<double>(0, (sum, n) => sum + n.grade.weight);
+    final result = await showDialog<ScheduleEvaluationResult>(
+      context: context,
+      builder: (_) => ScheduleEvaluationDialog(
+        day: day,
+        undated: undatedEvaluations(_nodes),
+        usedWeight: usedWeight,
+      ),
+    );
+    if (result == null || !mounted) return;
+    final existing = result.existing;
+    if (existing != null) {
+      await _persistDateChange(
+        () => _api.setGradeScheduledDate(existing.id, day),
+        success: 'Evaluación programada',
+        failure: 'No se pudo programar',
+      );
+      return;
+    }
+    await _persistDateChange(
+      () => _api.createGrade(
+        subjectId: widget.subjectId,
+        name: result.name!,
+        weight: result.weight!,
+        scheduledDate: formatIsoDate(day),
+      ),
+      success: 'Evaluación creada',
+      failure: 'No se pudo crear la evaluación',
+    );
+  }
+
+  Future<void> _editDate(AcademicGrade grade) async {
+    final current = parseScheduledDate(grade.scheduledDate) ?? DateTime.now();
+    final picked = await showDatePicker(
+      context: context,
+      initialDate: current,
+      firstDate: DateTime(current.year - 2),
+      lastDate: DateTime(current.year + 3),
+      helpText: 'NUEVA FECHA · ${grade.name.toUpperCase()}',
+      confirmText: 'CONFIRMAR',
+      cancelText: 'CANCELAR',
+    );
+    if (picked == null || !mounted) return;
+    await _persistDateChange(
+      () => _api.setGradeScheduledDate(grade.id, picked),
+      success: 'Fecha actualizada',
+      failure: 'No se pudo cambiar la fecha',
+    );
+  }
+
+  Future<void> _clearDate(AcademicGrade grade) {
+    return _persistDateChange(
+      () => _api.setGradeScheduledDate(grade.id, null),
+      success: 'La evaluación quedó sin fecha',
+      failure: 'No se pudo quitar la fecha',
+    );
+  }
+
   Future<void> _rename(AcademicGrade grade) async {
     final ctrl = TextEditingController(text: grade.name);
     final name = await showDialog<String>(
@@ -636,7 +722,19 @@ class _EvaluationsTabState extends State<EvaluationsTab> {
 
           const SizedBox(height: AppDimens.spaceXl),
 
-          // C. Calculadora / simulador (separado de lo oficial).
+          // C. Calendario de evaluaciones del curso (scheduled_date).
+          _sectionHeader('CALENDARIO DE EVALUACIONES'),
+          const SizedBox(height: AppDimens.spaceMd),
+          CourseEvaluationsCalendar(
+            nodes: _nodes,
+            onScheduleOnDay: _scheduleOnDay,
+            onEditDate: _editDate,
+            onClearDate: _clearDate,
+          ),
+
+          const SizedBox(height: AppDimens.spaceXl),
+
+          // D. Calculadora / simulador (separado de lo oficial).
           _sectionHeader('CALCULADORA · SIMULADOR'),
           const SizedBox(height: AppDimens.spaceMd),
           GradeCalculatorScreen(
@@ -745,6 +843,7 @@ class _EvaluationsTabState extends State<EvaluationsTab> {
     final hasScore = grade.score != null;
     final score = hasScore ? (grade.score! / 10.0).toStringAsFixed(1) : '–';
     final weightPct = '${(grade.weight * 100).toStringAsFixed(0)}%';
+    final scheduled = parseScheduledDate(grade.scheduledDate);
 
     return Padding(
       padding: const EdgeInsets.only(bottom: AppDimens.spaceSm),
@@ -781,6 +880,15 @@ class _EvaluationsTabState extends State<EvaluationsTab> {
                             ? NeobrutalistTone.success
                             : NeobrutalistTone.pending,
                       ),
+                      if (scheduled != null)
+                        NeobrutalistBadge(
+                          label:
+                              '${scheduled.day.toString().padLeft(2, '0')}/'
+                              '${scheduled.month.toString().padLeft(2, '0')}/'
+                              '${scheduled.year}',
+                          tone: NeobrutalistTone.info,
+                          icon: Icons.event_rounded,
+                        ),
                     ],
                   ),
                 ],
