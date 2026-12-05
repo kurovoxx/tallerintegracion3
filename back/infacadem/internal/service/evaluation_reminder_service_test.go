@@ -163,8 +163,14 @@ func santiago(t *testing.T, value string) time.Time {
 	return ts
 }
 
+// frozenClock: reloj del worker que no avanza. Los tests que inyectan la
+// hora en RunOnce lo usan para que el tiempo real transcurrido (que en
+// producción sí se suma, ver passClock) no altere los resultados; el paso
+// del tiempo se prueba con fakeClock en evaluation_reminder_clock_test.go.
+func frozenClock() time.Time { return time.Date(2000, 1, 1, 0, 0, 0, 0, time.UTC) }
+
 func newReminderSvc(store *memReminderStore, settings memSettings, rec *memRecipients, mailer *memMailer) *EvaluationReminderService {
-	return NewEvaluationReminderService(store, settings, rec, mailer, EvaluationReminderConfig{})
+	return NewEvaluationReminderService(store, settings, rec, mailer, EvaluationReminderConfig{Now: frozenClock})
 }
 
 func TestReminder_PlanificaSoloDentroDeLaVentana(t *testing.T) {

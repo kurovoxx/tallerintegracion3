@@ -180,7 +180,7 @@ func TestReminderShutdown_RecuperacionPorOtroWorker(t *testing.T) {
 	h.grade(behUserA, "Prueba", "2026-12-06")
 	blocked := newBlockingMailer()
 	nowA := santiago(t, "2026-12-05 09:00")
-	workerA := NewEvaluationReminderService(newReminderRepo(h), h.settings, h.rec, blocked, EvaluationReminderConfig{})
+	workerA := NewEvaluationReminderService(newReminderRepo(h), h.settings, h.rec, blocked, EvaluationReminderConfig{Now: frozenClock})
 	statsA := make(chan RunStats, 1)
 	go func() {
 		s, err := workerA.RunOnce(context.Background(), nowA)
