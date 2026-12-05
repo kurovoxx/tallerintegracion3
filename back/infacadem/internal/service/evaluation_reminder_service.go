@@ -52,6 +52,8 @@ type EvaluationReminderConfig struct {
 	BaseBackoff time.Duration  // espera del 1er reintento, luego x2 (5 min)
 	MaxBackoff  time.Duration  // tope de espera entre reintentos (1 h)
 	BatchSize   int            // deliveries por pasada (50)
+	// Now es el reloj del worker (time.Now). Inyectable en tests.
+	Now func() time.Time
 }
 
 // ValidReminderHours dice si el horario es coherente: 0 < main < extra <
@@ -88,7 +90,17 @@ func (c EvaluationReminderConfig) withDefaults() EvaluationReminderConfig {
 	if c.BatchSize <= 0 {
 		c.BatchSize = 50
 	}
+	if c.Now == nil {
+		c.Now = time.Now
+	}
 	return c
+}
+
+// deliveryTimeout acota el trabajo de una entrega (Auth + SMTP). Es la
+// mitad del lease: una entrega en curso termina (o falla) mucho antes de
+// que otro worker pueda retomarla.
+func (c EvaluationReminderConfig) deliveryTimeout() time.Duration {
+	return c.Lease / 2
 }
 
 // SantiagoLocation devuelve America/Santiago (tzdata embebido; si aun así
@@ -195,7 +207,11 @@ func (s *EvaluationReminderService) RunOnce(ctx context.Context, now time.Time) 
 		if d == nil {
 			break
 		}
-		outcome := s.process(ctx, *d, today, now)
+		// La entrega tomada no se corta si la pasada se cancela (apagado
+		// ordenado, ver ReminderWorker.Stop): termina con su propio plazo.
+		workCtx, cancelWork := context.WithTimeout(context.WithoutCancel(ctx), s.cfg.deliveryTimeout())
+		outcome := s.process(workCtx, *d, today, now)
+		cancelWork()
 		// El cierre no depende del contexto de la pasada: si este vence justo
 		// tras un envío aceptado, igual hay que registrar `sent` para no
 		// reenviar al vencer el lease.
@@ -306,7 +322,9 @@ func (s *EvaluationReminderService) retry(d model.ReminderDelivery, now time.Tim
 }
 
 // RunWorker corre una pasada al arrancar y luego cada interval hasta que
-// ctx se cancele. Solo registra en logs las pasadas con actividad.
+// ctx se cancele. Al cancelarse deja de tomar entregas; la que esté en curso
+// termina antes de retornar (ver RunOnce). Solo registra en logs las
+// pasadas con actividad.
 func (s *EvaluationReminderService) RunWorker(ctx context.Context, interval time.Duration) {
 	if interval <= 0 {
 		interval = 5 * time.Minute
@@ -314,13 +332,13 @@ func (s *EvaluationReminderService) RunWorker(ctx context.Context, interval time
 	run := func() {
 		passCtx, cancel := context.WithTimeout(ctx, 2*time.Minute)
 		defer cancel()
-		stats, err := s.RunOnce(passCtx, time.Now())
+		stats, err := s.RunOnce(passCtx, s.cfg.Now())
 		if err != nil && ctx.Err() == nil {
 			log.Printf("evaluation reminders: pasada con error: %v", err)
 		}
 		if !stats.empty() {
-			log.Printf("evaluation reminders: planned=%d sent=%d skipped=%d retried=%d failed=%d lost=%d",
-				stats.Planned, stats.Sent, stats.Skipped, stats.Retried, stats.Failed, stats.Lost)
+			log.Printf("evaluation reminders: closed=%d planned=%d sent=%d skipped=%d retried=%d failed=%d lost=%d",
+				stats.Closed, stats.Planned, stats.Sent, stats.Skipped, stats.Retried, stats.Failed, stats.Lost)
 		}
 	}
 	run()
@@ -331,7 +349,47 @@ func (s *EvaluationReminderService) RunWorker(ctx context.Context, interval time
 		case <-ctx.Done():
 			return
 		case <-ticker.C:
+			if ctx.Err() != nil {
+				return
+			}
 			run()
 		}
+	}
+}
+
+// ReminderWorker es un worker en ejecución (ver Start).
+type ReminderWorker struct {
+	cancel context.CancelFunc
+	done   chan struct{}
+}
+
+// Start lanza RunWorker en una goroutine.
+func (s *EvaluationReminderService) Start(interval time.Duration) *ReminderWorker {
+	ctx, cancel := context.WithCancel(context.Background())
+	w := &ReminderWorker{cancel: cancel, done: make(chan struct{})}
+	go func() {
+		defer close(w.done)
+		s.RunWorker(ctx, interval)
+	}()
+	return w
+}
+
+// Stop detiene el worker de forma ordenada: deja de tomar entregas y espera
+// a que termine la que esté en curso, como máximo timeout. true = detenido
+// a tiempo. false = se agotó el plazo: el proceso puede salir igual; la
+// entrega queda en processing y otro worker la retoma al vencer el lease
+// (el fencing por attempts impide que este worker la cierre después).
+func (w *ReminderWorker) Stop(timeout time.Duration) bool {
+	if w == nil {
+		return true
+	}
+	w.cancel()
+	timer := time.NewTimer(timeout)
+	defer timer.Stop()
+	select {
+	case <-w.done:
+		return true
+	case <-timer.C:
+		return false
 	}
 }

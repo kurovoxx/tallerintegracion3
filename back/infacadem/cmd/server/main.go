@@ -257,18 +257,16 @@ func main() {
 
 	// Recordatorios de evaluaciones por correo (5_4_4). Corre en cada
 	// réplica: el estado vive en Postgres (ver evaluation_reminder_service.go).
-	workerCtx, stopWorker := context.WithCancel(context.Background())
-	defer stopWorker()
-	if closeReminders := startEvaluationReminders(workerCtx, cfg, pool); closeReminders != nil {
-		defer closeReminders()
-	}
+	stopReminders := startEvaluationReminders(cfg, pool)
 
 	// Apagado gracioso: SIGINT/SIGTERM drenan gRPC y HTTP sin colgar.
 	quit := make(chan os.Signal, 1)
 	signal.Notify(quit, syscall.SIGINT, syscall.SIGTERM)
 	<-quit
 	log.Print("apagando servidores...")
-	stopWorker()
+	// Primero el worker: deja de tomar entregas y espera la que esté en
+	// curso (como máximo EVALUATION_REMINDER_SHUTDOWN_TIMEOUT).
+	stopReminders()
 	if grpcSrv != nil {
 		grpcSrv.GracefulStop()
 	}
@@ -293,15 +291,16 @@ func serviceUnavailable(c *gin.Context) {
 
 // startEvaluationReminders arranca el worker de recordatorios si está
 // habilitado y configurado; si no, registra el motivo y no hace nada.
-// Devuelve la función que cierra la conexión con Identity (o nil).
-func startEvaluationReminders(ctx context.Context, cfg *config.Config, pool *pgxpool.Pool) func() {
+// Devuelve la función de apagado ordenado (no-op si no arrancó).
+func startEvaluationReminders(cfg *config.Config, pool *pgxpool.Pool) func() {
+	noop := func() {}
 	if !cfg.EvaluationRemindersEnabled {
 		log.Print("recordatorios de evaluaciones deshabilitados (EVALUATION_REMINDERS_ENABLED=false)")
-		return nil
+		return noop
 	}
 	if pool == nil {
 		log.Print("recordatorios de evaluaciones no iniciados: sin BD")
-		return nil
+		return noop
 	}
 	mailer := &mail.SMTPMailer{
 		Host: cfg.SMTPHost, Port: cfg.SMTPPort, Username: cfg.SMTPUsername, Password: cfg.SMTPPassword,
@@ -315,28 +314,40 @@ func startEvaluationReminders(ctx context.Context, cfg *config.Config, pool *pgx
 			}
 		}
 		log.Printf("recordatorios de evaluaciones no iniciados: %s", reason)
-		return nil
+		return noop
 	}
 	if cfg.IdentityGRPCAddr == "" || cfg.InternalAPIKey == "" {
 		log.Print("recordatorios de evaluaciones no iniciados: configure IDENTITY_GRPC_ADDR e INTERNAL_API_KEY")
-		return nil
+		return noop
 	}
 	ident, err := identity.Dial(cfg.IdentityGRPCAddr, cfg.InternalAPIKey, 5*time.Second)
 	if err != nil {
 		log.Printf("recordatorios de evaluaciones no iniciados: %v", err)
-		return nil
+		return noop
 	}
 	svc := service.NewEvaluationReminderService(
 		repository.NewEvaluationReminderRepository(pool),
 		repository.NewNotificationSettingsRepository(pool),
 		ident, mailer,
 		service.EvaluationReminderConfig{
-			Location: service.SantiagoLocation(),
-			SendHour: cfg.EvaluationReminderSendHour,
+			Location:    service.SantiagoLocation(),
+			SendHour:    cfg.EvaluationReminderSendHour,
+			SecondHour:  cfg.EvaluationReminderSecond,
+			CutoffHour:  cfg.EvaluationReminderCutoff,
+			Lease:       cfg.EvaluationReminderLease,
+			BaseBackoff: cfg.EvaluationReminderRetry,
 		},
 	)
-	go svc.RunWorker(ctx, cfg.EvaluationReminderInterval)
-	log.Printf("recordatorios de evaluaciones activos: envío desde las %02d:00 America/Santiago, cada %s",
-		cfg.EvaluationReminderSendHour, cfg.EvaluationReminderInterval)
-	return func() { _ = ident.Close() }
+	worker := svc.Start(cfg.EvaluationReminderInterval)
+	log.Printf("recordatorios de evaluaciones activos: resumen %02d:00, adicional %02d:00, corte %02d:00 America/Santiago; pasada cada %s",
+		cfg.EvaluationReminderSendHour, cfg.EvaluationReminderSecond, cfg.EvaluationReminderCutoff, cfg.EvaluationReminderInterval)
+	return func() {
+		started := time.Now()
+		if worker.Stop(cfg.EvaluationReminderShutdown) {
+			log.Printf("recordatorios de evaluaciones: worker detenido en %s", time.Since(started).Round(time.Millisecond))
+		} else {
+			log.Printf("recordatorios de evaluaciones: el envío en curso no terminó en %s; se retomará al vencer el lease", cfg.EvaluationReminderShutdown)
+		}
+		_ = ident.Close()
+	}
 }

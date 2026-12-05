@@ -30,7 +30,12 @@ type Config struct {
 	// registra el motivo y el resto del servicio sigue igual.
 	EvaluationRemindersEnabled bool          // EVALUATION_REMINDERS_ENABLED (true)
 	EvaluationReminderSendHour int           // EVALUATION_REMINDER_SEND_HOUR (9, hora de Chile)
-	EvaluationReminderInterval time.Duration // EVALUATION_REMINDER_INTERVAL (5m)
+	EvaluationReminderSecond   int           // EVALUATION_REMINDER_SECOND_HOUR (20): resumen adicional
+	EvaluationReminderCutoff   int           // EVALUATION_REMINDER_CUTOFF_HOUR (22): nada desde esta hora
+	EvaluationReminderInterval time.Duration // EVALUATION_REMINDER_INTERVAL (5m, mínimo 1m)
+	EvaluationReminderLease    time.Duration // EVALUATION_REMINDER_LEASE (5m, mínimo 1m)
+	EvaluationReminderRetry    time.Duration // EVALUATION_REMINDER_RETRY_DELAY (5m, mínimo 1m): 1.er reintento, luego x2
+	EvaluationReminderShutdown time.Duration // EVALUATION_REMINDER_SHUTDOWN_TIMEOUT (20s, 1s a 5m)
 	IdentityGRPCAddr           string        // IDENTITY_GRPC_ADDR, p. ej. auth:9080
 	InternalAPIKey             string        // INTERNAL_API_KEY (x-internal-key hacia Auth)
 	SMTPHost                   string        // SMTP_HOST (smtp.gmail.com)
@@ -75,8 +80,13 @@ func Load() *Config {
 		cfg.GRPCPort = "9081"
 	}
 	cfg.EvaluationRemindersEnabled = envBool("EVALUATION_REMINDERS_ENABLED", true)
-	cfg.EvaluationReminderSendHour = envInt("EVALUATION_REMINDER_SEND_HOUR", 9, 0, 23)
-	cfg.EvaluationReminderInterval = envDuration("EVALUATION_REMINDER_INTERVAL", 5*time.Minute)
+	cfg.EvaluationReminderSendHour = envInt("EVALUATION_REMINDER_SEND_HOUR", 9, 1, 23)
+	cfg.EvaluationReminderSecond = envInt("EVALUATION_REMINDER_SECOND_HOUR", 20, 1, 23)
+	cfg.EvaluationReminderCutoff = envInt("EVALUATION_REMINDER_CUTOFF_HOUR", 22, 1, 24)
+	cfg.EvaluationReminderInterval = envDuration("EVALUATION_REMINDER_INTERVAL", 5*time.Minute, time.Minute, 24*time.Hour)
+	cfg.EvaluationReminderLease = envDuration("EVALUATION_REMINDER_LEASE", 5*time.Minute, time.Minute, time.Hour)
+	cfg.EvaluationReminderRetry = envDuration("EVALUATION_REMINDER_RETRY_DELAY", 5*time.Minute, time.Minute, 6*time.Hour)
+	cfg.EvaluationReminderShutdown = envDuration("EVALUATION_REMINDER_SHUTDOWN_TIMEOUT", 20*time.Second, time.Second, 5*time.Minute)
 	cfg.IdentityGRPCAddr = strings.TrimSpace(os.Getenv("IDENTITY_GRPC_ADDR"))
 	cfg.InternalAPIKey = strings.TrimSpace(os.Getenv("INTERNAL_API_KEY"))
 	cfg.SMTPHost = envDefault("SMTP_HOST", "smtp.gmail.com")
@@ -129,14 +139,14 @@ func envInt(name string, def, lo, hi int) int {
 	return v
 }
 
-func envDuration(name string, def time.Duration) time.Duration {
+func envDuration(name string, def, lo, hi time.Duration) time.Duration {
 	raw := strings.TrimSpace(os.Getenv(name))
 	if raw == "" {
 		return def
 	}
 	v, err := time.ParseDuration(raw)
-	if err != nil || v < time.Minute {
-		log.Printf("config: %s inválido (mínimo 1m), usando %s", name, def)
+	if err != nil || v < lo || v > hi {
+		log.Printf("config: %s inválido (entre %s y %s), usando %s", name, lo, hi, def)
 		return def
 	}
 	return v

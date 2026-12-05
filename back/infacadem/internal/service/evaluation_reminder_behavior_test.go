@@ -158,7 +158,11 @@ func newBehHarness(t *testing.T) *behHarness {
 
 // newWorker crea otra réplica (o un worker reiniciado) sobre la misma BD.
 func (h *behHarness) newWorker() *EvaluationReminderService {
-	return NewEvaluationReminderService(repository.NewEvaluationReminderRepository(h.pool), h.settings, h.rec, h.mailer, EvaluationReminderConfig{})
+	return NewEvaluationReminderService(newReminderRepo(h), h.settings, h.rec, h.mailer, EvaluationReminderConfig{})
+}
+
+func newReminderRepo(h *behHarness) *repository.EvaluationReminderRepository {
+	return repository.NewEvaluationReminderRepository(h.pool)
 }
 
 func (h *behHarness) exec(sql string, args ...any) {
