@@ -37,4 +37,11 @@ type Subject struct {
 	MinAttendancePct     *float64 `json:"min_attendance_pct" db:"min_attendance_pct"`
 	AverageDecimalPlaces int      `json:"average_decimal_places" db:"average_decimal_places"`
 	Status               string   `json:"status" db:"status"`
+
+	// Agregados de solo lectura para GET /curricula/:id/subjects (lista).
+	// Se omiten en el resto de respuestas (create/get/update/detail).
+	ContentDone  int     `json:"content_done,omitempty" db:"-"`
+	ContentTotal int     `json:"content_total,omitempty" db:"-"`
+	GradesCount  int     `json:"grades_count,omitempty" db:"-"`
+	GradedWeight float64 `json:"graded_weight,omitempty" db:"-"`
 }

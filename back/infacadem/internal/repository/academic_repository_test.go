@@ -20,11 +20,14 @@ package repository
 import (
 	"context"
 	"errors"
+	"math"
 	"os"
 	"testing"
 	"time"
 
 	"github.com/jackc/pgx/v5/pgxpool"
+
+	"github.com/kurovoxx/tallerintegracion3/back/infacadem/internal/model"
 )
 
 var errBadTime = errors.New("bad time")
@@ -290,6 +293,66 @@ func TestRepository_Subjects(t *testing.T) {
 	deleted, err = r.Delete(ctx, s.ID, repoUserA)
 	if err != nil || !deleted {
 		t.Fatalf("delete: %v", err)
+	}
+}
+
+func TestRepository_SubjectProgressAggregates(t *testing.T) {
+	pool := repoTestPool(t)
+	ctx := context.Background()
+	r := NewSubjectRepository(pool)
+	cur := mustCurriculum(t, pool, repoUserA, "Malla")
+	withProgress := mustSubject(t, pool, repoUserA, cur, "Con progreso")
+	empty := mustSubject(t, pool, repoUserA, cur, "Sin progreso")
+
+	if _, err := pool.Exec(ctx, `
+		INSERT INTO academic.contents (subject_id, title, done) VALUES
+			($1, 'Unidad 1', true), ($1, 'Unidad 2', false)
+	`, withProgress); err != nil {
+		t.Fatalf("seed contents: %v", err)
+	}
+	var parentID string
+	if err := pool.QueryRow(ctx, `
+		INSERT INTO academic.grades (subject_id, name, weight) VALUES ($1, 'Parcial', 0.6)
+		RETURNING id
+	`, withProgress).Scan(&parentID); err != nil {
+		t.Fatalf("seed parent grade: %v", err)
+	}
+	if _, err := pool.Exec(ctx, `
+		INSERT INTO academic.grades (subject_id, parent_grade_id, name, weight, score) VALUES
+			($1, $2, 'Tarea', 0.5, 60),
+			($1, $2, 'Control', 0.5, NULL)
+	`, withProgress, parentID); err != nil {
+		t.Fatalf("seed child grades: %v", err)
+	}
+	if _, err := pool.Exec(ctx, `
+		INSERT INTO academic.grades (subject_id, name, weight, score) VALUES
+			($1, 'Examen', 0.2, 50),
+			($1, 'Sin nota', 0.2, NULL)
+	`, withProgress); err != nil {
+		t.Fatalf("seed grades: %v", err)
+	}
+
+	list, owned, err := r.ListByCurriculum(ctx, cur, repoUserA)
+	if err != nil || !owned {
+		t.Fatalf("list: %v %v", owned, err)
+	}
+	byID := make(map[string]model.Subject, len(list))
+	for _, subject := range list {
+		byID[subject.ID] = subject
+	}
+
+	got := byID[withProgress]
+	if got.ContentDone != 1 || got.ContentTotal != 2 {
+		t.Fatalf("contenido: %+v", got)
+	}
+	if got.GradesCount != 3 {
+		t.Fatalf("grades_count: %+v", got)
+	}
+	if math.Abs(got.GradedWeight-0.5) > 0.0001 {
+		t.Fatalf("graded_weight: %+v", got)
+	}
+	if got := byID[empty]; got.ContentDone != 0 || got.ContentTotal != 0 || got.GradesCount != 0 || got.GradedWeight != 0 {
+		t.Fatalf("sin progreso: %+v", got)
 	}
 }
 

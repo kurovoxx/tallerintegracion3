@@ -184,10 +184,42 @@ func (r *SubjectRepository) ListByCurriculum(ctx context.Context, curriculumID, 
 		return nil, false, nil
 	}
 	rows, err := r.pool.Query(ctx, `
-		SELECT `+subjectColumns+`
-		FROM academic.subjects
-		WHERE curriculum_id = $1
-		ORDER BY name ASC, id ASC
+		SELECT s.`+strings.ReplaceAll(subjectColumns, ", ", ", s.")+`,
+		       COALESCE(cc.done_count, 0)::int,
+		       COALESCE(cc.total_count, 0)::int,
+		       COALESCE(gg.grades_count, 0)::int,
+		       COALESCE(gg.graded_weight, 0)::double precision
+		FROM academic.subjects s
+		LEFT JOIN LATERAL (
+			SELECT count(*)::int AS total_count,
+			       count(*) FILTER (WHERE c.done)::int AS done_count
+			FROM academic.contents c
+			WHERE c.subject_id = s.id
+		) cc ON true
+		LEFT JOIN LATERAL (
+			SELECT count(*)::int AS grades_count,
+			       COALESCE(sum(
+			           CASE
+			               WHEN ch.child_count = 0 THEN
+			                   CASE WHEN g.score IS NOT NULL THEN g.weight ELSE 0 END
+			               WHEN ch.weight_sum > 0 THEN
+			                   g.weight * (ch.graded_weight / ch.weight_sum)
+			               WHEN g.score IS NOT NULL THEN g.weight
+			               ELSE 0
+			           END
+			       ), 0)::double precision AS graded_weight
+			FROM academic.grades g
+			LEFT JOIN LATERAL (
+				SELECT count(*)::int AS child_count,
+				       COALESCE(sum(c.weight), 0) AS weight_sum,
+				       COALESCE(sum(c.weight) FILTER (WHERE c.score IS NOT NULL), 0) AS graded_weight
+				FROM academic.grades c
+				WHERE c.parent_grade_id = g.id
+			) ch ON true
+			WHERE g.subject_id = s.id AND g.parent_grade_id IS NULL
+		) gg ON true
+		WHERE s.curriculum_id = $1
+		ORDER BY s.name ASC, s.id ASC
 	`, curriculumID)
 	if err != nil {
 		return nil, true, fmt.Errorf("list subjects: %w", err)
@@ -198,7 +230,8 @@ func (r *SubjectRepository) ListByCurriculum(ctx context.Context, curriculumID, 
 		var s model.Subject
 		if err := rows.Scan(&s.ID, &s.CurriculumID, &s.Name, &s.Code, &s.Professor,
 			&s.Room, &s.Semester, &s.Credits, &s.TotalClasses, &s.MinAttendancePct,
-			&s.AverageDecimalPlaces, &s.Status); err != nil {
+			&s.AverageDecimalPlaces, &s.Status, &s.ContentDone, &s.ContentTotal,
+			&s.GradesCount, &s.GradedWeight); err != nil {
 			return nil, true, fmt.Errorf("list subjects: %w", err)
 		}
 		out = append(out, s)

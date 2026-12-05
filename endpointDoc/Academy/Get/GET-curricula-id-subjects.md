@@ -6,6 +6,8 @@
 
 ## Res
 - `200`: `{"items":[...]}` (materias de la malla con `code/professor/room` — null si ausentes; `[]` nunca `null`).
+  - Cada materia incluye agregados de solo lectura para la vista previa: `content_done`, `content_total`, `grades_count`, `graded_weight` (0..1). Se omiten cuando valen 0.
+  - `content_done/content_total`: unidades completadas y totales. `grades_count`: evaluaciones raíz guardadas. `graded_weight`: ponderación con nota, incluyendo subnotas ponderadas dentro del padre.
 - `400`: `{"error":{"code":"invalid_uuid","message":"..."}}`.
 - `401`: `{"error":{"code":"unauthorized|invalid_token|token_expired","message":"..."}}`.
 - `404`: `{"error":{"code":"not_found","message":"..."}}` (malla no existe o es ajena).
@@ -22,3 +24,4 @@
 ## Tests
 - `back/infacadem/internal/handler/http/academic_handler_test.go`: `TestHandler_SinToken_401`, `TestHandler_FlujoCompleto`, `TestHandler_CrossUser_404`.
 - `back/infacadem/internal/service/academic_service_test.go`: `TestSubject_CRUD_Validaciones`.
+- `back/infacadem/internal/repository/academic_repository_test.go`: `TestRepository_SubjectProgressAggregates`.

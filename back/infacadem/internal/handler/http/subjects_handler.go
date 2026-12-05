@@ -29,6 +29,7 @@ type subjectRequest struct {
 	MinAttendancePct     *float64 `json:"min_attendance_pct"`
 	AverageDecimalPlaces *int     `json:"average_decimal_places"`
 	Status               *string  `json:"status"`
+	ClearSemester        bool     `json:"clear_semester"`
 }
 
 func toSubjectInput(req subjectRequest) service.SubjectInput {
@@ -43,6 +44,7 @@ func toSubjectInput(req subjectRequest) service.SubjectInput {
 		MinAttendancePct:     req.MinAttendancePct,
 		AverageDecimalPlaces: req.AverageDecimalPlaces,
 		Status:               req.Status,
+		ClearSemester:        req.ClearSemester,
 	}
 }
 
