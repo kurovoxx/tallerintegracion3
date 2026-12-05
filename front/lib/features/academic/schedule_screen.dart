@@ -9,13 +9,15 @@ import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
 
+import '../../core/common_widgets.dart';
+import '../../core/services/social_service.dart';
 import '../../core/theme/app_theme.dart';
 import '../../core/widgets/neobrutalism.dart';
 import 'academic_api.dart';
 import 'academic_mappers.dart';
 import 'academic_models.dart';
 
-enum _ViewMode { byDay, fullWeek }
+enum _ViewMode { byDay, fullWeek, month }
 
 const List<String> _kWeekDayLabels = [
   'DOM',
@@ -35,6 +37,16 @@ const List<String> _kWeekDayFullLabels = [
   'Viernes',
   'Sábado',
 ];
+const List<String> _kMonthWeekDayLabels = [
+  'Lun',
+  'Mar',
+  'Mié',
+  'Jue',
+  'Vie',
+  'Sáb',
+  'Dom',
+];
+
 const List<int> _kBaseWeekdays = [1, 2, 3, 4, 5];
 const int _kStartHour = 8;
 const int _kEndHour = 20;
@@ -198,6 +210,84 @@ List<_ClassSession> _buildMockSessions() => const [
     isCustomized: true,
   ),
 ];
+
+// ---------------------------------------------------------------------------
+// Reuniones y fechas importantes (vista mensual)
+// ---------------------------------------------------------------------------
+
+class _MeetingEvent {
+  const _MeetingEvent({
+    required this.date,
+    required this.title,
+    required this.type,
+    required this.color,
+  });
+
+  final DateTime date;
+  final String title;
+  final String type; // 'reunion', 'examen', 'entrega', 'feriado'
+  final Color color;
+}
+
+List<_MeetingEvent> _buildMockMeetings() {
+  final now = DateTime.now();
+  return [
+    // Reuniones de grupo
+    _MeetingEvent(
+      date: DateTime(now.year, now.month, now.day + 3),
+      title: 'Reunión grupo TI3',
+      type: 'reunion',
+      color: AppColors.accentBlue,
+    ),
+    _MeetingEvent(
+      date: DateTime(now.year, now.month, now.day + 10),
+      title: 'Reunión de avance Sprint',
+      type: 'reunion',
+      color: AppColors.accentBlue,
+    ),
+    // Exámenes
+    _MeetingEvent(
+      date: DateTime(now.year, now.month, now.day + 7),
+      title: 'Examen Cálculo III',
+      type: 'examen',
+      color: AppColors.errorDeep,
+    ),
+    _MeetingEvent(
+      date: DateTime(now.year, now.month, now.day + 20),
+      title: 'Examen Programación Estructurada',
+      type: 'examen',
+      color: AppColors.errorDeep,
+    ),
+    // Entregas
+    _MeetingEvent(
+      date: DateTime(now.year, now.month, now.day + 5),
+      title: 'Entrega: Taller Integración III',
+      type: 'entrega',
+      color: AppColors.subjectPeach,
+    ),
+    _MeetingEvent(
+      date: DateTime(now.year, now.month, now.day + 15),
+      title: 'Entrega: Redes de Computadores',
+      type: 'entrega',
+      color: AppColors.subjectPeach,
+    ),
+    // Feriados (ejemplos fijos dentro del mes actual)
+    if (now.month == 12)
+      _MeetingEvent(
+        date: DateTime(now.year, 12, 25),
+        title: 'Navidad',
+        type: 'feriado',
+        color: AppColors.subjectMint,
+      ),
+    if (now.month == 12)
+      _MeetingEvent(
+        date: DateTime(now.year, 12, 31),
+        title: 'Año Nuevo',
+        type: 'feriado',
+        color: AppColors.subjectMint,
+      ),
+  ];
+}
 
 class ScheduleScreen extends StatefulWidget {
   const ScheduleScreen({super.key});
