@@ -349,6 +349,14 @@ INSERT INTO academic.subject_name_catalog (name) VALUES
     ('Señales y Sistemas'), ('Control Automático')
 ON CONFLICT (name) DO NOTHING;
 
+-- Preferencias de notificación académicas (5_4_4, migración 005). Sin fila =
+-- recordatorios de evaluaciones por correo activados.
+CREATE TABLE IF NOT EXISTS academic.notification_settings (
+    user_id uuid PRIMARY KEY,
+    evaluation_email_reminders boolean NOT NULL DEFAULT true,
+    updated_at timestamptz NOT NULL DEFAULT now()
+);
+
 
 -- =====================================================
 -- NOTES SERVICE

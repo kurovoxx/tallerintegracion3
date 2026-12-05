@@ -207,9 +207,17 @@ func main() {
 			service.NewSubjectNameService(repository.NewSubjectNameRepository(pool), nameAI),
 		)
 		protected.GET("/subject-names/suggest", namesH.Suggest)
+
+		// Preferencias de notificación (5_4_4): recordatorios de evaluaciones
+		// por correo, activados por defecto.
+		notifH := httpHandler.NewNotificationSettingsHandler(
+			service.NewNotificationSettingsService(repository.NewNotificationSettingsRepository(pool)),
+		)
+		protected.GET("/notification-settings/me", notifH.Get)
+		protected.PATCH("/notification-settings/me", notifH.Update)
 	} else {
 		for _, method := range []string{"GET", "POST", "PATCH", "DELETE"} {
-			for _, path := range []string{"/curricula", "/curricula/:id", "/curricula/:id/subjects", "/subjects/:id", "/subjects/:id/schedules", "/schedules/:id", "/subjects/:id/grades", "/grades/:id", "/grades/:id/children", "/subjects/:id/average", "/subjects/:id/requirements", "/requirements/:id", "/subjects/:id/absences", "/absences/:id", "/subjects/:id/attendance", "/subjects/:id/contents", "/contents/:id", "/academic/overview", "/subjects/:id/detail", "/subject-names/suggest"} {
+			for _, path := range []string{"/curricula", "/curricula/:id", "/curricula/:id/subjects", "/subjects/:id", "/subjects/:id/schedules", "/schedules/:id", "/subjects/:id/grades", "/grades/:id", "/grades/:id/children", "/subjects/:id/average", "/subjects/:id/requirements", "/requirements/:id", "/subjects/:id/absences", "/absences/:id", "/subjects/:id/attendance", "/subjects/:id/contents", "/contents/:id", "/academic/overview", "/subjects/:id/detail", "/subject-names/suggest", "/notification-settings/me"} {
 				protected.Handle(method, path, serviceUnavailable)
 			}
 		}
