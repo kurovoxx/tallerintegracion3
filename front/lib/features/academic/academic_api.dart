@@ -15,6 +15,7 @@ import '../../core/services/authed_client.dart';
 import '../../core/services/session_manager.dart';
 import 'academic_mappers.dart';
 import 'academic_models.dart';
+import 'evaluation_dates.dart';
 
 /// Borrador de 1 POST de nota (top o hija): score en escala backend
 /// (10-70, null = pendiente), peso como fracción 0-1.
@@ -447,12 +448,14 @@ class AcademicApi {
     required double weight,
     String? status,
     bool isFinalExam = false,
+    String? scheduledDate,
   }) async {
     final payload = <String, dynamic>{
       'name': name.trim(),
       'weight': weight,
       'status': status ?? (score != null ? 'graded' : 'pending'),
       if (isFinalExam) 'is_final_exam': true,
+      'scheduled_date': ?scheduledDate,
     };
     final sc = score;
     if (sc != null) payload['score'] = sc;
@@ -475,11 +478,13 @@ class AcademicApi {
     int? score,
     required double weight,
     String? status,
+    String? scheduledDate,
   }) async {
     final payload = <String, dynamic>{
       'name': name.trim(),
       'weight': weight,
       'status': status ?? (score != null ? 'graded' : 'pending'),
+      'scheduled_date': ?scheduledDate,
     };
     final sc = score;
     if (sc != null) payload['score'] = sc;
@@ -542,6 +547,25 @@ class AcademicApi {
     } catch (_) {
       // Si el GET falla, se intenta crear igual (los POST dirán).
     }
+    // El guardado recrea el árbol, así que las fechas programadas
+    // (scheduled_date) se conservan por nombre para no perder el calendario
+    // de evaluaciones del curso.
+    final topDates = <String, String>{};
+    final childDates = <String, String>{};
+    for (final node in current) {
+      final topKey = node.grade.name.trim().toLowerCase();
+      final topDate = scheduledDateOnly(node.grade.scheduledDate);
+      if (topDate != null) topDates.putIfAbsent(topKey, () => topDate);
+      for (final child in node.children) {
+        final childDate = scheduledDateOnly(child.scheduledDate);
+        if (childDate == null) continue;
+        childDates.putIfAbsent(
+          '$topKey/${child.name.trim().toLowerCase()}',
+          () => childDate,
+        );
+      }
+    }
+
     for (final node in current) {
       try {
         await deleteGrade(node.grade.id);
@@ -565,6 +589,7 @@ class AcademicApi {
           weight: top.weight,
           status: top.status,
           isFinalExam: top.isFinalExam,
+          scheduledDate: topDates[top.name.trim().toLowerCase()],
         );
         created.add(topId);
       } on AcademicApiException catch (e) {
@@ -580,6 +605,9 @@ class AcademicApi {
             score: ch.score,
             weight: ch.weight,
             status: ch.status,
+            scheduledDate:
+                childDates['${top.name.trim().toLowerCase()}/'
+                    '${ch.name.trim().toLowerCase()}'],
           );
         } on AcademicApiException catch (e) {
           failedChildren['${top.name} · hija ${i + 1}'] = e.message;
@@ -793,5 +821,13 @@ class AcademicApi {
   /// Renombra una nota (PATCH existente).
   Future<void> renameGrade(String gradeId, String name) {
     return patchGrade(gradeId, {'name': name.trim()});
+  }
+
+  /// Programa o reprograma la fecha de una evaluación. `null` la deja sin
+  /// fecha (PATCH con scheduled_date: null limpia la columna).
+  Future<void> setGradeScheduledDate(String gradeId, DateTime? date) {
+    return patchGrade(gradeId, {
+      'scheduled_date': date == null ? null : formatIsoDate(date),
+    });
   }
 }
