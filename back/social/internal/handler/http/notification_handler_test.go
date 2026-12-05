@@ -176,6 +176,31 @@ func TestMeetings_List_Unit(t *testing.T) {
 		t.Fatalf("solo futura esperada, got %s", w.Body.String())
 	}
 
+	now := time.Now().UTC()
+	startOfToday := time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, time.UTC)
+	w = doMartinReq(e.router, http.MethodPost, "/groups/"+gid+"/meetings", admin, map[string]any{
+		"title": "Hoy", "scheduled_at": startOfToday.Format(time.RFC3339),
+	})
+	expect(t, w, http.StatusCreated)
+
+	w = doMartinReq(
+		e.router,
+		http.MethodGet,
+		"/groups/"+gid+"/meetings?from="+startOfToday.Format(time.RFC3339),
+		member,
+		nil,
+	)
+	expect(t, w, http.StatusOK)
+	list, _ = decode(t, w)["data"].([]any)
+	titles := make(map[string]bool, len(list))
+	for _, item := range list {
+		titles[item.(map[string]any)["title"].(string)] = true
+	}
+	if len(list) != 2 || !titles["Hoy"] || !titles["Futura"] {
+		t.Fatalf("desde el inicio del día se esperaban Hoy y Futura, got %s", w.Body.String())
+	}
+
+	expect(t, doMartinReq(e.router, http.MethodGet, "/groups/"+gid+"/meetings?from=invalid", member, nil), http.StatusBadRequest)
 	expect(t, doMartinReq(e.router, http.MethodGet, "/groups/"+gid+"/meetings", stranger, nil), http.StatusForbidden)
 	expect(t, doMartinReq(e.router, http.MethodGet, "/groups/"+gid+"/meetings", "", nil), http.StatusUnauthorized)
 	expect(t, doMartinReq(e.router, http.MethodGet, "/groups/"+uuid.NewString()+"/meetings", member, nil), http.StatusNotFound)

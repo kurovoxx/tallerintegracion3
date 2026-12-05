@@ -138,6 +138,7 @@ func main() {
 		reqSvc := service.NewRequirementService(reqRepo)
 		absenceSvc := service.NewAbsenceService(absenceRepo)
 		contentSvc := service.NewContentService(repository.NewContentRepository(pool))
+		calendarEventSvc := service.NewCalendarEventService(repository.NewCalendarEventRepository(pool))
 		avgSvc := service.NewAverageService(subjectRepo, gradeRepo, reqRepo)
 		attSvc := service.NewAttendanceService(subjectRepo, absenceRepo)
 		curH := httpHandler.NewCurriculaHandler(curSvc)
@@ -148,6 +149,7 @@ func main() {
 		absH := httpHandler.NewAbsencesHandler(absenceSvc)
 		attH := httpHandler.NewAttendanceHandler(attSvc)
 		cntH := httpHandler.NewContentsHandler(contentSvc)
+		calendarEventsH := httpHandler.NewCalendarEventsHandler(calendarEventSvc)
 		ovH := httpHandler.NewOverviewHandler(
 			service.NewOverviewService(curSvc, subjectRepo),
 			service.NewDetailService(subjectSvc, scheduleSvc, gradeSvc, avgSvc, attSvc),
@@ -194,6 +196,11 @@ func main() {
 		protected.PATCH("/contents/:id", cntH.Update)
 		protected.DELETE("/contents/:id", cntH.Delete)
 
+		protected.GET("/calendar-events", calendarEventsH.List)
+		protected.POST("/calendar-events", calendarEventsH.Create)
+		protected.PATCH("/calendar-events/:id", calendarEventsH.Update)
+		protected.DELETE("/calendar-events/:id", calendarEventsH.Delete)
+
 		protected.GET("/academic/overview", ovH.Overview)
 		protected.GET("/subjects/:id/detail", ovH.SubjectDetail)
 
@@ -209,7 +216,7 @@ func main() {
 		protected.GET("/subject-names/suggest", namesH.Suggest)
 	} else {
 		for _, method := range []string{"GET", "POST", "PATCH", "DELETE"} {
-			for _, path := range []string{"/curricula", "/curricula/:id", "/curricula/:id/subjects", "/subjects/:id", "/subjects/:id/schedules", "/schedules/:id", "/subjects/:id/grades", "/grades/:id", "/grades/:id/children", "/subjects/:id/average", "/subjects/:id/requirements", "/requirements/:id", "/subjects/:id/absences", "/absences/:id", "/subjects/:id/attendance", "/subjects/:id/contents", "/contents/:id", "/academic/overview", "/subjects/:id/detail", "/subject-names/suggest"} {
+			for _, path := range []string{"/curricula", "/curricula/:id", "/curricula/:id/subjects", "/subjects/:id", "/subjects/:id/schedules", "/schedules/:id", "/subjects/:id/grades", "/grades/:id", "/grades/:id/children", "/subjects/:id/average", "/subjects/:id/requirements", "/requirements/:id", "/subjects/:id/absences", "/absences/:id", "/subjects/:id/attendance", "/subjects/:id/contents", "/contents/:id", "/calendar-events", "/calendar-events/:id", "/academic/overview", "/subjects/:id/detail", "/subject-names/suggest"} {
 				protected.Handle(method, path, serviceUnavailable)
 			}
 		}

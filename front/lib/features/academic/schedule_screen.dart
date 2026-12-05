@@ -9,13 +9,16 @@ import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
 
+import '../../core/common_widgets.dart';
+import '../../core/models/social_models.dart';
+import '../../core/services/social_service.dart';
 import '../../core/theme/app_theme.dart';
 import '../../core/widgets/neobrutalism.dart';
 import 'academic_api.dart';
 import 'academic_mappers.dart';
 import 'academic_models.dart';
 
-enum _ViewMode { byDay, fullWeek }
+enum _ViewMode { byDay, fullWeek, month }
 
 const List<String> _kWeekDayLabels = [
   'DOM',
@@ -35,6 +38,30 @@ const List<String> _kWeekDayFullLabels = [
   'Viernes',
   'Sábado',
 ];
+const List<String> _kMonthWeekDayLabels = [
+  'Lun',
+  'Mar',
+  'Mié',
+  'Jue',
+  'Vie',
+  'Sáb',
+  'Dom',
+];
+const List<String> _kMonthNames = [
+  'enero',
+  'febrero',
+  'marzo',
+  'abril',
+  'mayo',
+  'junio',
+  'julio',
+  'agosto',
+  'septiembre',
+  'octubre',
+  'noviembre',
+  'diciembre',
+];
+
 const List<int> _kBaseWeekdays = [1, 2, 3, 4, 5];
 const int _kStartHour = 8;
 const int _kEndHour = 20;
@@ -199,8 +226,67 @@ List<_ClassSession> _buildMockSessions() => const [
   ),
 ];
 
+// ---------------------------------------------------------------------------
+// Eventos del calendario mensual
+// ---------------------------------------------------------------------------
+
+enum _CalendarEventType { meeting, sprintEnd, personal }
+
+class _CalendarEvent {
+  const _CalendarEvent({
+    required this.dateTime,
+    required this.title,
+    required this.groupName,
+    required this.type,
+    this.personalEvent,
+  });
+
+  final DateTime dateTime;
+  final String title;
+  final String groupName;
+  final _CalendarEventType type;
+  final AcademicCalendarEvent? personalEvent;
+
+  Color get color => switch (type) {
+    _CalendarEventType.meeting => AppColors.accentBlue,
+    _CalendarEventType.sprintEnd => AppColors.subjectPeach,
+    _CalendarEventType.personal => AppColors.accentYellow,
+  };
+
+  String get typeLabel => switch (type) {
+    _CalendarEventType.meeting => 'Reunión',
+    _CalendarEventType.sprintEnd => 'Fin de sprint',
+    _CalendarEventType.personal =>
+      'Personal · ${_calendarEventTypeLabel(personalEvent?.type ?? 'other')}',
+  };
+}
+
+String _calendarEventTypeLabel(String type) => switch (type) {
+  'delivery' => 'Entrega',
+  'exam' => 'Evaluación',
+  'reminder' => 'Recordatorio',
+  _ => 'Otro',
+};
+
+class _CalendarGroupEvents {
+  const _CalendarGroupEvents({
+    required this.group,
+    required this.meetings,
+    required this.sprintSheets,
+    required this.errors,
+  });
+
+  final MyGroup group;
+  final List<MeetingItem> meetings;
+  final List<SprintSheetInfo> sprintSheets;
+  final List<String> errors;
+}
+
 class ScheduleScreen extends StatefulWidget {
-  const ScheduleScreen({super.key});
+  const ScheduleScreen({super.key, this.socialService, this.academicApi});
+
+  final SocialService? socialService;
+  final AcademicApi? academicApi;
 
   @override
   State<ScheduleScreen> createState() => _ScheduleScreenState();
@@ -216,15 +302,26 @@ class _ScheduleScreenState extends State<ScheduleScreen> {
   double _weekZoom = 1.0;
   double? _measuredGridWidth;
   DateTime _now = DateTime.now();
+  late DateTime _displayedMonth;
+  late DateTime _selectedCalendarDate;
+  List<_CalendarEvent> _calendarEvents = const [];
+  bool _calendarLoading = false;
+  bool _calendarLoaded = false;
+  String? _calendarError;
   Timer? _clock;
 
   // Backend Academic: con sesión agrega horarios por materia (GET por
   // materia); sin sesión rige el mock local.
-  final AcademicApi _academicApi = AcademicApi();
+  late final AcademicApi _academicApi;
+  late final SocialService _socialService;
 
   @override
   void initState() {
     super.initState();
+    _academicApi = widget.academicApi ?? AcademicApi();
+    _socialService = widget.socialService ?? SocialService();
+    _displayedMonth = DateTime(_now.year, _now.month);
+    _selectedCalendarDate = _dateOnly(_now);
     _clock = Timer.periodic(const Duration(minutes: 1), (_) {
       if (mounted) setState(() => _now = DateTime.now());
     });
@@ -243,7 +340,8 @@ class _ScheduleScreenState extends State<ScheduleScreen> {
   @override
   void dispose() {
     _clock?.cancel();
-    _academicApi.dispose();
+    if (widget.academicApi == null) _academicApi.dispose();
+    if (widget.socialService == null) _socialService.dispose();
     super.dispose();
   }
 
@@ -311,9 +409,292 @@ class _ScheduleScreenState extends State<ScheduleScreen> {
     }
   }
 
+  Future<void> _loadCalendarEvents() async {
+    if (_calendarLoading) return;
+    setState(() {
+      _calendarLoading = true;
+      _calendarError = null;
+    });
+
+    final today = _dateOnly(DateTime.now());
+    final from = _dateOnly(DateTime.now());
+    final events = <_CalendarEvent>[];
+    final errors = <String>[];
+
+    try {
+      final personalEvents = await _academicApi.listCalendarEvents(from: from);
+      for (final event in personalEvents) {
+        final date = _parseCalendarDate(event.eventDate);
+        if (date == null) {
+          errors.add('Fecha inválida en el evento personal "${event.title}".');
+          continue;
+        }
+        if (date.isBefore(today)) continue;
+        events.add(
+          _CalendarEvent(
+            dateTime: date,
+            title: event.title,
+            groupName: 'Personal',
+            type: _CalendarEventType.personal,
+            personalEvent: event,
+          ),
+        );
+      }
+    } catch (error) {
+      errors.add('No se pudieron cargar tus eventos personales: $error');
+    }
+
+    try {
+      final groups = await _socialService.listMyGroups();
+      final groupEvents = await Future.wait(
+        groups.map((group) async {
+          final errors = <String>[];
+          var meetings = <MeetingItem>[];
+          var sprintSheets = <SprintSheetInfo>[];
+          try {
+            meetings = await _socialService.listMeetings(
+              group.groupId,
+              from: from,
+            );
+          } catch (error) {
+            errors.add(
+              '${group.name}: no se pudieron cargar las reuniones ($error).',
+            );
+          }
+          try {
+            sprintSheets = await _socialService.listSprintSheets(group.groupId);
+          } catch (error) {
+            errors.add(
+              '${group.name}: no se pudieron cargar los sprints ($error).',
+            );
+          }
+          return _CalendarGroupEvents(
+            group: group,
+            meetings: meetings,
+            sprintSheets: sprintSheets,
+            errors: errors,
+          );
+        }),
+      );
+
+      for (final result in groupEvents) {
+        errors.addAll(result.errors);
+        for (final meeting in result.meetings) {
+          final scheduledAt = meeting.scheduledAt.toLocal();
+          if (_dateOnly(scheduledAt).isBefore(today)) continue;
+          events.add(
+            _CalendarEvent(
+              dateTime: scheduledAt,
+              title: meeting.title,
+              groupName: result.group.name,
+              type: _CalendarEventType.meeting,
+            ),
+          );
+        }
+        for (final sprint in result.sprintSheets) {
+          final rawEnd = sprint.periodEnd;
+          if (rawEnd == null || rawEnd.trim().isEmpty) continue;
+          final periodEnd = _parseCalendarDate(rawEnd);
+          if (periodEnd == null) {
+            errors.add(
+              '${result.group.name}: fecha de fin inválida en ${sprint.name}.',
+            );
+            continue;
+          }
+          if (periodEnd.isBefore(today)) continue;
+          events.add(
+            _CalendarEvent(
+              dateTime: periodEnd,
+              title: 'Fin de ${sprint.name}',
+              groupName: result.group.name,
+              type: _CalendarEventType.sprintEnd,
+            ),
+          );
+        }
+      }
+    } catch (error) {
+      errors.add('No se pudieron cargar las reuniones y sprints: $error');
+    }
+
+    events.sort((a, b) => a.dateTime.compareTo(b.dateTime));
+    if (!mounted) return;
+    setState(() {
+      _calendarEvents = events;
+      _calendarError = errors.isEmpty ? null : errors.join('\n');
+      _calendarLoading = false;
+      _calendarLoaded = true;
+    });
+  }
+
+  Future<void> _openCalendarEventEditor({_CalendarEvent? event}) async {
+    final personalEvent = event?.personalEvent;
+    final initialDate = personalEvent == null
+        ? _selectedCalendarDate
+        : _parseCalendarDate(personalEvent.eventDate) ?? _selectedCalendarDate;
+    final saved = await showModalBottomSheet<bool>(
+      context: context,
+      isScrollControlled: true,
+      useSafeArea: true,
+      backgroundColor: Colors.transparent,
+      barrierColor: AppColors.scrim,
+      shape: const RoundedRectangleBorder(borderRadius: BorderRadius.zero),
+      builder: (sheetContext) => Padding(
+        padding: EdgeInsets.only(
+          bottom: MediaQuery.viewInsetsOf(sheetContext).bottom,
+        ),
+        child: Container(
+          constraints: BoxConstraints(
+            maxHeight: MediaQuery.sizeOf(sheetContext).height * 0.9,
+          ),
+          decoration: BoxDecoration(
+            color: AppColors.surface,
+            border: Border.all(
+              color: AppColors.outline,
+              width: AppDimens.borderWidthThick,
+            ),
+            boxShadow: AppShadows.dialog,
+          ),
+          child: SafeArea(
+            top: false,
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(20, 18, 20, 14),
+                  child: Align(
+                    alignment: Alignment.centerLeft,
+                    child: Text(
+                      personalEvent == null
+                          ? 'NUEVO EVENTO PERSONAL'
+                          : 'EDITAR EVENTO',
+                      style: TextStyle(
+                        color: AppColors.text,
+                        fontSize: 15,
+                        fontWeight: FontWeight.w900,
+                        letterSpacing: 0.6,
+                      ),
+                    ),
+                  ),
+                ),
+                Divider(
+                  color: AppColors.outline,
+                  thickness: AppDimens.borderWidth,
+                  height: 1,
+                ),
+                Flexible(
+                  child: SingleChildScrollView(
+                    physics: const BouncingScrollPhysics(),
+                    padding: const EdgeInsets.all(AppDimens.spaceLg),
+                    child: _CalendarEventEditor(
+                      initialTitle: personalEvent?.title ?? '',
+                      initialType: personalEvent?.type ?? 'delivery',
+                      initialDate: initialDate,
+                      initialDescription: personalEvent?.description ?? '',
+                      onSave: (title, type, date, description) async {
+                        if (personalEvent == null) {
+                          await _academicApi.createCalendarEvent(
+                            title: title,
+                            type: type,
+                            eventDate: date,
+                            description: description,
+                          );
+                        } else {
+                          await _academicApi.patchCalendarEvent(
+                            eventId: personalEvent.id,
+                            title: title,
+                            type: type,
+                            eventDate: date,
+                            description: description,
+                          );
+                        }
+                      },
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+    if (saved == true && mounted) await _loadCalendarEvents();
+  }
+
+  Future<void> _deleteCalendarEvent(_CalendarEvent event) async {
+    final personalEvent = event.personalEvent;
+    if (personalEvent == null) return;
+    final confirmed = await showNeobrutalistDialog<bool>(
+      context: context,
+      dialog: NeobrutalistDialog(
+        title: 'Eliminar evento',
+        content: Text(
+          '¿Quieres eliminar "${personalEvent.title}"? Esta acción no se puede deshacer.',
+          style: TextStyle(
+            color: AppColors.text,
+            fontSize: 13,
+            fontWeight: FontWeight.w700,
+          ),
+        ),
+        actions: [
+          NeobrutalistButton(
+            label: 'Cancelar',
+            variant: NeobrutalistButtonVariant.secondary,
+            onPressed: () => Navigator.of(context).pop(false),
+          ),
+          NeobrutalistButton(
+            label: 'Eliminar',
+            icon: Icons.delete_outline_rounded,
+            variant: NeobrutalistButtonVariant.danger,
+            onPressed: () => Navigator.of(context).pop(true),
+          ),
+        ],
+      ),
+    );
+    if (confirmed != true) return;
+
+    try {
+      await _academicApi.deleteCalendarEvent(personalEvent.id);
+      if (mounted) await _loadCalendarEvents();
+    } catch (error) {
+      if (!mounted) return;
+      setState(() => _calendarError = 'No se pudo eliminar el evento: $error');
+    }
+  }
+
+  DateTime? _parseCalendarDate(String value) {
+    final parsed = DateTime.tryParse(value.trim());
+    if (parsed == null) return null;
+    final local = value.trim().length == 10 ? parsed : parsed.toLocal();
+    return _dateOnly(local);
+  }
+
   // ---------------------------------------------------------------------------
   // Derivados de datos / tiempo
   // ---------------------------------------------------------------------------
+
+  DateTime _dateOnly(DateTime value) =>
+      DateTime(value.year, value.month, value.day);
+
+  bool _isSameDate(DateTime a, DateTime b) =>
+      a.year == b.year && a.month == b.month && a.day == b.day;
+
+  List<_CalendarEvent> get _visibleCalendarEvents {
+    final today = _dateOnly(_now);
+    return _calendarEvents
+        .where((event) => !_dateOnly(event.dateTime).isBefore(today))
+        .toList();
+  }
+
+  List<_CalendarEvent> _eventsForCalendarDate(DateTime date) =>
+      _visibleCalendarEvents
+          .where((event) => _isSameDate(event.dateTime, date))
+          .toList();
+
+  String _monthLabel(DateTime date) =>
+      '${_kMonthNames[date.month - 1]} ${date.year}';
+
+  String _fullDateLabel(DateTime date) =>
+      '${date.day} de ${_kMonthNames[date.month - 1]} de ${date.year}';
 
   int get _todayPostgres => _now.weekday % 7;
 
@@ -391,7 +772,32 @@ class _ScheduleScreenState extends State<ScheduleScreen> {
 
   void _selectDay(int day) => setState(() => _selectedDay = day);
 
-  void _setViewMode(_ViewMode mode) => setState(() => _viewMode = mode);
+  void _setViewMode(_ViewMode mode) {
+    setState(() => _viewMode = mode);
+    if (mode == _ViewMode.month && !_calendarLoaded && !_calendarLoading) {
+      unawaited(_loadCalendarEvents());
+    }
+  }
+
+  void _selectCalendarDate(DateTime date) =>
+      setState(() => _selectedCalendarDate = _dateOnly(date));
+
+  void _changeCalendarMonth(int amount) {
+    setState(() {
+      _displayedMonth = DateTime(
+        _displayedMonth.year,
+        _displayedMonth.month + amount,
+      );
+    });
+  }
+
+  void _showCalendarToday() {
+    final today = _dateOnly(_now);
+    setState(() {
+      _displayedMonth = DateTime(today.year, today.month);
+      _selectedCalendarDate = today;
+    });
+  }
 
   Future<void> _openClassDetail(_ClassSession session) {
     return showDialog<void>(
@@ -441,6 +847,8 @@ class _ScheduleScreenState extends State<ScheduleScreen> {
               _buildLoadingCard()
             else if (_viewMode == _ViewMode.fullWeek)
               _buildWeekPanel()
+            else if (_viewMode == _ViewMode.month)
+              _buildMonthPanel()
             else
               _buildDayPanel(),
           ],
@@ -557,7 +965,9 @@ class _ScheduleScreenState extends State<ScheduleScreen> {
           child: _viewMode == _ViewMode.byDay
               ? _buildDaySelector(scrollable: false, compact: false)
               : Text(
-                  'Matriz completa · ${_displayedDays.length} columnas',
+                  _viewMode == _ViewMode.month
+                      ? 'Calendario · ${_monthLabel(_displayedMonth)}'
+                      : 'Matriz completa · ${_displayedDays.length} columnas',
                   style: TextStyle(
                     fontFamily: 'monospace',
                     fontSize: 11,
@@ -567,8 +977,10 @@ class _ScheduleScreenState extends State<ScheduleScreen> {
                   ),
                 ),
         ),
-        const SizedBox(width: AppDimens.spaceLg),
-        _buildZoomBar(),
+        if (_viewMode != _ViewMode.month) ...[
+          const SizedBox(width: AppDimens.spaceLg),
+          _buildZoomBar(),
+        ],
       ],
     );
   }
@@ -577,24 +989,27 @@ class _ScheduleScreenState extends State<ScheduleScreen> {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        Row(
+        Wrap(
+          spacing: AppDimens.spaceSm,
+          runSpacing: AppDimens.spaceSm,
           children: [
-            Expanded(
-              child: _buildViewChip(
-                _ViewMode.fullWeek,
-                'Semana',
-                Icons.calendar_view_week_rounded,
-                compact: true,
-              ),
+            _buildViewChip(
+              _ViewMode.fullWeek,
+              'Semana',
+              Icons.calendar_view_week_rounded,
+              compact: true,
             ),
-            const SizedBox(width: AppDimens.spaceSm),
-            Expanded(
-              child: _buildViewChip(
-                _ViewMode.byDay,
-                'Por día',
-                Icons.calendar_today_rounded,
-                compact: true,
-              ),
+            _buildViewChip(
+              _ViewMode.byDay,
+              'Por día',
+              Icons.calendar_today_rounded,
+              compact: true,
+            ),
+            _buildViewChip(
+              _ViewMode.month,
+              'Mes',
+              Icons.calendar_month_rounded,
+              compact: true,
             ),
           ],
         ),
@@ -603,7 +1018,7 @@ class _ScheduleScreenState extends State<ScheduleScreen> {
           _buildDaySelector(scrollable: true, compact: true),
           const SizedBox(height: AppDimens.spaceMd),
         ],
-        _buildZoomBar(expand: true),
+        if (_viewMode != _ViewMode.month) _buildZoomBar(expand: true),
       ],
     );
   }
@@ -623,6 +1038,8 @@ class _ScheduleScreenState extends State<ScheduleScreen> {
           'Por día',
           Icons.calendar_today_rounded,
         ),
+        const SizedBox(width: AppDimens.spaceSm),
+        _buildViewChip(_ViewMode.month, 'Mes', Icons.calendar_month_rounded),
       ],
     );
   }
@@ -917,6 +1334,395 @@ class _ScheduleScreenState extends State<ScheduleScreen> {
             ),
           ],
         ),
+      ),
+    );
+  }
+
+  Widget _buildMonthPanel() {
+    final firstDay = DateTime(_displayedMonth.year, _displayedMonth.month);
+    final daysInMonth = DateTime(
+      _displayedMonth.year,
+      _displayedMonth.month + 1,
+      0,
+    ).day;
+    final leadingDays = firstDay.weekday - 1;
+    final cellCount = ((leadingDays + daysInMonth + 6) ~/ 7) * 7;
+    final rows = <TableRow>[];
+    for (var start = 0; start < cellCount; start += 7) {
+      rows.add(
+        TableRow(
+          children: List<Widget>.generate(7, (column) {
+            final day = start + column - leadingDays + 1;
+            return day < 1 || day > daysInMonth
+                ? SizedBox(height: context.isCompact ? 56 : 72)
+                : _buildCalendarDayCell(
+                    DateTime(_displayedMonth.year, _displayedMonth.month, day),
+                  );
+          }),
+        ),
+      );
+    }
+
+    final selectedEvents = _eventsForCalendarDate(_selectedCalendarDate);
+    return Container(
+      decoration: _panelDecoration,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          _SheetHeader(
+            index: 'MES',
+            title: 'Calendario mensual',
+            icon: Icons.calendar_month_rounded,
+            trailing: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                _SheetStamp(label: '${_visibleCalendarEvents.length} eventos'),
+                const SizedBox(width: AppDimens.spaceSm),
+                NeobrutalistIconButton(
+                  icon: Icons.refresh_rounded,
+                  tooltip: 'Actualizar eventos',
+                  size: 38,
+                  onPressed: _calendarLoading
+                      ? null
+                      : () => unawaited(_loadCalendarEvents()),
+                ),
+              ],
+            ),
+          ),
+          Padding(
+            padding: EdgeInsets.all(
+              context.isCompact ? AppDimens.spaceMd : AppDimens.spaceLg,
+            ),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Row(
+                  children: [
+                    NeobrutalistIconButton(
+                      icon: Icons.chevron_left_rounded,
+                      tooltip: 'Mes anterior',
+                      onPressed: () => _changeCalendarMonth(-1),
+                    ),
+                    Expanded(
+                      child: Text(
+                        _monthLabel(_displayedMonth).toUpperCase(),
+                        textAlign: TextAlign.center,
+                        style: TextStyle(
+                          color: AppColors.text,
+                          fontSize: 16,
+                          fontWeight: FontWeight.w900,
+                          letterSpacing: 0.6,
+                        ),
+                      ),
+                    ),
+                    NeobrutalistButton(
+                      label: 'Hoy',
+                      variant: NeobrutalistButtonVariant.accent,
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: AppDimens.spaceMd,
+                        vertical: AppDimens.spaceSm,
+                      ),
+                      onPressed: _showCalendarToday,
+                    ),
+                    const SizedBox(width: AppDimens.spaceSm),
+                    NeobrutalistIconButton(
+                      icon: Icons.chevron_right_rounded,
+                      tooltip: 'Mes siguiente',
+                      onPressed: () => _changeCalendarMonth(1),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: AppDimens.spaceMd),
+                LayoutBuilder(
+                  builder: (context, constraints) {
+                    final calendarWidth = math.max(
+                      constraints.maxWidth,
+                      7 * 48.0,
+                    );
+                    return SingleChildScrollView(
+                      scrollDirection: Axis.horizontal,
+                      physics: const BouncingScrollPhysics(),
+                      child: SizedBox(
+                        width: calendarWidth,
+                        child: Column(
+                          children: [
+                            Row(
+                              children: [
+                                for (final label in _kMonthWeekDayLabels)
+                                  Expanded(
+                                    child: Padding(
+                                      padding: const EdgeInsets.symmetric(
+                                        vertical: 6,
+                                      ),
+                                      child: Text(
+                                        label.toUpperCase(),
+                                        textAlign: TextAlign.center,
+                                        style: TextStyle(
+                                          color: AppColors.text,
+                                          fontSize: 10.5,
+                                          fontWeight: FontWeight.w900,
+                                          letterSpacing: 0.4,
+                                        ),
+                                      ),
+                                    ),
+                                  ),
+                              ],
+                            ),
+                            Table(
+                              defaultColumnWidth: const FlexColumnWidth(),
+                              border: TableBorder.all(
+                                color: AppColors.outline,
+                                width: 1.5,
+                              ),
+                              children: rows,
+                            ),
+                          ],
+                        ),
+                      ),
+                    );
+                  },
+                ),
+                const SizedBox(height: AppDimens.spaceLg),
+                Divider(
+                  color: AppColors.outline,
+                  thickness: AppDimens.borderWidth,
+                  height: 1,
+                ),
+                const SizedBox(height: AppDimens.spaceLg),
+                Row(
+                  children: [
+                    Expanded(
+                      child: Text(
+                        _fullDateLabel(_selectedCalendarDate).toUpperCase(),
+                        style: TextStyle(
+                          color: AppColors.text,
+                          fontSize: 13,
+                          fontWeight: FontWeight.w900,
+                          letterSpacing: 0.4,
+                        ),
+                      ),
+                    ),
+                    _SheetStamp(label: '${selectedEvents.length} eventos'),
+                  ],
+                ),
+                const SizedBox(height: AppDimens.spaceMd),
+                if (_calendarError != null) ...[
+                  Container(
+                    width: double.infinity,
+                    padding: const EdgeInsets.all(AppDimens.spaceMd),
+                    decoration: BoxDecoration(
+                      color: AppColors.errorTint,
+                      border: Border.all(
+                        color: AppColors.error,
+                        width: AppDimens.borderWidth,
+                      ),
+                    ),
+                    child: Text(
+                      _calendarError!,
+                      style: TextStyle(
+                        color: AppColors.errorInk,
+                        fontSize: 12,
+                        fontWeight: FontWeight.w700,
+                      ),
+                    ),
+                  ),
+                  const SizedBox(height: AppDimens.spaceMd),
+                ],
+                if (_calendarLoading)
+                  Padding(
+                    padding: const EdgeInsets.all(AppDimens.spaceLg),
+                    child: Center(
+                      child: CircularProgressIndicator(color: AppColors.border),
+                    ),
+                  )
+                else if (selectedEvents.isEmpty)
+                  Container(
+                    width: double.infinity,
+                    padding: const EdgeInsets.all(AppDimens.spaceLg),
+                    decoration: BoxDecoration(
+                      color: AppColors.surfaceLow,
+                      border: Border.all(
+                        color: AppColors.outline,
+                        width: AppDimens.borderWidth,
+                      ),
+                    ),
+                    child: Text(
+                      'No hay eventos para este día.',
+                      style: TextStyle(
+                        color: AppColors.mutedStrong,
+                        fontSize: 13,
+                        fontWeight: FontWeight.w700,
+                      ),
+                    ),
+                  )
+                else
+                  SizedBox(
+                    height: context.isCompact ? 240 : 300,
+                    child: ListView.separated(
+                      physics: const BouncingScrollPhysics(),
+                      itemCount: selectedEvents.length,
+                      separatorBuilder: (_, _) =>
+                          const SizedBox(height: AppDimens.spaceSm),
+                      itemBuilder: (_, index) =>
+                          _buildCalendarEventTile(selectedEvents[index]),
+                    ),
+                  ),
+                const SizedBox(height: AppDimens.spaceMd),
+                NeobrutalistButton(
+                  label: 'Agregar evento personal',
+                  icon: Icons.add_rounded,
+                  variant: NeobrutalistButtonVariant.accent,
+                  expand: true,
+                  onPressed:
+                      _dateOnly(_selectedCalendarDate).isBefore(_dateOnly(_now))
+                      ? null
+                      : () => _openCalendarEventEditor(),
+                ),
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildCalendarDayCell(DateTime date) {
+    final events = _eventsForCalendarDate(date);
+    final isSelected = _isSameDate(date, _selectedCalendarDate);
+    final isToday = _isSameDate(date, _now);
+    final isPast = _dateOnly(date).isBefore(_dateOnly(_now));
+    final cellColor = isSelected
+        ? AppColors.accentYellow
+        : isToday
+        ? AppColors.surfaceLow
+        : AppColors.surface;
+
+    return Semantics(
+      button: true,
+      selected: isSelected,
+      label: '${_fullDateLabel(date)}, ${events.length} eventos',
+      child: MouseRegion(
+        cursor: SystemMouseCursors.click,
+        child: GestureDetector(
+          behavior: HitTestBehavior.opaque,
+          onTap: () => _selectCalendarDate(date),
+          child: Container(
+            height: context.isCompact ? 56 : 72,
+            color: cellColor,
+            padding: const EdgeInsets.all(4),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  '${date.day}',
+                  style: TextStyle(
+                    color: isPast ? AppColors.muted : AppColors.text,
+                    fontSize: 11,
+                    fontWeight: FontWeight.w900,
+                  ),
+                ),
+                const Spacer(),
+                Wrap(
+                  spacing: 3,
+                  runSpacing: 3,
+                  children: [
+                    for (final event in events.take(2))
+                      Container(width: 6, height: 6, color: event.color),
+                    if (events.length > 2)
+                      Text(
+                        '+${events.length - 2}',
+                        style: TextStyle(
+                          color: AppColors.text,
+                          fontSize: 8,
+                          fontWeight: FontWeight.w900,
+                        ),
+                      ),
+                  ],
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _buildCalendarEventTile(_CalendarEvent event) {
+    final detail = event.type == _CalendarEventType.meeting
+        ? '${_formatClock(event.dateTime)} · ${event.groupName}'
+        : event.personalEvent?.description ?? event.groupName;
+    return Container(
+      width: double.infinity,
+      padding: const EdgeInsets.all(AppDimens.spaceMd),
+      decoration: BoxDecoration(
+        color: AppColors.surface,
+        border: Border.all(
+          color: AppColors.outline,
+          width: AppDimens.borderWidth,
+        ),
+      ),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Container(width: 8, height: 36, color: event.color),
+          const SizedBox(width: AppDimens.spaceMd),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  event.typeLabel.toUpperCase(),
+                  style: TextStyle(
+                    color: AppColors.mutedStrong,
+                    fontSize: 10.5,
+                    fontWeight: FontWeight.w900,
+                    letterSpacing: 0.5,
+                  ),
+                ),
+                const SizedBox(height: AppDimens.spaceXs),
+                Text(
+                  event.title,
+                  style: TextStyle(
+                    color: AppColors.text,
+                    fontSize: 13,
+                    fontWeight: FontWeight.w800,
+                  ),
+                ),
+                const SizedBox(height: AppDimens.spaceXs),
+                Text(
+                  detail,
+                  style: TextStyle(
+                    color: AppColors.mutedStrong,
+                    fontSize: 12,
+                    fontWeight: FontWeight.w700,
+                  ),
+                ),
+                if (event.personalEvent != null) ...[
+                  const SizedBox(height: AppDimens.spaceSm),
+                  Row(
+                    mainAxisAlignment: MainAxisAlignment.end,
+                    children: [
+                      NeobrutalistIconButton(
+                        icon: Icons.edit_outlined,
+                        tooltip: 'Editar evento',
+                        size: 38,
+                        onPressed: () => _openCalendarEventEditor(event: event),
+                      ),
+                      const SizedBox(width: AppDimens.spaceSm),
+                      NeobrutalistIconButton(
+                        icon: Icons.delete_outline_rounded,
+                        tooltip: 'Eliminar evento',
+                        size: 38,
+                        variant: NeobrutalistButtonVariant.danger,
+                        onPressed: () => _deleteCalendarEvent(event),
+                      ),
+                    ],
+                  ),
+                ],
+              ],
+            ),
+          ),
+        ],
       ),
     );
   }
@@ -2423,6 +3229,202 @@ class _DetailRow extends StatelessWidget {
                 color: AppColors.text,
               ),
             ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _CalendarEventEditor extends StatefulWidget {
+  const _CalendarEventEditor({
+    required this.initialTitle,
+    required this.initialType,
+    required this.initialDate,
+    required this.initialDescription,
+    required this.onSave,
+  });
+
+  final String initialTitle;
+  final String initialType;
+  final DateTime initialDate;
+  final String initialDescription;
+  final Future<void> Function(
+    String title,
+    String type,
+    DateTime date,
+    String description,
+  )
+  onSave;
+
+  @override
+  State<_CalendarEventEditor> createState() => _CalendarEventEditorState();
+}
+
+class _CalendarEventEditorState extends State<_CalendarEventEditor> {
+  final _formKey = GlobalKey<FormState>();
+  late final TextEditingController _titleController;
+  late final TextEditingController _descriptionController;
+  late DateTime _date;
+  late String _type;
+  bool _saving = false;
+  String? _error;
+
+  @override
+  void initState() {
+    super.initState();
+    _titleController = TextEditingController(text: widget.initialTitle);
+    _descriptionController = TextEditingController(
+      text: widget.initialDescription,
+    );
+    _date = DateTime(
+      widget.initialDate.year,
+      widget.initialDate.month,
+      widget.initialDate.day,
+    );
+    _type = widget.initialType;
+  }
+
+  @override
+  void dispose() {
+    _titleController.dispose();
+    _descriptionController.dispose();
+    super.dispose();
+  }
+
+  String get _formattedDate =>
+      '${_date.day.toString().padLeft(2, '0')}/'
+      '${_date.month.toString().padLeft(2, '0')}/${_date.year}';
+
+  Future<void> _pickDate() async {
+    final now = DateTime.now();
+    final today = DateTime(now.year, now.month, now.day);
+    final picked = await showDatePicker(
+      context: context,
+      initialDate: _date.isBefore(today) ? today : _date,
+      firstDate: today,
+      lastDate: DateTime(2100),
+    );
+    if (picked != null && mounted) {
+      setState(() => _date = DateTime(picked.year, picked.month, picked.day));
+    }
+  }
+
+  Future<void> _save() async {
+    if (_saving || !(_formKey.currentState?.validate() ?? false)) return;
+    setState(() {
+      _saving = true;
+      _error = null;
+    });
+    try {
+      await widget.onSave(
+        _titleController.text.trim(),
+        _type,
+        _date,
+        _descriptionController.text.trim(),
+      );
+      if (mounted) Navigator.of(context).pop(true);
+    } catch (error) {
+      if (mounted) {
+        setState(() {
+          _error = 'No se pudo guardar el evento: $error';
+          _saving = false;
+        });
+      }
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Form(
+      key: _formKey,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          const AppFieldLabel('Título'),
+          const SizedBox(height: AppDimens.spaceSm),
+          TextFormField(
+            controller: _titleController,
+            maxLength: 200,
+            textCapitalization: TextCapitalization.sentences,
+            decoration: appInputDecoration('Ej. Entregar informe'),
+            validator: (value) {
+              final title = value?.trim() ?? '';
+              if (title.isEmpty) return 'El título es obligatorio.';
+              if (title.runes.length > 200) return 'Máximo 200 caracteres.';
+              return null;
+            },
+          ),
+          const SizedBox(height: AppDimens.spaceMd),
+          const AppFieldLabel('Tipo de evento'),
+          const SizedBox(height: AppDimens.spaceSm),
+          DropdownButtonFormField<String>(
+            initialValue: _type,
+            decoration: appInputDecoration('Seleccionar tipo'),
+            items: const [
+              DropdownMenuItem(value: 'delivery', child: Text('Entrega')),
+              DropdownMenuItem(value: 'exam', child: Text('Evaluación')),
+              DropdownMenuItem(value: 'reminder', child: Text('Recordatorio')),
+              DropdownMenuItem(value: 'other', child: Text('Otro')),
+            ],
+            onChanged: _saving
+                ? null
+                : (value) {
+                    if (value != null) setState(() => _type = value);
+                  },
+          ),
+          const SizedBox(height: AppDimens.spaceMd),
+          const AppFieldLabel('Fecha'),
+          const SizedBox(height: AppDimens.spaceSm),
+          NeobrutalistButton(
+            label: _formattedDate,
+            icon: Icons.calendar_today_rounded,
+            variant: NeobrutalistButtonVariant.secondary,
+            expand: true,
+            onPressed: _saving ? null : _pickDate,
+          ),
+          const SizedBox(height: AppDimens.spaceMd),
+          const AppFieldLabel('Descripción opcional'),
+          const SizedBox(height: AppDimens.spaceSm),
+          TextFormField(
+            controller: _descriptionController,
+            maxLength: 2000,
+            minLines: 3,
+            maxLines: 5,
+            textCapitalization: TextCapitalization.sentences,
+            decoration: appInputDecoration('Detalles del evento'),
+            validator: (value) => (value?.runes.length ?? 0) > 2000
+                ? 'Máximo 2000 caracteres.'
+                : null,
+          ),
+          if (_error != null) ...[
+            const SizedBox(height: AppDimens.spaceSm),
+            Container(
+              padding: const EdgeInsets.all(AppDimens.spaceMd),
+              decoration: BoxDecoration(
+                color: AppColors.errorTint,
+                border: Border.all(
+                  color: AppColors.error,
+                  width: AppDimens.borderWidth,
+                ),
+              ),
+              child: Text(
+                _error!,
+                style: TextStyle(
+                  color: AppColors.errorInk,
+                  fontSize: 12,
+                  fontWeight: FontWeight.w700,
+                ),
+              ),
+            ),
+          ],
+          const SizedBox(height: AppDimens.spaceLg),
+          NeobrutalistButton(
+            label: _saving ? 'Guardando…' : 'Guardar evento',
+            icon: Icons.save_rounded,
+            variant: NeobrutalistButtonVariant.accent,
+            expand: true,
+            onPressed: _saving ? null : _save,
           ),
         ],
       ),
