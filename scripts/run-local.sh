@@ -87,10 +87,10 @@ for migration in 006_member_permissions.sql 007_group_member_defaults.sql 008_me
     -f - < "$PROJECT_ROOT/back/social/db/migrations/$migration"
 done
 
-# Recordatorios de evaluaciones por correo (Academic 005/006, 5_4_4).
+# Recordatorios de evaluaciones por correo (Academic 005/006/007, 5_4_4).
 # Idempotentes; deben existir antes de que arranque el worker de infacadem.
-echo ">> Aplicando migraciones de recordatorios de evaluaciones (Academic 005/006)..."
-for migration in 005_notification_settings.sql 006_evaluation_reminders.sql; do
+echo ">> Aplicando migraciones de recordatorios de evaluaciones (Academic 005/006/007)..."
+for migration in 005_notification_settings.sql 006_evaluation_reminders.sql 007_evaluation_reminder_batches.sql; do
   echo "   $migration"
   $COMPOSE exec -T postgres psql -U postgres -d postgres -v ON_ERROR_STOP=1 -q \
     -f - < "$PROJECT_ROOT/back/infacadem/db/migrations/$migration"
