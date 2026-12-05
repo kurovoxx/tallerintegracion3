@@ -3,6 +3,35 @@
 // - back/infacadem/cmd/server/main.go (rutas /curricula, /subjects, /schedules)
 // - back/infacadem/internal/model/{curriculum,subject,schedule}.go (tags json)
 // - back/infacadem/internal/handler/http/present.go (horas "15:04:05")
+class AcademicCalendarEvent {
+  AcademicCalendarEvent({
+    required this.id,
+    required this.title,
+    required this.type,
+    required this.eventDate,
+    this.description,
+  });
+
+  final String id;
+  final String title;
+  final String type;
+  final String eventDate;
+  final String? description;
+
+  factory AcademicCalendarEvent.fromJson(Map<String, dynamic> json) {
+    final description = json['description'] as String?;
+    return AcademicCalendarEvent(
+      id: (json['id'] as String?) ?? '',
+      title: (json['title'] as String?) ?? '',
+      type: (json['type'] as String?) ?? 'other',
+      eventDate: (json['event_date'] as String?) ?? '',
+      description: description == null || description.trim().isEmpty
+          ? null
+          : description,
+    );
+  }
+}
+
 class AcademicCurriculum {
   AcademicCurriculum({
     required this.id,

@@ -230,7 +230,7 @@ List<_ClassSession> _buildMockSessions() => const [
 // Eventos del calendario mensual
 // ---------------------------------------------------------------------------
 
-enum _CalendarEventType { meeting, sprintEnd }
+enum _CalendarEventType { meeting, sprintEnd, personal }
 
 class _CalendarEvent {
   const _CalendarEvent({
@@ -238,23 +238,35 @@ class _CalendarEvent {
     required this.title,
     required this.groupName,
     required this.type,
+    this.personalEvent,
   });
 
   final DateTime dateTime;
   final String title;
   final String groupName;
   final _CalendarEventType type;
+  final AcademicCalendarEvent? personalEvent;
 
   Color get color => switch (type) {
     _CalendarEventType.meeting => AppColors.accentBlue,
     _CalendarEventType.sprintEnd => AppColors.subjectPeach,
+    _CalendarEventType.personal => AppColors.accentYellow,
   };
 
   String get typeLabel => switch (type) {
     _CalendarEventType.meeting => 'Reunión',
     _CalendarEventType.sprintEnd => 'Fin de sprint',
+    _CalendarEventType.personal =>
+      'Personal · ${_calendarEventTypeLabel(personalEvent?.type ?? 'other')}',
   };
 }
+
+String _calendarEventTypeLabel(String type) => switch (type) {
+  'delivery' => 'Entrega',
+  'exam' => 'Evaluación',
+  'reminder' => 'Recordatorio',
+  _ => 'Otro',
+};
 
 class _CalendarGroupEvents {
   const _CalendarGroupEvents({
@@ -271,9 +283,10 @@ class _CalendarGroupEvents {
 }
 
 class ScheduleScreen extends StatefulWidget {
-  const ScheduleScreen({super.key, this.socialService});
+  const ScheduleScreen({super.key, this.socialService, this.academicApi});
 
   final SocialService? socialService;
+  final AcademicApi? academicApi;
 
   @override
   State<ScheduleScreen> createState() => _ScheduleScreenState();
@@ -299,12 +312,13 @@ class _ScheduleScreenState extends State<ScheduleScreen> {
 
   // Backend Academic: con sesión agrega horarios por materia (GET por
   // materia); sin sesión rige el mock local.
-  final AcademicApi _academicApi = AcademicApi();
+  late final AcademicApi _academicApi;
   late final SocialService _socialService;
 
   @override
   void initState() {
     super.initState();
+    _academicApi = widget.academicApi ?? AcademicApi();
     _socialService = widget.socialService ?? SocialService();
     _displayedMonth = DateTime(_now.year, _now.month);
     _selectedCalendarDate = _dateOnly(_now);
@@ -326,7 +340,7 @@ class _ScheduleScreenState extends State<ScheduleScreen> {
   @override
   void dispose() {
     _clock?.cancel();
-    _academicApi.dispose();
+    if (widget.academicApi == null) _academicApi.dispose();
     if (widget.socialService == null) _socialService.dispose();
     super.dispose();
   }
@@ -402,9 +416,36 @@ class _ScheduleScreenState extends State<ScheduleScreen> {
       _calendarError = null;
     });
 
+    final today = _dateOnly(DateTime.now());
+    final from = _dateOnly(DateTime.now());
+    final events = <_CalendarEvent>[];
+    final errors = <String>[];
+
+    try {
+      final personalEvents = await _academicApi.listCalendarEvents(from: from);
+      for (final event in personalEvents) {
+        final date = _parseCalendarDate(event.eventDate);
+        if (date == null) {
+          errors.add('Fecha inválida en el evento personal "${event.title}".');
+          continue;
+        }
+        if (date.isBefore(today)) continue;
+        events.add(
+          _CalendarEvent(
+            dateTime: date,
+            title: event.title,
+            groupName: 'Personal',
+            type: _CalendarEventType.personal,
+            personalEvent: event,
+          ),
+        );
+      }
+    } catch (error) {
+      errors.add('No se pudieron cargar tus eventos personales: $error');
+    }
+
     try {
       final groups = await _socialService.listMyGroups();
-      final from = _dateOnly(DateTime.now());
       final groupEvents = await Future.wait(
         groups.map((group) async {
           final errors = <String>[];
@@ -436,9 +477,6 @@ class _ScheduleScreenState extends State<ScheduleScreen> {
         }),
       );
 
-      final today = _dateOnly(DateTime.now());
-      final events = <_CalendarEvent>[];
-      final errors = <String>[];
       for (final result in groupEvents) {
         errors.addAll(result.errors);
         for (final meeting in result.meetings) {
@@ -474,22 +512,152 @@ class _ScheduleScreenState extends State<ScheduleScreen> {
           );
         }
       }
-      events.sort((a, b) => a.dateTime.compareTo(b.dateTime));
+    } catch (error) {
+      errors.add('No se pudieron cargar las reuniones y sprints: $error');
+    }
 
-      if (!mounted) return;
-      setState(() {
-        _calendarEvents = events;
-        _calendarError = errors.isEmpty ? null : errors.join('\n');
-        _calendarLoading = false;
-        _calendarLoaded = true;
-      });
+    events.sort((a, b) => a.dateTime.compareTo(b.dateTime));
+    if (!mounted) return;
+    setState(() {
+      _calendarEvents = events;
+      _calendarError = errors.isEmpty ? null : errors.join('\n');
+      _calendarLoading = false;
+      _calendarLoaded = true;
+    });
+  }
+
+  Future<void> _openCalendarEventEditor({_CalendarEvent? event}) async {
+    final personalEvent = event?.personalEvent;
+    final initialDate = personalEvent == null
+        ? _selectedCalendarDate
+        : _parseCalendarDate(personalEvent.eventDate) ?? _selectedCalendarDate;
+    final saved = await showModalBottomSheet<bool>(
+      context: context,
+      isScrollControlled: true,
+      useSafeArea: true,
+      backgroundColor: Colors.transparent,
+      barrierColor: AppColors.scrim,
+      shape: const RoundedRectangleBorder(borderRadius: BorderRadius.zero),
+      builder: (sheetContext) => Padding(
+        padding: EdgeInsets.only(
+          bottom: MediaQuery.viewInsetsOf(sheetContext).bottom,
+        ),
+        child: Container(
+          constraints: BoxConstraints(
+            maxHeight: MediaQuery.sizeOf(sheetContext).height * 0.9,
+          ),
+          decoration: BoxDecoration(
+            color: AppColors.surface,
+            border: Border.all(
+              color: AppColors.outline,
+              width: AppDimens.borderWidthThick,
+            ),
+            boxShadow: AppShadows.dialog,
+          ),
+          child: SafeArea(
+            top: false,
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(20, 18, 20, 14),
+                  child: Align(
+                    alignment: Alignment.centerLeft,
+                    child: Text(
+                      personalEvent == null
+                          ? 'NUEVO EVENTO PERSONAL'
+                          : 'EDITAR EVENTO',
+                      style: TextStyle(
+                        color: AppColors.text,
+                        fontSize: 15,
+                        fontWeight: FontWeight.w900,
+                        letterSpacing: 0.6,
+                      ),
+                    ),
+                  ),
+                ),
+                Divider(
+                  color: AppColors.outline,
+                  thickness: AppDimens.borderWidth,
+                  height: 1,
+                ),
+                Flexible(
+                  child: SingleChildScrollView(
+                    physics: const BouncingScrollPhysics(),
+                    padding: const EdgeInsets.all(AppDimens.spaceLg),
+                    child: _CalendarEventEditor(
+                      initialTitle: personalEvent?.title ?? '',
+                      initialType: personalEvent?.type ?? 'delivery',
+                      initialDate: initialDate,
+                      initialDescription: personalEvent?.description ?? '',
+                      onSave: (title, type, date, description) async {
+                        if (personalEvent == null) {
+                          await _academicApi.createCalendarEvent(
+                            title: title,
+                            type: type,
+                            eventDate: date,
+                            description: description,
+                          );
+                        } else {
+                          await _academicApi.patchCalendarEvent(
+                            eventId: personalEvent.id,
+                            title: title,
+                            type: type,
+                            eventDate: date,
+                            description: description,
+                          );
+                        }
+                      },
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+    if (saved == true && mounted) await _loadCalendarEvents();
+  }
+
+  Future<void> _deleteCalendarEvent(_CalendarEvent event) async {
+    final personalEvent = event.personalEvent;
+    if (personalEvent == null) return;
+    final confirmed = await showNeobrutalistDialog<bool>(
+      context: context,
+      dialog: NeobrutalistDialog(
+        title: 'Eliminar evento',
+        content: Text(
+          '¿Quieres eliminar "${personalEvent.title}"? Esta acción no se puede deshacer.',
+          style: TextStyle(
+            color: AppColors.text,
+            fontSize: 13,
+            fontWeight: FontWeight.w700,
+          ),
+        ),
+        actions: [
+          NeobrutalistButton(
+            label: 'Cancelar',
+            variant: NeobrutalistButtonVariant.secondary,
+            onPressed: () => Navigator.of(context).pop(false),
+          ),
+          NeobrutalistButton(
+            label: 'Eliminar',
+            icon: Icons.delete_outline_rounded,
+            variant: NeobrutalistButtonVariant.danger,
+            onPressed: () => Navigator.of(context).pop(true),
+          ),
+        ],
+      ),
+    );
+    if (confirmed != true) return;
+
+    try {
+      await _academicApi.deleteCalendarEvent(personalEvent.id);
+      if (mounted) await _loadCalendarEvents();
     } catch (error) {
       if (!mounted) return;
-      setState(() {
-        _calendarError = 'No se pudieron cargar los eventos: $error';
-        _calendarLoading = false;
-        _calendarLoaded = true;
-      });
+      setState(() => _calendarError = 'No se pudo eliminar el evento: $error');
     }
   }
 
@@ -1362,7 +1530,7 @@ class _ScheduleScreenState extends State<ScheduleScreen> {
                 ],
                 if (_calendarLoading)
                   Padding(
-                    padding: EdgeInsets.all(AppDimens.spaceLg),
+                    padding: const EdgeInsets.all(AppDimens.spaceLg),
                     child: Center(
                       child: CircularProgressIndicator(color: AppColors.border),
                     ),
@@ -1379,7 +1547,7 @@ class _ScheduleScreenState extends State<ScheduleScreen> {
                       ),
                     ),
                     child: Text(
-                      'No hay reuniones ni finales de sprint para este día.',
+                      'No hay eventos para este día.',
                       style: TextStyle(
                         color: AppColors.mutedStrong,
                         fontSize: 13,
@@ -1388,10 +1556,28 @@ class _ScheduleScreenState extends State<ScheduleScreen> {
                     ),
                   )
                 else
-                  for (final event in selectedEvents) ...[
-                    _buildCalendarEventTile(event),
-                    const SizedBox(height: AppDimens.spaceSm),
-                  ],
+                  SizedBox(
+                    height: context.isCompact ? 240 : 300,
+                    child: ListView.separated(
+                      physics: const BouncingScrollPhysics(),
+                      itemCount: selectedEvents.length,
+                      separatorBuilder: (_, _) =>
+                          const SizedBox(height: AppDimens.spaceSm),
+                      itemBuilder: (_, index) =>
+                          _buildCalendarEventTile(selectedEvents[index]),
+                    ),
+                  ),
+                const SizedBox(height: AppDimens.spaceMd),
+                NeobrutalistButton(
+                  label: 'Agregar evento personal',
+                  icon: Icons.add_rounded,
+                  variant: NeobrutalistButtonVariant.accent,
+                  expand: true,
+                  onPressed:
+                      _dateOnly(_selectedCalendarDate).isBefore(_dateOnly(_now))
+                      ? null
+                      : () => _openCalendarEventEditor(),
+                ),
               ],
             ),
           ),
@@ -1464,7 +1650,7 @@ class _ScheduleScreenState extends State<ScheduleScreen> {
   Widget _buildCalendarEventTile(_CalendarEvent event) {
     final detail = event.type == _CalendarEventType.meeting
         ? '${_formatClock(event.dateTime)} · ${event.groupName}'
-        : event.groupName;
+        : event.personalEvent?.description ?? event.groupName;
     return Container(
       width: double.infinity,
       padding: const EdgeInsets.all(AppDimens.spaceMd),
@@ -1511,6 +1697,28 @@ class _ScheduleScreenState extends State<ScheduleScreen> {
                     fontWeight: FontWeight.w700,
                   ),
                 ),
+                if (event.personalEvent != null) ...[
+                  const SizedBox(height: AppDimens.spaceSm),
+                  Row(
+                    mainAxisAlignment: MainAxisAlignment.end,
+                    children: [
+                      NeobrutalistIconButton(
+                        icon: Icons.edit_outlined,
+                        tooltip: 'Editar evento',
+                        size: 38,
+                        onPressed: () => _openCalendarEventEditor(event: event),
+                      ),
+                      const SizedBox(width: AppDimens.spaceSm),
+                      NeobrutalistIconButton(
+                        icon: Icons.delete_outline_rounded,
+                        tooltip: 'Eliminar evento',
+                        size: 38,
+                        variant: NeobrutalistButtonVariant.danger,
+                        onPressed: () => _deleteCalendarEvent(event),
+                      ),
+                    ],
+                  ),
+                ],
               ],
             ),
           ),
@@ -3021,6 +3229,202 @@ class _DetailRow extends StatelessWidget {
                 color: AppColors.text,
               ),
             ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _CalendarEventEditor extends StatefulWidget {
+  const _CalendarEventEditor({
+    required this.initialTitle,
+    required this.initialType,
+    required this.initialDate,
+    required this.initialDescription,
+    required this.onSave,
+  });
+
+  final String initialTitle;
+  final String initialType;
+  final DateTime initialDate;
+  final String initialDescription;
+  final Future<void> Function(
+    String title,
+    String type,
+    DateTime date,
+    String description,
+  )
+  onSave;
+
+  @override
+  State<_CalendarEventEditor> createState() => _CalendarEventEditorState();
+}
+
+class _CalendarEventEditorState extends State<_CalendarEventEditor> {
+  final _formKey = GlobalKey<FormState>();
+  late final TextEditingController _titleController;
+  late final TextEditingController _descriptionController;
+  late DateTime _date;
+  late String _type;
+  bool _saving = false;
+  String? _error;
+
+  @override
+  void initState() {
+    super.initState();
+    _titleController = TextEditingController(text: widget.initialTitle);
+    _descriptionController = TextEditingController(
+      text: widget.initialDescription,
+    );
+    _date = DateTime(
+      widget.initialDate.year,
+      widget.initialDate.month,
+      widget.initialDate.day,
+    );
+    _type = widget.initialType;
+  }
+
+  @override
+  void dispose() {
+    _titleController.dispose();
+    _descriptionController.dispose();
+    super.dispose();
+  }
+
+  String get _formattedDate =>
+      '${_date.day.toString().padLeft(2, '0')}/'
+      '${_date.month.toString().padLeft(2, '0')}/${_date.year}';
+
+  Future<void> _pickDate() async {
+    final now = DateTime.now();
+    final today = DateTime(now.year, now.month, now.day);
+    final picked = await showDatePicker(
+      context: context,
+      initialDate: _date.isBefore(today) ? today : _date,
+      firstDate: today,
+      lastDate: DateTime(2100),
+    );
+    if (picked != null && mounted) {
+      setState(() => _date = DateTime(picked.year, picked.month, picked.day));
+    }
+  }
+
+  Future<void> _save() async {
+    if (_saving || !(_formKey.currentState?.validate() ?? false)) return;
+    setState(() {
+      _saving = true;
+      _error = null;
+    });
+    try {
+      await widget.onSave(
+        _titleController.text.trim(),
+        _type,
+        _date,
+        _descriptionController.text.trim(),
+      );
+      if (mounted) Navigator.of(context).pop(true);
+    } catch (error) {
+      if (mounted) {
+        setState(() {
+          _error = 'No se pudo guardar el evento: $error';
+          _saving = false;
+        });
+      }
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Form(
+      key: _formKey,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          const AppFieldLabel('Título'),
+          const SizedBox(height: AppDimens.spaceSm),
+          TextFormField(
+            controller: _titleController,
+            maxLength: 200,
+            textCapitalization: TextCapitalization.sentences,
+            decoration: appInputDecoration('Ej. Entregar informe'),
+            validator: (value) {
+              final title = value?.trim() ?? '';
+              if (title.isEmpty) return 'El título es obligatorio.';
+              if (title.runes.length > 200) return 'Máximo 200 caracteres.';
+              return null;
+            },
+          ),
+          const SizedBox(height: AppDimens.spaceMd),
+          const AppFieldLabel('Tipo de evento'),
+          const SizedBox(height: AppDimens.spaceSm),
+          DropdownButtonFormField<String>(
+            initialValue: _type,
+            decoration: appInputDecoration('Seleccionar tipo'),
+            items: const [
+              DropdownMenuItem(value: 'delivery', child: Text('Entrega')),
+              DropdownMenuItem(value: 'exam', child: Text('Evaluación')),
+              DropdownMenuItem(value: 'reminder', child: Text('Recordatorio')),
+              DropdownMenuItem(value: 'other', child: Text('Otro')),
+            ],
+            onChanged: _saving
+                ? null
+                : (value) {
+                    if (value != null) setState(() => _type = value);
+                  },
+          ),
+          const SizedBox(height: AppDimens.spaceMd),
+          const AppFieldLabel('Fecha'),
+          const SizedBox(height: AppDimens.spaceSm),
+          NeobrutalistButton(
+            label: _formattedDate,
+            icon: Icons.calendar_today_rounded,
+            variant: NeobrutalistButtonVariant.secondary,
+            expand: true,
+            onPressed: _saving ? null : _pickDate,
+          ),
+          const SizedBox(height: AppDimens.spaceMd),
+          const AppFieldLabel('Descripción opcional'),
+          const SizedBox(height: AppDimens.spaceSm),
+          TextFormField(
+            controller: _descriptionController,
+            maxLength: 2000,
+            minLines: 3,
+            maxLines: 5,
+            textCapitalization: TextCapitalization.sentences,
+            decoration: appInputDecoration('Detalles del evento'),
+            validator: (value) => (value?.runes.length ?? 0) > 2000
+                ? 'Máximo 2000 caracteres.'
+                : null,
+          ),
+          if (_error != null) ...[
+            const SizedBox(height: AppDimens.spaceSm),
+            Container(
+              padding: const EdgeInsets.all(AppDimens.spaceMd),
+              decoration: BoxDecoration(
+                color: AppColors.errorTint,
+                border: Border.all(
+                  color: AppColors.error,
+                  width: AppDimens.borderWidth,
+                ),
+              ),
+              child: Text(
+                _error!,
+                style: TextStyle(
+                  color: AppColors.errorInk,
+                  fontSize: 12,
+                  fontWeight: FontWeight.w700,
+                ),
+              ),
+            ),
+          ],
+          const SizedBox(height: AppDimens.spaceLg),
+          NeobrutalistButton(
+            label: _saving ? 'Guardando…' : 'Guardar evento',
+            icon: Icons.save_rounded,
+            variant: NeobrutalistButtonVariant.accent,
+            expand: true,
+            onPressed: _saving ? null : _save,
           ),
         ],
       ),

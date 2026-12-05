@@ -1,7 +1,14 @@
+import 'dart:convert';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:http/http.dart' as http;
+import 'package:http/testing.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 import 'package:taller_integracion_front/core/models/social_models.dart';
 import 'package:taller_integracion_front/core/services/social_service.dart';
+import 'package:taller_integracion_front/core/services/session_manager.dart';
+import 'package:taller_integracion_front/features/academic/academic_api.dart';
 import 'package:taller_integracion_front/features/academic/schedule_screen.dart';
 
 void main() {
@@ -9,13 +16,19 @@ void main() {
     WidgetTester tester,
     Size size, {
     SocialService? socialService,
+    AcademicApi? academicApi,
   }) async {
     tester.view.physicalSize = size;
     tester.view.devicePixelRatio = 1.0;
     addTearDown(tester.view.resetPhysicalSize);
     addTearDown(tester.view.resetDevicePixelRatio);
     await tester.pumpWidget(
-      MaterialApp(home: ScheduleScreen(socialService: socialService)),
+      MaterialApp(
+        home: ScheduleScreen(
+          socialService: socialService,
+          academicApi: academicApi,
+        ),
+      ),
     );
     await tester.pump(const Duration(milliseconds: 600));
   }
@@ -104,6 +117,70 @@ void main() {
       expect(tester.takeException(), isNull);
     },
   );
+
+  testWidgets('el calendario mensual muestra y abre eventos personales', (
+    tester,
+  ) async {
+    SharedPreferences.setMockInitialValues({});
+    await SessionManager.saveSession('jwt-test', {'id': 'u'});
+    addTearDown(SessionManager.clear);
+    final now = DateTime.now();
+    String pad(int value, int width) => value.toString().padLeft(width, '0');
+    final eventDate =
+        '${pad(now.year, 4)}-${pad(now.month, 2)}-${pad(now.day, 2)}';
+    final academicApi = AcademicApi(
+      client: MockClient((request) async {
+        if (request.url.path == '/calendar-events') {
+          return http.Response(
+            jsonEncode({
+              'items': [
+                {
+                  'id': 'event-1',
+                  'title': 'Entregar informe',
+                  'type': 'delivery',
+                  'event_date': eventDate,
+                  'description': 'Subir el archivo final',
+                },
+              ],
+            }),
+            200,
+          );
+        }
+        return http.Response(jsonEncode({'items': []}), 200);
+      }),
+      baseUrl: 'http://academic',
+    );
+    final socialService = SocialService(
+      client: MockClient((request) async {
+        expect(request.url.path, '/groups/me');
+        return http.Response('[]', 200);
+      }),
+    );
+    addTearDown(academicApi.dispose);
+    addTearDown(socialService.dispose);
+
+    await pumpSchedule(
+      tester,
+      const Size(430, 900),
+      socialService: socialService,
+      academicApi: academicApi,
+    );
+    await tester.tap(find.text('MES'));
+    await tester.pumpAndSettle();
+
+    expect(find.text('Entregar informe'), findsOneWidget);
+    final addButton = find.text('AGREGAR EVENTO PERSONAL');
+    expect(addButton, findsOneWidget);
+    await tester.ensureVisible(addButton);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('AGREGAR EVENTO PERSONAL'));
+    await tester.pumpAndSettle();
+
+    expect(find.text('NUEVO EVENTO PERSONAL'), findsOneWidget);
+    expect(find.text('Título'), findsOneWidget);
+    expect(find.text('GUARDAR EVENTO'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
 
   testWidgets('telefono angosto soporta la ficha de detalle sin desbordes', (
     tester,
