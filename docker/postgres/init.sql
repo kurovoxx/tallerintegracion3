@@ -179,6 +179,22 @@ CREATE TABLE identity.oauth_connections (
     UNIQUE (user_id, provider)
 );
 
+-- Relación de "seguir" entre usuarios (ver back/auth/db/migrations/009_user_follows.sql).
+CREATE TABLE identity.user_follows (
+    follower_id uuid NOT NULL,
+    following_id uuid NOT NULL,
+    created_at timestamptz NOT NULL DEFAULT now(),
+    CONSTRAINT user_follows_pkey PRIMARY KEY (follower_id, following_id),
+    CONSTRAINT user_follows_follower_fkey FOREIGN KEY (follower_id)
+        REFERENCES identity.users(id) ON DELETE CASCADE,
+    CONSTRAINT user_follows_following_fkey FOREIGN KEY (following_id)
+        REFERENCES identity.users(id) ON DELETE CASCADE,
+    CONSTRAINT user_follows_no_self_check CHECK (follower_id <> following_id)
+);
+
+CREATE INDEX idx_user_follows_following ON identity.user_follows(following_id);
+CREATE INDEX idx_user_follows_follower ON identity.user_follows(follower_id);
+
 -- =====================================================
 -- ACADEMIC SERVICE
 -- Nota: user_id es referencia LÓGICA a identity.users.id (sin FK física)
@@ -595,6 +611,28 @@ CREATE INDEX idx_group_memberships_user_id ON social.group_memberships(user_id);
 -- Soporta la query de sucesión automática de admin al borrar una cuenta
 -- (filtra por group_id + role, ordena por joined_at)
 CREATE INDEX idx_group_memberships_succession ON social.group_memberships(group_id, role, joined_at);
+
+-- Invitaciones a grupos (ver back/social/db/migrations/009_group_invitations.sql).
+CREATE TABLE social.group_invitations (
+    id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+    group_id uuid NOT NULL REFERENCES social.groups(id) ON DELETE CASCADE,
+    invited_user_id uuid NOT NULL REFERENCES identity.users(id) ON DELETE CASCADE,
+    invited_by_user_id uuid NOT NULL REFERENCES identity.users(id) ON DELETE CASCADE,
+    status varchar(20) NOT NULL DEFAULT 'pending'
+        CHECK (status IN ('pending', 'accepted', 'rejected')),
+    created_at timestamptz NOT NULL DEFAULT now(),
+    responded_at timestamptz
+);
+
+CREATE UNIQUE INDEX group_invitations_unique_pending
+    ON social.group_invitations (group_id, invited_user_id)
+    WHERE status = 'pending';
+CREATE INDEX idx_group_invitations_invited_user_id
+    ON social.group_invitations (invited_user_id, status);
+CREATE INDEX idx_group_invitations_group_id
+    ON social.group_invitations (group_id);
+CREATE INDEX idx_group_invitations_invited_by_user_id
+    ON social.group_invitations (invited_by_user_id);
 
 -- Durable Social deletion tombstones and per-group retries. These deliberately
 -- have no FK to groups; the last-member path deletes the group before Notes' ACL
