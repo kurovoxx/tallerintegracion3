@@ -27,6 +27,8 @@ import '../../core/widgets/university_combobox.dart';
 import '../auth/account_deletion_dialog.dart';
 import '../auth/google_drive_service.dart';
 import '../notes/notes_api.dart';
+import 'academic_api.dart';
+import 'evaluation_reminder_settings.dart';
 import 'profile_photo_crop.dart';
 import 'public_profile_screen.dart';
 
@@ -92,9 +94,14 @@ class ProfileScreen extends StatefulWidget {
     ProfileService? service,
     AccountDeletionService? accountDeletionService,
     NotesApi? notesApi,
+    this.academicApi,
   }) : _serviceOverride = service,
        _accountDeletionOverride = accountDeletionService,
        _notesApiOverride = notesApi;
+
+  /// Cliente de Academic inyectable (pruebas) para la preferencia de
+  /// recordatorios de evaluaciones por correo (5_4_4).
+  final AcademicApi? academicApi;
 
   final ProfileService? _serviceOverride;
   final AccountDeletionService? _accountDeletionOverride;
@@ -1256,6 +1263,11 @@ class _ProfileScreenState extends State<ProfileScreen> {
       _buildPersonalDataCard(isDesktop),
       const SizedBox(height: AppDimens.spaceLg),
       KeyedSubtree(key: _driveCardKey, child: _buildDriveCard(isDesktop)),
+      const SizedBox(height: AppDimens.spaceLg),
+      _ProfileCard(
+        title: 'Recordatorios de evaluaciones',
+        child: EvaluationReminderSettings(api: widget.academicApi),
+      ),
       const SizedBox(height: AppDimens.spaceXl),
       _buildAccountCard(isDesktop),
     ];
