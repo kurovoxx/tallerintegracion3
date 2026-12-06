@@ -1,12 +1,26 @@
 import 'dart:convert';
 import 'package:drift/drift.dart';
 
+import '../storage/note_snapshot_store.dart';
 import 'app_database.dart';
 
+class OfflineAttachmentQuotaException implements Exception {
+  const OfflineAttachmentQuotaException();
+
+  @override
+  String toString() =>
+      'La copia local supera el límite de 100 MB de adjuntos en este dispositivo.';
+}
+
 class LocalNotesRepository {
-  LocalNotesRepository(this.db);
+  LocalNotesRepository(this.db, {NoteSnapshotStore? snapshotStore})
+    : snapshotStore = snapshotStore ?? createNoteSnapshotStore();
 
   final AppDatabase db;
+
+  /// Archivos `.md`/adjuntos en disco. Si no hay filesystem (Web/pruebas),
+  /// devuelve null y los bytes se conservan en SQLite como fallback.
+  final NoteSnapshotStore snapshotStore;
 
   /// Inserta o reemplaza una nota local (upsert por id), incluyendo su dueño.
   /// Opera exclusivamente sobre `local_notes`; los triggers FTS5 se encargan
@@ -36,9 +50,15 @@ class LocalNotesRepository {
           ),
         );
     if (!note.needsSync && !note.content.contains('attachment-pending://')) {
-      await (db.delete(
-        db.pendingNoteAttachments,
-      )..where((t) => t.noteId.equals(note.id))).go();
+      // Solo se descartan los adjuntos que aún estaban por subir. Los
+      // `attachment:<uuid>` son la copia local del archivo remoto y deben
+      // sobrevivir para que el apunte siga abriéndose sin Drive.
+      await (db.delete(db.pendingNoteAttachments)..where(
+            (t) =>
+                t.noteId.equals(note.id) &
+                t.placeholder.like('attachment-pending://%'),
+          ))
+          .go();
     }
   }
 
@@ -263,12 +283,24 @@ class LocalNotesRepository {
   /// Elimina una nota por id (útil para sincronización).
   /// Opera sobre `local_notes`; el trigger AFTER DELETE limpia el índice FTS.
   Future<void> deleteNote(String id) async {
+    final note = await getNoteById(id);
+    final attachments = await (db.select(
+      db.pendingNoteAttachments,
+    )..where((t) => t.noteId.equals(id))).get();
     await db.transaction(() async {
       await (db.delete(
         db.pendingNoteAttachments,
       )..where((t) => t.noteId.equals(id))).go();
       await (db.delete(db.localNotes)..where((t) => t.id.equals(id))).go();
     });
+    String? ownerId = note?.ownerUserId;
+    for (final row in attachments) {
+      ownerId ??= row.ownerUserId;
+      await _deleteSnapshotFor(row);
+    }
+    if (ownerId != null && ownerId.isNotEmpty) {
+      await snapshotStore.deleteNote(ownerId: ownerId, noteId: id);
+    }
   }
 
   /// Tope por archivo pendiente: el mismo que acepta el backend (10 MB).
@@ -332,7 +364,7 @@ class LocalNotesRepository {
         ? (existing?.bytes.length ?? 0)
         : 0;
     if (already - replaced + bytes.length > maxPendingBytesPerOwner) {
-      throw StateError('Cuota de adjuntos offline excedida');
+      throw const OfflineAttachmentQuotaException();
     }
     await db
         .into(db.pendingNoteAttachments)
@@ -348,25 +380,236 @@ class LocalNotesRepository {
         );
   }
 
+  /// Guarda un adjunto remoto descargado en el almacenamiento local.
+  ///
+  /// Primero escribe el binario como `<attachmentId><ext>` y deja en SQLite
+  /// una fila vacía (sin BLOB). No marca `uploadedId`: ese campo significa
+  /// que el adjunto ya se subió al Drive conectado y no aplica a una copia
+  /// descargada desde otra cuenta. `attachment:<uuid>` conserva el ID estable
+  /// para volver a subirlo al reconectar. Si no hay filesystem, conserva los
+  /// bytes en SQLite para que la UI siga funcionando.
+  Future<String?> saveCachedRemoteAttachment({
+    required String noteId,
+    required String attachmentId,
+    required String ownerId,
+    required String fileName,
+    required String mime,
+    required Uint8List bytes,
+  }) async {
+    final placeholder = 'attachment:$attachmentId';
+    final path = await snapshotStore.writeAttachment(
+      ownerId: ownerId,
+      attachmentId: attachmentId,
+      fileName: fileName,
+      mime: mime,
+      bytes: bytes,
+    );
+    if (path != null) {
+      final previous =
+          await (db.select(db.pendingNoteAttachments)..where(
+                (t) =>
+                    t.placeholder.equals(placeholder) &
+                    t.ownerUserId.equals(ownerId),
+              ))
+              .getSingleOrNull();
+      if (previous != null) {
+        final previousName = snapshotAttachmentFileName(
+          attachmentId,
+          previous.fileName,
+          previous.mime,
+        );
+        final currentName = snapshotAttachmentFileName(
+          attachmentId,
+          fileName,
+          mime,
+        );
+        if (previousName != currentName) {
+          await _deleteSnapshotFor(previous);
+        }
+      }
+      await db
+          .into(db.pendingNoteAttachments)
+          .insertOnConflictUpdate(
+            PendingNoteAttachmentsCompanion.insert(
+              placeholder: placeholder,
+              noteId: noteId,
+              ownerUserId: Value(ownerId),
+              fileName: fileName,
+              mime: mime,
+              bytes: Uint8List(0),
+              uploadedId: const Value(null),
+            ),
+          );
+      return path;
+    }
+    await savePendingAttachment(
+      placeholder: placeholder,
+      noteId: noteId,
+      ownerId: ownerId,
+      fileName: fileName,
+      mime: mime,
+      bytes: bytes,
+    );
+    await (db.update(db.pendingNoteAttachments)
+          ..where((t) => t.placeholder.equals(placeholder)))
+        .write(const PendingNoteAttachmentsCompanion(uploadedId: Value(null)));
+    return null;
+  }
+
+  Future<String?> writeSnapshotNote({
+    required String ownerId,
+    required String noteId,
+    required String content,
+  }) {
+    return snapshotStore.writeNote(
+      ownerId: ownerId,
+      noteId: noteId,
+      content: content,
+    );
+  }
+
+  Future<String?> writeSnapshotManifest({
+    required String ownerId,
+    required Map<String, dynamic> manifest,
+  }) {
+    return snapshotStore.writeManifest(ownerId: ownerId, manifest: manifest);
+  }
+
+  Future<PendingNoteAttachment> _hydrate(PendingNoteAttachment row) async {
+    if (row.bytes.isNotEmpty) return row;
+    if (!row.placeholder.startsWith('attachment:')) return row;
+    final ownerId = row.ownerUserId;
+    if (ownerId == null || ownerId.isEmpty) return row;
+    final attachmentId = row.placeholder.substring('attachment:'.length);
+    if (attachmentId.isEmpty ||
+        attachmentId.startsWith('pending:') ||
+        attachmentId.startsWith('//')) {
+      return row;
+    }
+    final bytes = await snapshotStore.readAttachment(
+      ownerId: ownerId,
+      attachmentId: attachmentId,
+      fileName: row.fileName,
+      mime: row.mime,
+    );
+    if (bytes == null) return row;
+    return row.copyWith(bytes: bytes);
+  }
+
+  Future<void> _deleteSnapshotFor(PendingNoteAttachment row) async {
+    final ownerId = row.ownerUserId;
+    if (ownerId == null || ownerId.isEmpty) return;
+    final attachmentId = row.placeholder.startsWith('attachment:')
+        ? row.placeholder.substring('attachment:'.length)
+        : '';
+    if (attachmentId.isEmpty || attachmentId.startsWith('pending:')) return;
+    await snapshotStore.deleteAttachment(
+      ownerId: ownerId,
+      attachmentId: attachmentId,
+      fileName: row.fileName,
+      mime: row.mime,
+    );
+  }
+
   /// Adjuntos pendientes de una nota (diagnóstico y tests de integridad).
-  Future<List<PendingNoteAttachment>> pendingAttachmentsForNote(String noteId) {
-    return (db.select(
+  Future<List<PendingNoteAttachment>> pendingAttachmentsForNote(
+    String noteId,
+  ) async {
+    final rows = await (db.select(
       db.pendingNoteAttachments,
     )..where((t) => t.noteId.equals(noteId))).get();
+    return Future.wait(rows.map(_hydrate));
   }
 
   Future<PendingNoteAttachment?> pendingAttachment(
     String placeholder,
     String? ownerId,
-  ) {
-    return (db.select(db.pendingNoteAttachments)..where(
-          (t) =>
-              t.placeholder.equals(placeholder) &
-              (ownerId == null
-                  ? t.ownerUserId.isNull()
-                  : t.ownerUserId.equals(ownerId)),
-        ))
-        .getSingleOrNull();
+  ) async {
+    final row =
+        await (db.select(db.pendingNoteAttachments)..where(
+              (t) =>
+                  t.placeholder.equals(placeholder) &
+                  (ownerId == null
+                      ? t.ownerUserId.isNull()
+                      : t.ownerUserId.equals(ownerId)),
+            ))
+            .getSingleOrNull();
+    return row == null ? null : await _hydrate(row);
+  }
+
+  /// Busca el binario persistido para una referencia remota `attachment:<id>`.
+  /// La coincidencia de nota y dueño evita reutilizar bytes de otra nota o
+  /// cuenta si el UUID del adjunto aparece en un contexto distinto.
+  Future<PendingNoteAttachment?> cachedAttachment({
+    required String noteId,
+    required String attachmentId,
+    required String ownerId,
+  }) async {
+    final cached = await pendingAttachment('attachment:$attachmentId', ownerId);
+    if (cached == null || cached.noteId != noteId) return null;
+    return cached;
+  }
+
+  /// Adjuntos de una nota que quedaron cacheados al guardar una copia local.
+  /// Solo incluye referencias remotas `attachment:<uuid>`; los placeholders
+  /// `attachment-pending://` pertenecen a subidas aún no confirmadas.
+  Future<List<PendingNoteAttachment>> cachedAttachmentsForNote({
+    required String noteId,
+    required String ownerId,
+  }) async {
+    final rows =
+        await (db.select(db.pendingNoteAttachments)
+              ..where(
+                (t) =>
+                    t.noteId.equals(noteId) &
+                    t.ownerUserId.equals(ownerId) &
+                    t.placeholder.like('attachment:%'),
+              )
+              ..orderBy([(t) => OrderingTerm.asc(t.fileName)]))
+            .get();
+    return Future.wait(rows.map(_hydrate));
+  }
+
+  /// Todos los adjuntos locales de una nota, incluidos los placeholders
+  /// `attachment-pending://` que aún no se subieron. Es la fuente para que el
+  /// detalle siga mostrando el archivo aunque la sincronización esté a medias.
+  Future<List<PendingNoteAttachment>> localAttachmentsForNote({
+    required String noteId,
+    required String ownerId,
+  }) async {
+    final rows =
+        await (db.select(db.pendingNoteAttachments)
+              ..where(
+                (t) => t.noteId.equals(noteId) & t.ownerUserId.equals(ownerId),
+              )
+              ..orderBy([(t) => OrderingTerm.asc(t.fileName)]))
+            .get();
+    return Future.wait(rows.map(_hydrate));
+  }
+
+  /// Borra la caché de adjuntos remotos de una nota que ya no existen en
+  /// Drive, conservando los pendientes locales y los IDs de [keepAttachmentIds].
+  Future<void> deleteCachedAttachmentsExcept({
+    required String noteId,
+    required String ownerId,
+    required Set<String> keepAttachmentIds,
+  }) async {
+    final rows =
+        await (db.select(db.pendingNoteAttachments)..where(
+              (t) =>
+                  t.noteId.equals(noteId) &
+                  t.ownerUserId.equals(ownerId) &
+                  t.placeholder.like('attachment:%'),
+            ))
+            .get();
+    for (final row in rows) {
+      final id = row.placeholder.substring('attachment:'.length);
+      if (keepAttachmentIds.contains(id)) continue;
+      await (db.delete(
+        db.pendingNoteAttachments,
+      )..where((t) => t.placeholder.equals(row.placeholder))).go();
+      await _deleteSnapshotFor(row);
+    }
   }
 
   Future<void> recordAttachmentUpload(
@@ -381,26 +624,48 @@ class LocalNotesRepository {
   }
 
   Future<void> removePendingAttachment(String placeholder) async {
+    final row = await (db.select(
+      db.pendingNoteAttachments,
+    )..where((t) => t.placeholder.equals(placeholder))).getSingleOrNull();
     await (db.delete(
       db.pendingNoteAttachments,
     )..where((t) => t.placeholder.equals(placeholder))).go();
+    if (row != null) await _deleteSnapshotFor(row);
   }
 
   /// Limpia todo (para tests o logout).
   /// Opera sobre `local_notes`; los triggers mantienen el índice consistente.
   Future<void> clearAll() async {
+    final attachments = await db.select(db.pendingNoteAttachments).get();
+    final owners = <String>{
+      for (final row in attachments)
+        if ((row.ownerUserId ?? '').isNotEmpty) row.ownerUserId!,
+    };
     await db.delete(db.pendingNoteAttachments).go();
     await db.delete(db.localNotes).go();
+    for (final row in attachments) {
+      await _deleteSnapshotFor(row);
+    }
+    for (final ownerId in owners) {
+      await snapshotStore.clearOwner(ownerId: ownerId);
+    }
   }
 
   /// Limpia solo las filas de un dueño (logout selectivo).
   Future<void> clearOwner(String ownerId) async {
+    final attachments = await (db.select(
+      db.pendingNoteAttachments,
+    )..where((t) => t.ownerUserId.equals(ownerId))).get();
     await (db.delete(
       db.pendingNoteAttachments,
     )..where((t) => t.ownerUserId.equals(ownerId))).go();
     await (db.delete(
       db.localNotes,
     )..where((t) => t.ownerUserId.equals(ownerId))).go();
+    for (final row in attachments) {
+      await _deleteSnapshotFor(row);
+    }
+    await snapshotStore.clearOwner(ownerId: ownerId);
   }
 
   /// Registra (upsert) un tombstone de borrado persistente (Fase 1 §P3).

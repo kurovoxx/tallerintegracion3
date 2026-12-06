@@ -1107,6 +1107,13 @@ func (s *NoteService) Get(ctx context.Context, requesterID string, noteID string
 		return nil, ErrDriveUnavailable
 	}
 	note.Content = &content
+	if s.driveAccount != nil && s.driveLocations != nil {
+		if email, e := s.driveAccount.ConnectedDriveEmail(ctx, note.UserID); e == nil && email != "" {
+			if cur, cErr := s.driveLocations.GetCurrent(ctx, model.DriveEntityNote, note.ID); cErr == nil && cur == nil {
+				_ = s.driveLocations.SetCurrent(ctx, note.UserID, model.DriveEntityNote, note.ID, email, *note.ExternalFileID, nil)
+			}
+		}
+	}
 	return note, nil
 }
 
@@ -1307,18 +1314,26 @@ func (s *NoteService) updateInnerLocked(ctx context.Context, userID string, note
 			if note.ExternalFileID != nil {
 				previousFileID = *note.ExternalFileID
 			}
-			if loc, e := s.driveLocations.GetByAccount(ctx, model.DriveEntityNote, noteID, email); e == nil && loc != nil {
-				note.ExternalFileID = &loc.ExternalFileID
-				driveAccountChanged = previousFileID != loc.ExternalFileID
-			} else if e == nil {
-				var found string
+			adopted := false
+			if loc, e := s.driveLocations.GetByAccount(ctx, model.DriveEntityNote, noteID, email); e == nil && loc != nil && strings.TrimSpace(loc.ExternalFileID) != "" {
+				gone, gErr := s.confirmDriveGone(ctx, userID, loc.ExternalFileID)
+				if gErr != nil && drive.IsOAuthError(gErr) {
+					return nil, newServiceErrorMsg(utils.ErrForbidden, "Conecte o renueve su Google Drive")
+				}
+				if gErr == nil && !gone {
+					note.ExternalFileID = &loc.ExternalFileID
+					driveAccountChanged = previousFileID != loc.ExternalFileID
+					adopted = true
+				}
+			}
+			if !adopted {
 				lookupCtx, cancel := withDriveTimeout(ctx)
-				found, e = s.observedDriveFindFileByNoteID(lookupCtx, userID, noteID)
+				found, findErr := s.observedDriveFindFileByNoteID(lookupCtx, userID, noteID)
 				cancel()
-				if e == nil && found != "" {
+				if findErr == nil && found != "" {
 					note.ExternalFileID = &found
 					driveAccountChanged = previousFileID != found
-				} else if e == nil {
+				} else if findErr == nil {
 					note.ExternalFileID = nil
 				}
 			}
@@ -1621,6 +1636,12 @@ func (s *NoteService) Delete(ctx context.Context, userID string, noteID string) 
 	if cleanupErr := s.shared.DeleteManagedPermissionsByNote(ctx, noteID); cleanupErr != nil {
 		log.Printf("notes: delete nota %s: no se pudieron limpiar permisos administrados: %v", noteID, cleanupErr)
 	}
+	if s.driveLocations != nil {
+		_ = s.driveLocations.DeleteByEntity(ctx, model.DriveEntityNote, noteID)
+		for _, att := range cleanup.Attachments {
+			_ = s.driveLocations.DeleteByEntity(ctx, model.DriveEntityAttachment, att.ID)
+		}
+	}
 	// Every file was captured and queued atomically before CASCADE.
 	files := []model.DriveOperation{}
 	if cleanup.FileID != "" {
@@ -1699,24 +1720,48 @@ func (s *NoteService) AddAttachmentWithID(ctx context.Context, userID, noteID, a
 	uploadCtx, cancelUpload := withDriveTimeout(ctx)
 	var extID, url string
 	createdDriveFile := false
-	err = retryDriveOperation(uploadCtx, driveRetryMaxAttempts, func() error {
-		var opErr error
-		if identity, ok := s.drive.(drive.AttachmentIdentityClient); ok {
-			extID, url, opErr = identity.FindAttachmentByID(uploadCtx, userID, noteID, attachmentID)
-			if opErr == nil && extID == "" {
-				extID, url, opErr = identity.UploadAttachmentWithID(uploadCtx, userID, noteID, attachmentID, fileName, fileType, data, isInline)
+	// Si el adjunto ya existió en la cuenta Drive conectada (p. ej. ciclo
+	// A -> B -> C -> A, incluso para adjuntos legacy sin notes_attachment_id),
+	// adoptamos ese fileID en lugar de subir un duplicado.
+	if s.driveAccount != nil && s.driveLocations != nil {
+		if email, e := s.driveAccount.ConnectedDriveEmail(ctx, userID); e == nil && email != "" {
+			if loc, lErr := s.driveLocations.GetByAccount(ctx, model.DriveEntityAttachment, attachmentID, email); lErr == nil && loc != nil && strings.TrimSpace(loc.ExternalFileID) != "" {
+				gone, gErr := s.confirmDriveGone(ctx, userID, loc.ExternalFileID)
+				if gErr != nil && drive.IsOAuthError(gErr) {
+					cancelUpload()
+					return nil, newServiceErrorMsg(utils.ErrForbidden, "Conecte o renueve su Google Drive")
+				}
+				if gErr == nil && !gone {
+					extID = loc.ExternalFileID
+					if loc.FileURL != nil && strings.TrimSpace(*loc.FileURL) != "" {
+						url = *loc.FileURL
+					} else {
+						url = fmt.Sprintf("https://drive.google.com/file/d/%s/view", extID)
+					}
+				}
+			}
+		}
+	}
+	if extID == "" {
+		err = retryDriveOperation(uploadCtx, driveRetryMaxAttempts, func() error {
+			var opErr error
+			if identity, ok := s.drive.(drive.AttachmentIdentityClient); ok {
+				extID, url, opErr = identity.FindAttachmentByID(uploadCtx, userID, noteID, attachmentID)
+				if opErr == nil && extID == "" {
+					extID, url, opErr = identity.UploadAttachmentWithID(uploadCtx, userID, noteID, attachmentID, fileName, fileType, data, isInline)
+					if opErr == nil {
+						createdDriveFile = true
+					}
+				}
+			} else {
+				extID, url, opErr = s.observedDriveUploadAttachment(uploadCtx, userID, noteID, fileName, fileType, data, isInline)
 				if opErr == nil {
 					createdDriveFile = true
 				}
 			}
-		} else {
-			extID, url, opErr = s.observedDriveUploadAttachment(uploadCtx, userID, noteID, fileName, fileType, data, isInline)
-			if opErr == nil {
-				createdDriveFile = true
-			}
-		}
-		return opErr
-	})
+			return opErr
+		})
+	}
 	cancelUpload()
 	if err != nil {
 		if drive.IsOAuthError(err) {
@@ -1802,6 +1847,9 @@ func (s *NoteService) RemoveAttachment(ctx context.Context, userID string, noteI
 	}
 	if fileID == "" {
 		return nil
+	}
+	if s.driveLocations != nil {
+		_ = s.driveLocations.DeleteByEntity(ctx, model.DriveEntityAttachment, attachmentID)
 	}
 	driveCtx, cancelDrive := withDriveTimeout(ctx)
 	delErr := retryDriveOperation(driveCtx, driveRetryMaxAttempts, func() error {

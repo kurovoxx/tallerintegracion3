@@ -4,6 +4,7 @@ import 'package:http/http.dart' as http;
 import '../../core/services/authed_client.dart';
 import '../../core/services/session_manager.dart';
 import '../../core/theme/app_theme.dart';
+import 'attachment_content.dart';
 
 /// Private bytes stay in this widget's lifetime; no global image URL cache.
 class AuthenticatedAttachmentImage extends StatefulWidget {
@@ -65,16 +66,43 @@ class _AuthenticatedAttachmentImageState
   }
 
   Future<Uint8List> _load() async {
-    final local = widget.localBytes;
+    var local = widget.localBytes;
     final external = widget.externalFileId?.trim() ?? '';
+    Future<Uint8List?> readLocalCache() async {
+      final existing = local;
+      if (existing != null && existing.isNotEmpty) return existing;
+      final noteId = widget.contentUri.pathSegments
+          .where((part) => part.isNotEmpty)
+          .toList();
+      final notesIndex = noteId.indexOf('notes');
+      final attachmentsIndex = noteId.indexOf('attachments');
+      if (notesIndex < 0 ||
+          notesIndex + 1 >= noteId.length ||
+          attachmentsIndex < 0 ||
+          attachmentsIndex + 1 >= noteId.length) {
+        return null;
+      }
+      final cached = await loadCachedAttachmentContent(
+        noteId: noteId[notesIndex + 1],
+        attachmentId: noteId[attachmentsIndex + 1],
+      );
+      if (cached == null || !cached.mimeType.startsWith('image/')) return null;
+      local = cached.bytes;
+      return cached.bytes;
+    }
+
     // Nota local todavía sin external_file_id: el binario ya está en memoria y
     // no tiene sentido pedir un endpoint que aún no lo puede servir.
-    if (local != null && local.isNotEmpty && external.isEmpty) {
+    if (external.isEmpty) {
+      local = await readLocalCache();
+    }
+    final initialLocal = local;
+    if (initialLocal != null && initialLocal.isNotEmpty && external.isEmpty) {
       debugPrint(
         '[Notes] ${widget.debugLabel} source=local '
         'external_file_id=(vacío) attachment=$_attachmentId',
       );
-      return local;
+      return initialLocal;
     }
     final client = widget.client ?? http.Client();
     try {
@@ -93,19 +121,25 @@ class _AuthenticatedAttachmentImageState
       if (response.statusCode != 200 ||
           !mime.startsWith('image/') ||
           response.bodyBytes.length > 10 * 1024 * 1024) {
-        if (local != null && local.isNotEmpty) return local;
+        local ??= await readLocalCache();
+        final responseLocal = local;
+        if (responseLocal != null && responseLocal.isNotEmpty) {
+          return responseLocal;
+        }
         throw StateError('Imagen no disponible');
       }
       return response.bodyBytes;
     } catch (e) {
       // Endpoint no disponible (404/403/offline): si hay copia local se sirve
       // en su lugar; solo entonces se muestra el error de imagen.
-      if (local != null && local.isNotEmpty) {
+      local ??= await readLocalCache();
+      final errorLocal = local;
+      if (errorLocal != null && errorLocal.isNotEmpty) {
         debugPrint(
           '[Notes] ${widget.debugLabel} attachment=$_attachmentId '
           'fallback=local error=$e',
         );
-        return local;
+        return errorLocal;
       }
       rethrow;
     } finally {

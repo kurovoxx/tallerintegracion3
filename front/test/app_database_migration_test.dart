@@ -7,6 +7,75 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:sqlite3/sqlite3.dart';
 import 'package:taller_integracion_front/core/database/app_database.dart';
 import 'package:taller_integracion_front/core/database/local_notes_repository.dart';
+import 'package:taller_integracion_front/core/storage/note_snapshot_store_base.dart';
+
+class _FakeSnapshotStore implements NoteSnapshotStore {
+  final notes = <String, String>{};
+  final attachments = <String, Uint8List>{};
+  final manifests = <String, Map<String, dynamic>>{};
+
+  String _key(String ownerId, String id) => '$ownerId/$id';
+
+  @override
+  Future<String?> writeNote({
+    required String ownerId,
+    required String noteId,
+    required String content,
+  }) async {
+    notes[_key(ownerId, noteId)] = content;
+    return 'notes/$noteId.md';
+  }
+
+  @override
+  Future<String?> writeAttachment({
+    required String ownerId,
+    required String attachmentId,
+    required String fileName,
+    required String mime,
+    required Uint8List bytes,
+  }) async {
+    attachments[_key(ownerId, attachmentId)] = bytes;
+    return 'attachments/$attachmentId';
+  }
+
+  @override
+  Future<Uint8List?> readAttachment({
+    required String ownerId,
+    required String attachmentId,
+    required String fileName,
+    required String mime,
+  }) async => attachments[_key(ownerId, attachmentId)];
+
+  @override
+  Future<bool> deleteAttachment({
+    required String ownerId,
+    required String attachmentId,
+    required String fileName,
+    required String mime,
+  }) async => attachments.remove(_key(ownerId, attachmentId)) != null;
+
+  @override
+  Future<bool> deleteNote({
+    required String ownerId,
+    required String noteId,
+  }) async => notes.remove(_key(ownerId, noteId)) != null;
+
+  @override
+  Future<String?> writeManifest({
+    required String ownerId,
+    required Map<String, dynamic> manifest,
+  }) async {
+    manifests[ownerId] = manifest;
+    return 'manifest.json';
+  }
+
+  @override
+  Future<void> clearOwner({required String ownerId}) async {
+    notes.removeWhere((key, _) => key.startsWith('$ownerId/'));
+    attachments.removeWhere((key, _) => key.startsWith('$ownerId/'));
+    manifests.remove(ownerId);
+  }
+}
 
 LocalNote _note(String id, String? owner, {int? version}) => LocalNote(
   needsSync: false,
@@ -213,13 +282,13 @@ void main() {
   });
 
   group('adjuntos pendientes (integridad)', () {
-    Future<LocalNotesRepository> open() async {
+    Future<LocalNotesRepository> open({NoteSnapshotStore? store}) async {
       final path = await _tempDbPath();
       final db = AppDatabase.forTesting(
         NativeDatabase.createInBackground(File(path)),
       );
       addTearDown(db.close);
-      return LocalNotesRepository(db);
+      return LocalNotesRepository(db, snapshotStore: store);
     }
 
     Uint8List bytes(int n) => Uint8List(n);
@@ -297,6 +366,194 @@ void main() {
       expect(await repo.pendingAttachmentBytes('u1'), 16);
       await repo.clearOwner('u1');
       expect(await repo.pendingAttachmentBytes('u1'), 0);
+    });
+
+    test('cachedAttachmentsForNote aísla nota/dueño y omite pending', () async {
+      final repo = await open();
+      const real = 'abcdefab-1234-4234-8234-123456789abc';
+      const other = 'bbbbbbbb-1234-4234-8234-123456789abc';
+      await repo.savePendingAttachment(
+        placeholder: 'attachment:$real',
+        noteId: 'n1',
+        ownerId: 'u1',
+        fileName: 'foto.png',
+        mime: 'image/png',
+        bytes: bytes(8),
+      );
+      await repo.savePendingAttachment(
+        placeholder: 'attachment-pending://temporal',
+        noteId: 'n1',
+        ownerId: 'u1',
+        fileName: 'temporal.pdf',
+        mime: 'application/pdf',
+        bytes: bytes(8),
+      );
+      await repo.savePendingAttachment(
+        placeholder: 'attachment:$other',
+        noteId: 'n2',
+        ownerId: 'u1',
+        fileName: 'otra.pdf',
+        mime: 'application/pdf',
+        bytes: bytes(8),
+      );
+      await repo.savePendingAttachment(
+        placeholder: 'attachment:$other',
+        noteId: 'n1',
+        ownerId: 'u2',
+        fileName: 'ajena.pdf',
+        mime: 'application/pdf',
+        bytes: bytes(8),
+      );
+      final cached = await repo.cachedAttachmentsForNote(
+        noteId: 'n1',
+        ownerId: 'u1',
+      );
+      expect(cached.map((a) => a.placeholder), ['attachment:$real']);
+      final local = await repo.localAttachmentsForNote(
+        noteId: 'n1',
+        ownerId: 'u1',
+      );
+      expect(local.map((a) => a.placeholder), contains('attachment:$real'));
+      expect(
+        local.map((a) => a.placeholder),
+        contains('attachment-pending://temporal'),
+      );
+    });
+
+    test(
+      'upsert sincronizado conserva la caché remota y borra pendientes',
+      () async {
+        final repo = await open();
+        const real = 'abcdefab-1234-4234-8234-123456789abc';
+        final note = _note(
+          'n1',
+          'u1',
+        ).copyWith(content: '![foto](attachment:$real)');
+        await repo.upsertNote(note);
+        await repo.savePendingAttachment(
+          placeholder: 'attachment:$real',
+          noteId: 'n1',
+          ownerId: 'u1',
+          fileName: 'foto.png',
+          mime: 'image/png',
+          bytes: bytes(8),
+        );
+        await repo.savePendingAttachment(
+          placeholder: 'attachment-pending://temporal',
+          noteId: 'n1',
+          ownerId: 'u1',
+          fileName: 'temporal.pdf',
+          mime: 'application/pdf',
+          bytes: bytes(8),
+        );
+
+        await repo.upsertNote(note);
+
+        final stored = await repo.pendingAttachmentsForNote('n1');
+        expect(
+          stored.map((a) => a.placeholder),
+          ['attachment:$real'],
+          reason:
+              'la copia local del adjunto remoto no se borra al sincronizar',
+        );
+      },
+    );
+
+    test('adjunto remoto: escribe archivo y hidrata bytes por UUID', () async {
+      final store = _FakeSnapshotStore();
+      final repo = await open(store: store);
+      const real = 'abcdefab-1234-4234-8234-123456789abc';
+      await repo.upsertNote(
+        _note('n1', 'u1').copyWith(content: '![foto](attachment:$real)'),
+      );
+
+      final path = await repo.saveCachedRemoteAttachment(
+        noteId: 'n1',
+        attachmentId: real,
+        ownerId: 'u1',
+        fileName: 'foto.png',
+        mime: 'image/png',
+        bytes: Uint8List.fromList([1, 2, 3, 4]),
+      );
+
+      expect(path, 'attachments/$real');
+      expect(store.attachments['u1/$real'], [1, 2, 3, 4]);
+      expect(await repo.pendingAttachmentBytes('u1'), 0);
+      final cached = await repo.cachedAttachment(
+        noteId: 'n1',
+        attachmentId: real,
+        ownerId: 'u1',
+      );
+      expect(cached, isNotNull);
+      expect(cached!.bytes, [1, 2, 3, 4]);
+      expect(
+        cached.uploadedId,
+        isNull,
+        reason:
+            'una copia descargada desde Drive no confirma subida a otra cuenta',
+      );
+    });
+
+    test(
+      'deleteCachedAttachmentsExcept borra filas/archivos obsoletos',
+      () async {
+        final store = _FakeSnapshotStore();
+        final repo = await open(store: store);
+        const keep = 'abcdefab-1234-4234-8234-123456789abc';
+        const stale = 'bbbbbbbb-1234-4234-8234-123456789abc';
+        await repo.upsertNote(_note('n1', 'u1'));
+        for (final id in [keep, stale]) {
+          await repo.saveCachedRemoteAttachment(
+            noteId: 'n1',
+            attachmentId: id,
+            ownerId: 'u1',
+            fileName: '$id.png',
+            mime: 'image/png',
+            bytes: bytes(4),
+          );
+        }
+
+        await repo.deleteCachedAttachmentsExcept(
+          noteId: 'n1',
+          ownerId: 'u1',
+          keepAttachmentIds: {keep},
+        );
+
+        final rows = await repo.cachedAttachmentsForNote(
+          noteId: 'n1',
+          ownerId: 'u1',
+        );
+        expect(rows.map((r) => r.placeholder), ['attachment:$keep']);
+        expect(store.attachments.containsKey('u1/$keep'), isTrue);
+        expect(store.attachments.containsKey('u1/$stale'), isFalse);
+      },
+    );
+
+    test('deleteNote borra el .md y los adjuntos del snapshot', () async {
+      final store = _FakeSnapshotStore();
+      final repo = await open(store: store);
+      const real = 'abcdefab-1234-4234-8234-123456789abc';
+      await repo.upsertNote(
+        _note('n1', 'u1').copyWith(content: '![foto](attachment:$real)'),
+      );
+      await repo.writeSnapshotNote(
+        ownerId: 'u1',
+        noteId: 'n1',
+        content: 'contenido',
+      );
+      await repo.saveCachedRemoteAttachment(
+        noteId: 'n1',
+        attachmentId: real,
+        ownerId: 'u1',
+        fileName: 'foto.png',
+        mime: 'image/png',
+        bytes: bytes(4),
+      );
+
+      await repo.deleteNote('n1');
+
+      expect(store.notes.containsKey('u1/n1'), isFalse);
+      expect(store.attachments.containsKey('u1/$real'), isFalse);
     });
 
     test('rechaza archivos > 10 MB y respeta la cuota por cuenta', () async {
