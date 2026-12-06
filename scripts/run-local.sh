@@ -12,18 +12,41 @@ DOCKER="docker"
 if ! docker ps >/dev/null 2>&1; then
   DOCKER="sudo docker"
 fi
-COMPOSE="$DOCKER compose"
+
+# Archivo de entorno: .env en la raíz por defecto. Se puede usar otro (p. ej.
+# el de Auth) sin copiarlo ni modificarlo:
+#   ENV_FILE=back/auth/.env scripts/run-local.sh
+ENV_FILE="${ENV_FILE:-.env}"
+COMPOSE="$DOCKER compose --env-file $ENV_FILE"
 
 echo "=== TI3 run-local (puertos locales) ==="
 echo "Usa front/lib/core/services/api_config.dart defaults http://localhost:8085"
 echo "y front/nginx.conf /api-* -> auth:8080 sin dominio"
 echo ""
 
-# Asegura .env principal con DATABASE_URL etc. existe
-if [ ! -f .env ]; then
-  echo "ERROR: .env no encontrado en $PROJECT_ROOT/.env (necesario para DOCKER_DATABASE_URL, JWT...)"
+# Asegura que el archivo de entorno existe (DOCKER_DATABASE_URL, JWT...).
+if [ ! -f "$ENV_FILE" ]; then
+  echo "ERROR: archivo de entorno no encontrado: $PROJECT_ROOT/$ENV_FILE"
+  echo "       (usa ENV_FILE=ruta/al/.env para indicar otro)"
   exit 1
 fi
+echo ">> Archivo de entorno: $ENV_FILE"
+
+# Seguridad: los contenedores usan DOCKER_DATABASE_URL (DATABASE_URL del
+# archivo NO se usa en compose). Este script aplica migraciones, así que se
+# niega a seguir si DOCKER_DATABASE_URL apunta a algo que no sea el Postgres
+# local de compose (host "postgres"). Solo se informa el host, nunca la URL.
+DOCKER_DB_URL_LOCAL="$(sed -n 's/^[[:space:]]*DOCKER_DATABASE_URL=//p' "$ENV_FILE" | tail -n1)"
+DOCKER_DB_URL_LOCAL="${DOCKER_DB_URL_LOCAL%\"}"; DOCKER_DB_URL_LOCAL="${DOCKER_DB_URL_LOCAL#\"}"
+if [ -n "$DOCKER_DB_URL_LOCAL" ]; then
+  DOCKER_DB_HOST="$(printf '%s' "$DOCKER_DB_URL_LOCAL" | sed -E 's#^[a-z]+://([^@/]*@)?([^:/?]+).*#\2#')"
+  if [ "$DOCKER_DB_HOST" != "postgres" ]; then
+    echo "ERROR: DOCKER_DATABASE_URL apunta al host '$DOCKER_DB_HOST', no al Postgres local de compose."
+    echo "       run-local aplica migraciones: no se ejecuta contra una base externa."
+    exit 1
+  fi
+fi
+echo ">> Base de datos de los contenedores: Postgres local de compose (ti3-postgres)"
 
 # Fuerza build local sin dominio (ignora API_BASE_URL de .env si existe)
 # Descomenta si quieres forzar relativo para web sin CORS:
@@ -34,7 +57,7 @@ fi
 
 # Activa el gate de confirmación de correo cuando hay SMTP configurado.
 # Si se fuerza por entorno, se respeta ese valor.
-SMTP_PASSWORD_LOCAL="$(sed -n 's/^[[:space:]]*SMTP_PASSWORD=//p' .env | tail -n1)"
+SMTP_PASSWORD_LOCAL="$(sed -n 's/^[[:space:]]*SMTP_PASSWORD=//p' "$ENV_FILE" | tail -n1)"
 SMTP_PASSWORD_LOCAL="${SMTP_PASSWORD_LOCAL%\"}"; SMTP_PASSWORD_LOCAL="${SMTP_PASSWORD_LOCAL#\"}"
 SMTP_PASSWORD_LOCAL="${SMTP_PASSWORD_LOCAL%\'}"; SMTP_PASSWORD_LOCAL="${SMTP_PASSWORD_LOCAL#\'}"
 if [ -n "${EMAIL_VERIFICATION_REQUIRED:-}" ]; then
@@ -43,7 +66,7 @@ elif [ -n "$SMTP_PASSWORD_LOCAL" ]; then
   export EMAIL_VERIFICATION_REQUIRED=true
 else
   export EMAIL_VERIFICATION_REQUIRED=false
-  echo "AVISO: SMTP_PASSWORD vacío en .env; confirmación de correo desactivada."
+  echo "AVISO: SMTP_PASSWORD vacío en $ENV_FILE; confirmación de correo desactivada."
 fi
 echo ">> Confirmación de correo: EMAIL_VERIFICATION_REQUIRED=$EMAIL_VERIFICATION_REQUIRED"
 
@@ -85,42 +108,24 @@ if [ "$POSTGRES_READY" != "1" ]; then
   exit 1
 fi
 
-# Volúmenes locales creados antes del PR de confirmación no tienen 007/008.
-# Son idempotentes: en una base nueva init.sql ya las incluye.
-echo ">> Aplicando migraciones de confirmación de correo (007/008)..."
-for migration in 007_email_verification.sql 008_email_verification_backfill.sql; do
-  echo "   $migration"
-  $COMPOSE exec -T postgres psql -U postgres -d postgres -v ON_ERROR_STOP=1 -q \
-    -f - < "$PROJECT_ROOT/back/auth/db/migrations/$migration"
-done
-
-# Seguimiento e invitaciones a grupos (Auth 009 / Social 009).
-echo ">> Aplicando migraciones de seguidos e invitaciones..."
-$COMPOSE exec -T postgres psql -U postgres -d postgres -v ON_ERROR_STOP=1 -q \
-  -f - < "$PROJECT_ROOT/back/auth/db/migrations/009_user_follows.sql"
-$COMPOSE exec -T postgres psql -U postgres -d postgres -v ON_ERROR_STOP=1 -q \
-  -f - < "$PROJECT_ROOT/back/social/db/migrations/009_group_invitations.sql"
-
-# Permisos delegados y switch "para todo el grupo" (Social). Idempotentes.
-echo ">> Aplicando migraciones de permisos de grupos (Social 006/007/008)..."
-for migration in 006_member_permissions.sql 007_group_member_defaults.sql 008_member_permission_denials.sql; do
-  echo "   $migration"
-  $COMPOSE exec -T postgres psql -U postgres -d postgres -v ON_ERROR_STOP=1 -q \
-    -f - < "$PROJECT_ROOT/back/social/db/migrations/$migration"
-done
-
-# Academic (infacadem): todas las migraciones versionadas, en orden
-# lexicográfico estricto (LC_ALL=C), igual que scripts/validate-migrations.sh.
-# Son idempotentes (IF NOT EXISTS / ON CONFLICT DO NOTHING) y el proyecto no
-# registra migraciones aplicadas en ninguna tabla, así que re-aplicarlas en
-# un volumen existente no cambia nada. Incluye p. ej. 005_calendar_events y
-# 006-008 de recordatorios de evaluaciones (5_4_4), que deben existir antes de
-# que arranque el worker de infacadem.
-echo ">> Aplicando migraciones de Academic (infacadem)..."
-for migration in $(cd "$PROJECT_ROOT/back/infacadem/db/migrations" && ls -1 -- *.sql | LC_ALL=C sort); do
-  echo "   $migration"
-  $COMPOSE exec -T postgres psql -U postgres -d postgres -v ON_ERROR_STOP=1 -q \
-    -f - < "$PROJECT_ROOT/back/infacadem/db/migrations/$migration"
+# Migraciones versionadas de TODOS los servicios, en el mismo orden que el
+# gate de deploy (scripts/validate-migrations.sh): auth, notes, social,
+# infacadem; dentro de cada servicio en orden lexicográfico estricto
+# (LC_ALL=C). Todas son idempotentes (IF NOT EXISTS, bloques DO con
+# comprobación, backfills de una sola vez) y el gate las valida aplicadas
+# encima de init.sql, es decir, sobre un esquema ya al día. El proyecto no
+# registra migraciones aplicadas, así que un volumen antiguo se pone al día
+# y uno nuevo no cambia. Auth tiene dos 006 (profile_photo_thumb y
+# public_profile_id): tocan objetos distintos, no dependen entre sí y no se
+# renombran porque ya están aplicadas en otros entornos.
+# Incluye p. ej. Academic 005_calendar_events y 006-008 de recordatorios de
+# evaluaciones (5_4_4), que deben existir antes de que arranque el worker.
+for svc in auth notes social infacadem; do
+  echo ">> Aplicando migraciones de $svc..."
+  for migration in $(cd "$PROJECT_ROOT/back/$svc/db/migrations" && ls -1 -- *.sql | LC_ALL=C sort); do
+    echo "   $migration"
+    $COMPOSE exec -T postgres psql -U postgres -d postgres -v ON_ERROR_STOP=1 -q       -f - < "$PROJECT_ROOT/back/$svc/db/migrations/$migration"
+  done
 done
 
 echo ">> Levanta postgres + auth + notes + social + infacadem + ai + front..."
