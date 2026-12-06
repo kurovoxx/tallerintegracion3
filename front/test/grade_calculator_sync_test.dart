@@ -16,6 +16,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'package:taller_integracion_front/core/services/session_manager.dart';
 import 'package:taller_integracion_front/features/academic/academic_api.dart';
 import 'package:taller_integracion_front/features/academic/grade_calculator_screen.dart';
+import 'package:taller_integracion_front/features/academic/grade_scale.dart';
 
 import 'support/service_uri.dart';
 
@@ -402,6 +403,567 @@ void main() {
       expect(fake.log.where((l) => !l.startsWith('GET')), isEmpty);
       expect(find.textContaining('no pueden superar el 100%'), findsWidgets);
       expect(fake.byId('g2')!['weight'], closeTo(0.4, 1e-9));
+      expect(tester.takeException(), isNull);
+    });
+
+    // ---------------------------------------------------------------
+    // 5_4_2: notas 1.0–7.0 / 10–70 al guardar.
+    // ---------------------------------------------------------------
+
+    String scoreText(WidgetTester tester, String gradeId) =>
+        tester.widget<TextField>(scoreField(gradeId).first).controller!.text;
+
+    Future<void> typeScore(
+      WidgetTester tester,
+      String gradeId,
+      String text,
+    ) async {
+      await tester.enterText(scoreField(gradeId).first, text);
+      await tester.testTextInput.receiveAction(TextInputAction.done);
+      await tester.pumpAndSettle();
+    }
+
+    testWidgets(
+      '21. las notas guardadas se muestran sin cambiar su valor al abrir',
+      (tester) async {
+        final fake = await pump(tester, [
+          _grade('g1', 'Prueba 1', 0.5, score: 40, date: '2026-12-12'),
+          _grade('g2', 'Prueba 2', 0.5, score: 67, date: '2026-12-19'),
+        ]);
+        expect(scoreText(tester, 'g1'), '4.0');
+        expect(scoreText(tester, 'g2'), '6.7');
+        // Abrir no escribe nada.
+        expect(fake.log.where((l) => !l.startsWith('GET')), isEmpty);
+        expect(tester.takeException(), isNull);
+      },
+    );
+
+    testWidgets(
+      '18/23/24. "40" y "4,0" guardan el mismo 40 por ID, sin duplicar ni '
+      'tocar fechas, nombres ni ponderaciones',
+      (tester) async {
+        final fake = await pump(tester, [
+          _grade('g1', 'Prueba 1', 0.3, date: '2026-12-12'),
+          _grade('g2', 'Prueba 2', 0.3, date: '2026-12-19'),
+          _grade('g3', 'Examen', 0.4, date: '2026-12-22'),
+        ]);
+        await typeScore(tester, 'g1', '40');
+        await typeScore(tester, 'g2', '4,0');
+        // La primera nota fijó 10–70: "4,0" se muestra como 40.
+        expect(scoreText(tester, 'g1'), '40');
+        expect(scoreText(tester, 'g2'), '40');
+        await save(tester);
+
+        expect(fake.log.where((l) => !l.startsWith('PATCH')), isEmpty);
+        expect(fake.grades, hasLength(3));
+        expect(fake.byId('g1')!['score'], 40);
+        expect(fake.byId('g2')!['score'], 40);
+        expect(fake.byId('g1')!['score'], isA<int>());
+        expect(fake.byId('g3')!['score'], isNull);
+        expect(fake.byId('g3')!['status'], 'pending');
+        expect(fake.byId('g1')!['name'], 'Prueba 1');
+        expect(fake.byId('g2')!['name'], 'Prueba 2');
+        expect(fake.byId('g1')!['scheduled_date'], '2026-12-12T00:00:00Z');
+        expect(fake.byId('g2')!['scheduled_date'], '2026-12-19T00:00:00Z');
+        expect(fake.byId('g3')!['scheduled_date'], '2026-12-22T00:00:00Z');
+        expect(fake.byId('g1')!['weight'], closeTo(0.3, 1e-9));
+        expect(fake.byId('g3')!['weight'], closeTo(0.4, 1e-9));
+        // Tras recargar se mantiene la escala elegida (no se mezclan).
+        expect(scoreText(tester, 'g1'), '40');
+        expect(scoreText(tester, 'g2'), '40');
+
+        // Actualizar una nota: mismo ID, sin altas ni bajas.
+        fake.log.clear();
+        await typeScore(tester, 'g1', '5,5');
+        expect(scoreText(tester, 'g1'), '55');
+        await save(tester);
+        expect(fake.log.where((l) => !l.startsWith('PATCH')), isEmpty);
+        expect(fake.grades.map((g) => g['id']), ['g1', 'g2', 'g3']);
+        expect(fake.byId('g1')!['score'], 55);
+        expect(fake.byId('g1')!['scheduled_date'], '2026-12-12T00:00:00Z');
+        expect(tester.takeException(), isNull);
+      },
+    );
+
+    testWidgets('18. una nota inválida no se guarda ni se recorta', (
+      tester,
+    ) async {
+      final fake = await pump(tester, [
+        _grade('g1', 'Prueba 1', 0.5, score: 50, date: '2026-12-12'),
+        _grade('g2', 'Prueba 2', 0.5, date: '2026-12-19'),
+      ]);
+      for (final bad in ['80', '8,0', '0', '4,']) {
+        fake.log.clear();
+        await typeScore(tester, 'g2', bad);
+        await save(tester);
+        expect(
+          fake.log.where((l) => !l.startsWith('GET')),
+          isEmpty,
+          reason: bad,
+        );
+        expect(fake.byId('g2')!['score'], isNull, reason: bad);
+        expect(
+          find.textContaining('No se guardó: Prueba 2'),
+          findsWidgets,
+          reason: bad,
+        );
+        // El texto del usuario no se pierde.
+        expect(scoreText(tester, 'g2'), bad);
+      }
+      expect(fake.byId('g1')!['score'], 50);
+      expect(tester.takeException(), isNull);
+    });
+
+    // ---------------------------------------------------------------
+    // Fase 17: edición inmediata y resultados en 1.0–7.0 (ramo).
+    // ---------------------------------------------------------------
+
+    List<String> resultTexts(WidgetTester tester, String title) {
+      final card = find
+          .ancestor(of: find.text(title), matching: find.byType(Column))
+          .first;
+      return tester
+          .widgetList<Text>(
+            find.descendant(of: card, matching: find.byType(Text)),
+          )
+          .map((t) => t.data ?? '')
+          .toList();
+    }
+
+    Future<void> calculate(WidgetTester tester) async {
+      final button = find.text('CALCULAR PROMEDIO');
+      await tester.ensureVisible(button);
+      await tester.tap(button);
+      await tester.pumpAndSettle();
+    }
+
+    testWidgets('ramo: notas en 10–70, promedio en 1.0–7.0 y guardado por ID', (
+      tester,
+    ) async {
+      final fake = await pump(tester, [
+        _grade('g1', 'Prueba 1', 0.5, date: '2026-12-12'),
+        _grade('g2', 'Prueba 2', 0.5, date: '2026-12-19'),
+      ]);
+      await typeScore(tester, 'g1', '40');
+      await typeScore(tester, 'g2', '50');
+      await calculate(tester);
+      final texts = resultTexts(tester, 'PROMEDIO CALCULADO');
+      expect(texts, contains('4.5'));
+      expect(texts, isNot(contains('45')));
+      // Las entradas conservan su formato de escritura.
+      expect(scoreText(tester, 'g1'), '40');
+      expect(scoreText(tester, 'g2'), '50');
+
+      await save(tester);
+      expect(fake.log.where((l) => !l.startsWith('PATCH')), isEmpty);
+      expect(fake.grades, hasLength(2));
+      expect(fake.byId('g1')!['score'], 40);
+      expect(fake.byId('g2')!['score'], 50);
+      expect(fake.byId('g1')!['name'], 'Prueba 1');
+      expect(fake.byId('g2')!['scheduled_date'], '2026-12-19T00:00:00Z');
+      expect(fake.byId('g2')!['weight'], closeTo(0.5, 1e-9));
+      expect(tester.takeException(), isNull);
+    });
+
+    testWidgets(
+      'ramo: el campo con foco no se reescribe cuando otro fija la escala',
+      (tester) async {
+        final fake = await pump(tester, [
+          _grade('g1', 'Prueba 1', 0.5, score: 40, date: '2026-12-12'),
+          _grade('g2', 'Prueba 2', 0.5, date: '2026-12-19'),
+        ]);
+        expect(scoreText(tester, 'g1'), '4.0');
+        // Escribe 60 en g2 y pasa a g1 sin Enter: confirmar g2 fija 10–70,
+        // pero g1 (con foco) no cambia mientras se edita.
+        await tester.enterText(scoreField('g2').first, '60');
+        await tester.pump();
+        await tester.tap(scoreField('g1').first);
+        await tester.pumpAndSettle();
+        expect(scoreText(tester, 'g2'), '60');
+        expect(scoreText(tester, 'g1'), '4.0');
+        // Al confirmarlo se normaliza una sola vez.
+        await tester.testTextInput.receiveAction(TextInputAction.done);
+        await tester.pumpAndSettle();
+        expect(scoreText(tester, 'g1'), '40');
+        await save(tester);
+        expect(fake.byId('g1')!['score'], 40);
+        expect(fake.byId('g2')!['score'], 60);
+        expect(fake.grades, hasLength(2));
+        expect(fake.byId('g1')!['scheduled_date'], '2026-12-12T00:00:00Z');
+        expect(tester.takeException(), isNull);
+      },
+    );
+
+    testWidgets('ramo: Guardar confirma la nota recién escrita', (
+      tester,
+    ) async {
+      final fake = await pump(tester, [
+        _grade('g1', 'Prueba 1', 0.5, date: '2026-12-12'),
+        _grade('g2', 'Prueba 2', 0.5, date: '2026-12-19'),
+      ]);
+      await typeScore(tester, 'g2', '50');
+      // Sin Enter ni cambio de foco: Guardar la confirma.
+      await tester.enterText(scoreField('g1').first, '4,5');
+      await tester.pump();
+      await save(tester);
+      expect(fake.byId('g1')!['score'], 45);
+      expect(fake.byId('g2')!['score'], 50);
+      expect(scoreText(tester, 'g1'), '45');
+      expect(fake.log.where((l) => l.startsWith('POST')), isEmpty);
+      expect(tester.takeException(), isNull);
+    });
+  });
+
+  group('calculadora local (5_4_2)', () {
+    Future<void> pumpLocal(WidgetTester tester, {Key? key}) async {
+      tester.view.physicalSize = const Size(1400, 2600);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: SingleChildScrollView(
+              child: GradeCalculatorScreen(key: key, embedded: true),
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+    }
+
+    Finder score(int i) => find
+        .descendant(
+          of: find.byKey(ValueKey('normal-$i')),
+          matching: find.byType(TextField),
+        )
+        .first;
+
+    String text(WidgetTester tester, int i) =>
+        tester.widget<TextField>(score(i)).controller!.text;
+
+    Future<void> type(WidgetTester tester, int i, String value) async {
+      await tester.enterText(score(i), value);
+      await tester.testTextInput.receiveAction(TextInputAction.done);
+      await tester.pumpAndSettle();
+    }
+
+    Future<void> setWeight(WidgetTester tester, int i, String value) async {
+      await tester.enterText(find.byKey(ValueKey('weight-normal-$i')), value);
+      await tester.pumpAndSettle();
+    }
+
+    Future<void> calculate(WidgetTester tester) async {
+      final button = find.text('CALCULAR PROMEDIO');
+      await tester.ensureVisible(button);
+      await tester.tap(button);
+      await tester.pumpAndSettle();
+    }
+
+    Finder indicator() => find.byKey(const ValueKey('grade-scale-indicator'));
+
+    String indicatorText(WidgetTester tester) => tester
+        .widget<Text>(
+          find.descendant(of: indicator(), matching: find.byType(Text)),
+        )
+        .data!;
+
+    testWidgets('caso A: empieza con 10 → 1.0 se muestra como 10', (
+      tester,
+    ) async {
+      await pumpLocal(tester);
+      expect(indicatorText(tester), contains('automática'));
+      await type(tester, 0, '10');
+      expect(indicatorText(tester), contains('10 – 70'));
+      await type(tester, 1, '1.0');
+      expect(text(tester, 0), '10');
+      expect(text(tester, 1), '10');
+      // La meta también pasa a la escala visible.
+      expect(
+        tester
+            .widget<TextField>(
+              find.descendant(
+                of: find.ancestor(
+                  of: find.text('Quiero un'),
+                  matching: find.byType(Row),
+                ),
+                matching: find.byType(TextField),
+              ),
+            )
+            .controller!
+            .text,
+        '40',
+      );
+      expect(tester.takeException(), isNull);
+    });
+
+    testWidgets('caso B: empieza con 1,0 → 40 se muestra como 4.0', (
+      tester,
+    ) async {
+      await pumpLocal(tester);
+      await type(tester, 0, '1,0');
+      expect(indicatorText(tester), contains('1.0 – 7.0'));
+      await type(tester, 1, '40');
+      // Lo que el usuario escribió en la escala vigente se respeta ("1,0").
+      expect(text(tester, 0), '1,0');
+      expect(text(tester, 1), '4.0');
+      // Confirmar otra vez no reconvierte.
+      await tester.tap(score(1));
+      await tester.testTextInput.receiveAction(TextInputAction.done);
+      await tester.pumpAndSettle();
+      expect(text(tester, 1), '4.0');
+      expect(tester.takeException(), isNull);
+    });
+
+    testWidgets('escritura a medias no cambia la escala; borrar todo la '
+        'reinicia', (tester) async {
+      await pumpLocal(tester);
+      // "1" mientras se escribe "10": no se confirma, no hay escala.
+      await tester.enterText(score(0), '1');
+      await tester.pump();
+      expect(indicatorText(tester), contains('automática'));
+      await tester.enterText(score(0), '10');
+      await tester.testTextInput.receiveAction(TextInputAction.done);
+      await tester.pumpAndSettle();
+      expect(indicatorText(tester), contains('10 – 70'));
+      expect(text(tester, 0), '10');
+
+      await type(tester, 0, '');
+      expect(indicatorText(tester), contains('automática'));
+      await type(tester, 0, '4,5');
+      expect(indicatorText(tester), contains('1.0 – 7.0'));
+      expect(text(tester, 0), '4,5');
+      expect(tester.takeException(), isNull);
+    });
+
+    testWidgets('error claro bajo el campo y sin cálculo con notas inválidas', (
+      tester,
+    ) async {
+      await pumpLocal(tester);
+      await tester.enterText(score(0), '75');
+      await tester.pump();
+      expect(find.text(gradeOutOfRangeMessage), findsOneWidget);
+      await tester.enterText(score(0), '4,55');
+      await tester.pump();
+      expect(find.textContaining('un decimal'), findsOneWidget);
+      // "4," mientras se escribe no avisa; al salir del campo sí.
+      await tester.enterText(score(0), '4,');
+      await tester.pump();
+      expect(find.textContaining('incompleta'), findsNothing);
+      await tester.testTextInput.receiveAction(TextInputAction.done);
+      await tester.pumpAndSettle();
+      expect(find.textContaining('incompleta'), findsWidgets);
+      await calculate(tester);
+      expect(find.text('ERROR'), findsOneWidget);
+      expect(find.text('PROMEDIO CALCULADO'), findsNothing);
+      expect(tester.takeException(), isNull);
+    });
+
+    Future<String> average(WidgetTester tester, String a, String b) async {
+      await pumpLocal(tester, key: UniqueKey());
+      await setWeight(tester, 0, '30'); // la última fila absorbe el 70
+      await type(tester, 0, a);
+      await type(tester, 4, b);
+      await calculate(tester);
+      expect(find.text('PROMEDIO CALCULADO'), findsOneWidget);
+      final value = find.descendant(
+        of: find
+            .ancestor(
+              of: find.text('PROMEDIO CALCULADO'),
+              matching: find.byType(Column),
+            )
+            .first,
+        matching: find.byType(Text),
+      );
+      return tester.widgetList<Text>(value).map((t) => t.data).join('|');
+    }
+
+    testWidgets('19/20. mismo promedio ponderado con ambas escalas', (
+      tester,
+    ) async {
+      // 0.3 × 4.0 + 0.7 × 6.0 = 5.4
+      final inTen = await average(tester, '40', '6,0');
+      // Fase 17: el resultado se muestra en 1.0–7.0 aunque se escriba 10–70.
+      expect(inTen, contains('5.4'));
+      expect(inTen.split('|'), isNot(contains('54')));
+      final inOne = await average(tester, '4,0', '60');
+      expect(inOne, contains('5.4'));
+      final mixed = await average(tester, '4.0', '6');
+      expect(mixed, contains('5.4'));
+      expect(tester.takeException(), isNull);
+    });
+
+    testWidgets('22. otra calculadora (otro ramo) no hereda la escala', (
+      tester,
+    ) async {
+      await pumpLocal(tester, key: const ValueKey('ramo-a'));
+      await type(tester, 0, '50');
+      expect(indicatorText(tester), contains('10 – 70'));
+      await pumpLocal(tester, key: const ValueKey('ramo-b'));
+      expect(indicatorText(tester), contains('automática'));
+      expect(text(tester, 0), '');
+      expect(tester.takeException(), isNull);
+    });
+
+    testWidgets('el indicador cambia la escala visible sin cambiar valores', (
+      tester,
+    ) async {
+      await pumpLocal(tester);
+      await type(tester, 0, '4,5');
+      await tester.tap(indicator());
+      await tester.pumpAndSettle();
+      expect(text(tester, 0), '45');
+      expect(indicatorText(tester), contains('10 – 70'));
+      await tester.tap(indicator());
+      await tester.pumpAndSettle();
+      expect(text(tester, 0), '4.5');
+      expect(tester.takeException(), isNull);
+    });
+
+    // ---------------------------------------------------------------
+    // Fase 17: edición inmediata y resultados en 1.0–7.0.
+    // ---------------------------------------------------------------
+
+    List<String> resultTexts(WidgetTester tester, String title) {
+      final card = find
+          .ancestor(of: find.text(title), matching: find.byType(Column))
+          .first;
+      return tester
+          .widgetList<Text>(
+            find.descendant(of: card, matching: find.byType(Text)),
+          )
+          .map((t) => t.data ?? '')
+          .toList();
+    }
+
+    testWidgets('caso 1: borrar dos notas y editar la restante 40 → 4.0 sin '
+        'esperar', (tester) async {
+      await pumpLocal(tester);
+      for (final i in [0, 1, 2]) {
+        await type(tester, i, '40');
+      }
+      expect(indicatorText(tester), contains('10 – 70'));
+      await type(tester, 0, '');
+      await type(tester, 1, '');
+      // Inmediatamente: la única nota que queda decide la escala.
+      await type(tester, 2, '4.0');
+      expect(text(tester, 2), '4.0');
+      expect(indicatorText(tester), contains('1.0 – 7.0'));
+      // Y al revés: 4.0 → 40.
+      await type(tester, 2, '40');
+      expect(text(tester, 2), '40');
+      expect(indicatorText(tester), contains('10 – 70'));
+      // Confirmar otra vez no reconvierte.
+      await tester.tap(score(2));
+      await tester.testTextInput.receiveAction(TextInputAction.done);
+      await tester.pumpAndSettle();
+      expect(text(tester, 2), '40');
+      expect(tester.takeException(), isNull);
+    });
+
+    testWidgets('con otras notas, 4.0 → 40 al confirmar y nunca a medias', (
+      tester,
+    ) async {
+      await pumpLocal(tester);
+      await type(tester, 0, '40');
+      await type(tester, 1, '40');
+      // Escritura paso a paso: el campo no se transforma mientras se escribe.
+      for (final partial in ['4', '4.', '4.0']) {
+        await tester.enterText(score(1), partial);
+        await tester.pump();
+        expect(text(tester, 1), partial);
+      }
+      await tester.testTextInput.receiveAction(TextInputAction.done);
+      await tester.pumpAndSettle();
+      expect(text(tester, 1), '40');
+      // Ediciones consecutivas, con coma y punto.
+      await type(tester, 0, '5,5');
+      await type(tester, 1, '7.0');
+      await type(tester, 2, '4,0');
+      expect(
+        [text(tester, 0), text(tester, 1), text(tester, 2)],
+        ['55', '70', '40'],
+      );
+      expect(indicatorText(tester), contains('10 – 70'));
+      expect(tester.takeException(), isNull);
+    });
+
+    testWidgets('confirmar al perder el foco (tocar otro campo)', (
+      tester,
+    ) async {
+      await pumpLocal(tester);
+      await tester.enterText(score(0), '40');
+      await tester.pump();
+      await tester.tap(score(1));
+      await tester.pumpAndSettle();
+      expect(indicatorText(tester), contains('10 – 70'));
+      await tester.enterText(score(1), '4,5');
+      await tester.pump();
+      await tester.tap(score(0));
+      await tester.pumpAndSettle();
+      expect(text(tester, 1), '45');
+      expect(tester.takeException(), isNull);
+    });
+
+    Future<List<String>> run(
+      WidgetTester tester,
+      List<String> inputs, {
+      String firstWeight = '50',
+      String title = 'PROMEDIO CALCULADO',
+    }) async {
+      await pumpLocal(tester, key: UniqueKey());
+      await setWeight(tester, 0, firstWeight); // la fila 5 absorbe el resto
+      await type(tester, 0, inputs[0]);
+      if (inputs.length > 1) await type(tester, 4, inputs[1]);
+      await calculate(tester);
+      expect(find.text(title), findsOneWidget);
+      return resultTexts(tester, title);
+    }
+
+    testWidgets('resultados en 1.0–7.0 (tabla de ejemplos)', (tester) async {
+      const cases = {
+        ('40', '40'): '4.0',
+        ('40', '50'): '4.5',
+        ('40', '60'): '5.0',
+        ('4.0', '5.0'): '4.5',
+        ('1.0', '7.0'): '4.0',
+        ('30', '50'): '4.0',
+        ('55', '65'): '6.0',
+        ('4,0', '50'): '4.5', // mezcla de escalas
+        ('10', '70'): '4.0', // extremos válidos
+        ('70', '7'): '7.0',
+      };
+      for (final e in cases.entries) {
+        final texts = await run(tester, [e.key.$1, e.key.$2]);
+        expect(texts, contains(e.value), reason: '${e.key}');
+        // Nunca un resultado en 10–70.
+        final asTen = e.value.replaceAll('.', '');
+        expect(texts, isNot(contains(asTen)), reason: '${e.key}');
+      }
+      expect(tester.takeException(), isNull);
+    });
+
+    testWidgets('promedio ponderado con ambas escalas en 1.0–7.0', (
+      tester,
+    ) async {
+      // 0.3 × 4.0 + 0.7 × 6.5 = 5.75 → 5.8 (half-up)
+      final texts = await run(tester, ['40', '6,5'], firstWeight: '30');
+      expect(texts, contains('5.8'));
+      expect(texts, isNot(contains('58')));
+      expect(tester.takeException(), isNull);
+    });
+
+    testWidgets('nota necesaria en 1.0–7.0 (relleno en la escala de campos)', (
+      tester,
+    ) async {
+      // 30 al 50 %, meta 4.0: falta un 5.0 en el 50 % pendiente.
+      final texts = await run(tester, [
+        '30',
+      ], title: 'NOTA NECESARIA PARA ALCANZAR TU META');
+      expect(texts, contains('5.0'));
+      expect(texts, isNot(contains('50')));
+      // La meta (entrada) y el relleno (campo) siguen la escala de campos.
+      expect(text(tester, 4), '50');
       expect(tester.takeException(), isNull);
     });
   });
