@@ -5,6 +5,8 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import 'package:taller_integracion_front/core/database/app_database_manager.dart';
+import 'package:taller_integracion_front/core/database/local_notes_repository.dart';
 import 'package:taller_integracion_front/core/services/session_manager.dart';
 import 'package:taller_integracion_front/features/notes/attachment_content.dart';
 
@@ -24,6 +26,7 @@ void main() {
 
   tearDown(() async {
     await SessionManager.clear();
+    await AppDatabaseManager.instance.resetForTesting();
   });
 
   test('descarga el PDF por el endpoint autenticado con Bearer', () async {
@@ -79,6 +82,36 @@ void main() {
             ),
       ),
     );
+  });
+
+  test('si el endpoint falla usa la copia local de la cuenta', () async {
+    final token =
+        'e30.${base64Url.encode(utf8.encode(jsonEncode({'user_id': 'reader', 'exp': 9999999999}))).replaceAll('=', '')}.test';
+    await SessionManager.saveSession(token, {'id': 'reader'});
+    final manager = AppDatabaseManager.instance;
+    await manager.resetForTesting();
+    final db = await manager.acquire();
+    await LocalNotesRepository(db).savePendingAttachment(
+      placeholder: 'attachment:$attachmentId',
+      noteId: noteId,
+      ownerId: 'reader',
+      fileName: 'guia.pdf',
+      mime: 'application/pdf',
+      bytes: pdfBytes,
+    );
+    manager.release();
+
+    final client = MockClient((_) async => http.Response('private error', 404));
+    addTearDown(client.close);
+    final content = await fetchAttachmentContent(
+      baseUrl: 'https://sigma.test/api-notes',
+      noteId: noteId,
+      attachmentId: attachmentId,
+      fileName: 'guia.pdf',
+      client: client,
+    );
+    expect(content.bytes, pdfBytes);
+    expect(content.mimeType, 'application/pdf');
   });
 
   test('UUID inválido se rechaza sin hacer peticiones', () async {

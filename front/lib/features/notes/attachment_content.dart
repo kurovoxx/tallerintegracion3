@@ -2,6 +2,9 @@ import 'dart:typed_data';
 
 import 'package:http/http.dart' as http;
 
+import '../../core/database/app_database.dart';
+import '../../core/database/app_database_manager.dart';
+import '../../core/database/local_notes_repository.dart';
 import '../../core/services/authed_client.dart';
 import '../../core/services/session_manager.dart';
 
@@ -41,6 +44,36 @@ const int maxAttachmentBytes = 10 * 1024 * 1024;
 final RegExp _uuidPattern = RegExp(
   r'^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$',
 );
+
+/// Recupera los bytes guardados por «Guardar copia local» para la cuenta
+/// activa. La caché comparte la base local de notas en desktop y Web.
+Future<AttachmentContent?> loadCachedAttachmentContent({
+  required String noteId,
+  required String attachmentId,
+}) async {
+  final ownerId = SessionManager.currentUserId;
+  if (ownerId == null || ownerId.isEmpty) return null;
+  AppDatabase? db;
+  try {
+    db = await AppDatabaseManager.instance.acquire();
+    final cached = await LocalNotesRepository(db).cachedAttachment(
+      noteId: noteId,
+      attachmentId: attachmentId,
+      ownerId: ownerId,
+    );
+    if (cached == null || cached.bytes.isEmpty) return null;
+    return AttachmentContent(
+      bytes: cached.bytes,
+      mimeType: cached.mime,
+      fileName: safeAttachmentFileName(cached.fileName, mimeType: cached.mime),
+    );
+  } catch (_) {
+    // Un fallo de caché no debe impedir la lectura remota normal.
+    return null;
+  } finally {
+    if (db != null) AppDatabaseManager.instance.release();
+  }
+}
 
 /// URL del endpoint autenticado de contenido de adjuntos.
 ///
@@ -106,6 +139,10 @@ Future<AttachmentContent> fetchAttachmentContent({
     noteId: note,
     attachmentId: attachment,
   );
+  final cached = await loadCachedAttachmentContent(
+    noteId: note,
+    attachmentId: attachment,
+  );
   final httpClient = client ?? http.Client();
   try {
     final response = await AuthedHttp.run(() async {
@@ -146,8 +183,10 @@ Future<AttachmentContent> fetchAttachmentContent({
       fileName: safeAttachmentFileName(fileName, mimeType: mime),
     );
   } on AttachmentContentException {
+    if (cached != null) return cached;
     rethrow;
   } catch (_) {
+    if (cached != null) return cached;
     throw const AttachmentContentException(
       'No se pudo descargar el adjunto. Inténtalo de nuevo.',
     );

@@ -1,3 +1,5 @@
+import '../../core/database/app_database.dart';
+
 /// Los enlaces de Drive abren un visor HTML, no contienen bytes de imagen.
 bool isDriveViewerUrl(String url) {
   final uri = Uri.tryParse(url);
@@ -45,6 +47,76 @@ List<Map<String, dynamic>> attachmentResources(
         };
       })
       .toList();
+}
+
+/// Recursos de adjuntos recuperados de la copia local. Mantiene el mismo
+/// contrato que [attachmentResources] para que las tarjetas, el visor y la
+/// imagen autenticada usen la caché cuando Drive ya no responde.
+///
+/// Incluye placeholders `attachment-pending://` con sus bytes: así una nota
+/// creada justo antes de desconectar se ve aunque la subida aún no haya
+/// terminado. Si una fila pendiente ya tiene `uploaded_id`, se presenta como
+/// el adjunto remoto para no duplicar la tarjeta.
+List<Map<String, dynamic>> cachedAttachmentResources(
+  String noteId,
+  Iterable<PendingNoteAttachment> attachments,
+) {
+  final out = <Map<String, dynamic>>[];
+  final seenRemote = <String>{};
+  final seenPending = <String>{};
+  for (final a in attachments) {
+    final uploadedId = a.uploadedId?.trim() ?? '';
+    final remoteId = uploadedId.isNotEmpty
+        ? uploadedId
+        : attachmentIdFromUrl(a.placeholder);
+    final mime = a.mime.toLowerCase();
+    final type = mime.startsWith('image/')
+        ? 'image'
+        : (mime == 'application/pdf' ? 'pdf' : 'doc');
+    if (remoteId.isNotEmpty) {
+      if (!seenRemote.add(remoteId)) continue;
+      out.add(<String, dynamic>{
+        'type': type,
+        'name': a.fileName,
+        'url': 'attachment:$remoteId',
+        'size': type == 'pdf' ? 'PDF' : 'Adjunto',
+        'note_id': noteId,
+        'attachment_id': remoteId,
+        'external_file_id': null,
+        'local_bytes': a.bytes,
+        'mime': a.mime,
+      });
+      continue;
+    }
+    if (!a.placeholder.startsWith('attachment-pending://')) continue;
+    if (!seenPending.add(a.placeholder)) continue;
+    out.add(<String, dynamic>{
+      'type': type,
+      'name': a.fileName,
+      'url': a.placeholder,
+      'size': type == 'pdf' ? 'PDF' : 'Adjunto',
+      'note_id': noteId,
+      'attachment_id': null,
+      'external_file_id': null,
+      'local_bytes': a.bytes,
+      'mime': a.mime,
+    });
+  }
+  return out;
+}
+
+final RegExp _attachmentUuidPattern = RegExp(
+  r'attachment:([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12})',
+);
+
+/// UUIDs referenciados por el Markdown mediante `attachment:<uuid>`.
+/// Se usa al descargar la copia local para verificar que cada referencia tiene
+/// su binario mapeado; los enlaces legacy de Drive no entran aquí.
+Set<String> attachmentIdsInMarkdown(String content) {
+  return {
+    for (final match in _attachmentUuidPattern.allMatches(content))
+      match.group(1)!.toLowerCase(),
+  };
 }
 
 /// Extrae el UUID real de una referencia `attachment:<uuid>`.

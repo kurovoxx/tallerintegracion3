@@ -26,6 +26,7 @@ import '../../core/widgets/neobrutalism.dart';
 import '../../core/widgets/university_combobox.dart';
 import '../auth/account_deletion_dialog.dart';
 import '../auth/google_drive_service.dart';
+import '../notes/attachment_resources.dart';
 import '../notes/notes_api.dart';
 import 'academic_api.dart';
 import 'evaluation_reminder_settings.dart';
@@ -621,51 +622,57 @@ class _ProfileScreenState extends State<ProfileScreen> {
     }
     final revision = SessionManager.revision.value;
     final messenger = ScaffoldMessenger.of(context);
-    final choice = await showDialog<String>(
+    final choice = await showNeobrutalistDialog<String>(
       context: context,
-      builder: (ctx) => AlertDialog(
-        title: const Text('Desconectar Google Drive'),
+      dialog: NeobrutalistDialog(
+        title: 'Desconectar Google Drive',
         content: const Text(
           'Puedes guardar una copia local de tus apuntes y adjuntos antes de desconectar. '
           'Esa copia se conservará en este dispositivo y se sincronizará al conectar Drive nuevamente.',
         ),
         actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(ctx, 'cancel'),
-            child: const Text('CANCELAR'),
+          NeobrutalistButton(
+            label: 'CANCELAR',
+            variant: NeobrutalistButtonVariant.secondary,
+            onPressed: () => Navigator.pop(context, 'cancel'),
           ),
-          TextButton(
-            onPressed: () => Navigator.pop(ctx, 'disconnect'),
-            child: const Text('DESCONECTAR'),
+          NeobrutalistButton(
+            label: 'DESCONECTAR',
+            variant: NeobrutalistButtonVariant.secondary,
+            onPressed: () => Navigator.pop(context, 'disconnect'),
           ),
-          TextButton(
-            onPressed: () => Navigator.pop(ctx, 'delete_all'),
-            child: const Text('BORRAR TODOS LOS APUNTES'),
+          NeobrutalistButton(
+            label: 'BORRAR TODOS LOS APUNTES',
+            variant: NeobrutalistButtonVariant.danger,
+            onPressed: () => Navigator.pop(context, 'delete_all'),
           ),
-          FilledButton(
-            onPressed: () => Navigator.pop(ctx, 'backup'),
-            child: const Text('GUARDAR COPIA LOCAL Y DESCONECTAR'),
+          NeobrutalistButton(
+            label: 'GUARDAR COPIA LOCAL Y DESCONECTAR',
+            variant: NeobrutalistButtonVariant.accent,
+            onPressed: () => Navigator.pop(context, 'backup'),
           ),
         ],
       ),
     );
     if (!mounted || choice == null || choice == 'cancel') return;
     if (choice == 'delete_all') {
-      final confirmedDelete = await showDialog<bool>(
+      final confirmedDelete = await showNeobrutalistDialog<bool>(
         context: context,
-        builder: (ctx) => AlertDialog(
-          title: const Text('¿Estás seguro?'),
+        dialog: NeobrutalistDialog(
+          title: '¿Estás seguro?',
           content: const Text(
             'Esto también eliminará los apuntes de los grupos en los que los hayas compartido.',
           ),
           actions: [
-            TextButton(
-              onPressed: () => Navigator.pop(ctx, false),
-              child: const Text('CANCELAR'),
+            NeobrutalistButton(
+              label: 'CANCELAR',
+              variant: NeobrutalistButtonVariant.secondary,
+              onPressed: () => Navigator.pop(context, false),
             ),
-            FilledButton(
-              onPressed: () => Navigator.pop(ctx, true),
-              child: const Text('ACEPTAR'),
+            NeobrutalistButton(
+              label: 'ACEPTAR',
+              variant: NeobrutalistButtonVariant.danger,
+              onPressed: () => Navigator.pop(context, true),
             ),
           ],
         ),
@@ -705,13 +712,10 @@ class _ProfileScreenState extends State<ProfileScreen> {
         messenger.hideCurrentSnackBar();
         if (!mounted || !_sameSession(revision)) return;
         setState(() => _driveStatus = _DriveStatus.connected);
-        messenger.showSnackBar(
-          SnackBar(
-            content: Text(
-              'No se desconectó Drive: no se pudo completar la copia local ($e).',
-            ),
-          ),
-        );
+        final message = e is OfflineAttachmentQuotaException
+            ? 'No se desconectó Drive: ${e.toString()}'
+            : 'No se desconectó Drive: no se pudo completar la copia local ($e).';
+        messenger.showSnackBar(SnackBar(content: Text(message)));
         return;
       }
     }
@@ -839,12 +843,20 @@ class _ProfileScreenState extends State<ProfileScreen> {
     if (token == null || token.isEmpty || ownerId == null || ownerId.isEmpty) {
       throw StateError('No hay una sesión de usuario activa.');
     }
+    // Un apunte recién creado puede seguir subiendo sus adjuntos: esperar evita
+    // guardar una copia sin el archivo que todavía no llegó al backend.
+    await DriveSyncSignal.waitForPending(ownerId);
+    if (SessionManager.revision.value != sessionRevision) {
+      throw StateError('La sesión cambió.');
+    }
     final db = await AppDatabaseManager.instance.acquire();
     final repo = LocalNotesRepository(db);
     try {
       final cachedNotes = await repo.getAllNotes(ownerId: ownerId);
       final cachedById = {for (final n in cachedNotes) n.id: n};
       final backedUpIds = <String>{};
+      final manifestNotes = <Map<String, dynamic>>[];
+      var attachmentCount = 0;
       var cursor = '';
       var pages = 0;
       do {
@@ -892,8 +904,8 @@ class _ProfileScreenState extends State<ProfileScreen> {
               );
             }
             // Si Drive ya no sirve este archivo (cuenta cambiada o archivo
-            // inaccesible), rescata la copia local. Si el apunte seguía con ID
-            // temporal, promuévelo al UUID remoto cuando el título sea único.
+            // inaccesible), rescata la copia local y también la deja como
+            // snapshot legible en disco.
             var cached = cachedById[id];
             if (cached == null) {
               final title = (summary['title']?.toString() ?? '').trim();
@@ -926,20 +938,62 @@ class _ProfileScreenState extends State<ProfileScreen> {
                 );
               }
             }
+            final title = summary['title'] as String? ?? cached.title;
+            final visibility =
+                summary['visibility'] as String? ?? cached.visibility;
+            final version =
+                (summary['version'] as num?)?.toInt() ?? cached.version;
             await repo.upsertNote(
               LocalNote(
                 id: id,
-                version:
-                    (summary['version'] as num?)?.toInt() ?? cached.version,
-                title: summary['title'] as String? ?? cached.title,
+                version: version,
+                title: title,
                 content: cached.content,
-                visibility:
-                    summary['visibility'] as String? ?? cached.visibility,
+                visibility: visibility,
                 updatedAt: DateTime.now(),
                 ownerUserId: ownerId,
                 needsSync: true,
               ),
             );
+            final manifestAttachments = <Map<String, dynamic>>[];
+            for (final row in await repo.localAttachmentsForNote(
+              noteId: id,
+              ownerId: ownerId,
+            )) {
+              final attachmentId = attachmentIdFromUrl(row.placeholder);
+              final path = await repo.snapshotStore.writeAttachment(
+                ownerId: ownerId,
+                attachmentId: attachmentId.isEmpty
+                    ? row.placeholder
+                    : attachmentId,
+                fileName: row.fileName,
+                mime: row.mime,
+                bytes: row.bytes,
+              );
+              attachmentCount++;
+              manifestAttachments.add({
+                'attachment_id': attachmentId.isEmpty ? null : attachmentId,
+                'placeholder': row.placeholder,
+                'file_name': row.fileName,
+                'mime': row.mime,
+                'file': path,
+              });
+            }
+            final noteFile = await repo.writeSnapshotNote(
+              ownerId: ownerId,
+              noteId: id,
+              content: cached.content,
+            );
+            manifestNotes.add({
+              'id': id,
+              'title': title,
+              'visibility': visibility,
+              'version': version,
+              'updated_at': DateTime.now().toUtc().toIso8601String(),
+              'file': noteFile,
+              'remote': true,
+              'attachments': manifestAttachments,
+            });
             backedUpIds.add(id);
             continue;
           }
@@ -950,27 +1004,33 @@ class _ProfileScreenState extends State<ProfileScreen> {
           if (content == null) {
             throw StateError('El apunte $id no entregó contenido.');
           }
-          await repo.upsertNote(
-            LocalNote(
-              id: id,
-              version: (detail['version'] as num?)?.toInt(),
-              title: detail['title'] as String? ?? 'Sin título',
-              content: content,
-              visibility: detail['visibility'] as String? ?? 'private',
-              updatedAt:
-                  DateTime.tryParse(detail['updated_at']?.toString() ?? '') ??
-                  DateTime.now(),
-              ownerUserId: ownerId,
-              needsSync: true,
-            ),
-          );
-          backedUpIds.add(id);
+          final title = detail['title'] as String? ?? 'Sin título';
+          final visibility = detail['visibility'] as String? ?? 'private';
+          final version = (detail['version'] as num?)?.toInt();
+          final updatedAt =
+              DateTime.tryParse(detail['updated_at']?.toString() ?? '') ??
+              DateTime.now();
+
+          final attachmentsById = <String, Map<String, dynamic>>{};
           for (final raw in (detail['attachments'] as List? ?? const [])) {
             if (raw is! Map) continue;
             final a = Map<String, dynamic>.from(raw);
             final attachmentId =
                 (a['id'] ?? a['attachment_id'])?.toString() ?? '';
             if (attachmentId.isEmpty) continue;
+            attachmentsById[attachmentId] = a;
+          }
+
+          final referencedIds = attachmentIdsInMarkdown(content);
+          final downloadedIds = <String>{};
+          final manifestAttachments = <Map<String, dynamic>>[];
+          for (final entry in attachmentsById.entries) {
+            final attachmentId = entry.key;
+            final a = entry.value;
+            final fileName = a['file_name']?.toString() ?? 'adjunto';
+            final mime =
+                a['file_type']?.toString() ?? 'application/octet-stream';
+            var bytes = Uint8List(0);
             final bytesResponse = await AuthedHttp.run(
               () => http
                   .get(
@@ -983,25 +1043,89 @@ class _ProfileScreenState extends State<ProfileScreen> {
                   )
                   .timeout(const Duration(seconds: 30)),
             );
-            if (bytesResponse.statusCode != 200) {
-              final localBytes = await repo.pendingAttachment(
-                'attachment:$attachmentId',
-                ownerId,
+            if (bytesResponse.statusCode == 200) {
+              bytes = Uint8List.fromList(bytesResponse.bodyBytes);
+            } else {
+              final local = await repo.cachedAttachment(
+                noteId: id,
+                attachmentId: attachmentId,
+                ownerId: ownerId,
               );
-              if (localBytes != null && localBytes.bytes.isNotEmpty) continue;
-              throw StateError(
-                'No se pudo respaldar el adjunto $attachmentId (${bytesResponse.statusCode}) y no hay copia local.',
-              );
+              if (local == null || local.bytes.isEmpty) {
+                throw StateError(
+                  'No se pudo descargar el adjunto $attachmentId '
+                  '(${bytesResponse.statusCode}) y no hay copia local.',
+                );
+              }
+              bytes = local.bytes;
             }
-            await repo.savePendingAttachment(
-              placeholder: 'attachment:$attachmentId',
+            final path = await repo.saveCachedRemoteAttachment(
               noteId: id,
+              attachmentId: attachmentId,
               ownerId: ownerId,
-              fileName: a['file_name']?.toString() ?? 'adjunto',
-              mime: a['file_type']?.toString() ?? 'application/octet-stream',
-              bytes: Uint8List.fromList(bytesResponse.bodyBytes),
+              fileName: fileName,
+              mime: mime,
+              bytes: bytes,
+            );
+            downloadedIds.add(attachmentId);
+            attachmentCount++;
+            manifestAttachments.add({
+              'attachment_id': attachmentId,
+              'file_name': fileName,
+              'mime': mime,
+              'file': path,
+              'referenced': referencedIds.contains(attachmentId.toLowerCase()),
+              if (a['external_file_id'] != null)
+                'external_file_id': a['external_file_id'],
+              if (a['file_url'] != null) 'file_url': a['file_url'],
+            });
+          }
+
+          final missing = referencedIds.difference({
+            for (final id in downloadedIds) id.toLowerCase(),
+          });
+          if (missing.isNotEmpty) {
+            throw StateError(
+              'El apunte $id referencia adjuntos que no llegaron desde Drive: '
+              '${missing.join(', ')}.',
             );
           }
+
+          // El .md es la fuente del contenido; el mapa UUID→archivo se
+          // reconstruye desde las filas guardadas y el manifest.
+          await repo.deleteCachedAttachmentsExcept(
+            noteId: id,
+            ownerId: ownerId,
+            keepAttachmentIds: downloadedIds,
+          );
+          await repo.upsertNote(
+            LocalNote(
+              id: id,
+              version: version,
+              title: title,
+              content: content,
+              visibility: visibility,
+              updatedAt: updatedAt,
+              ownerUserId: ownerId,
+              needsSync: true,
+            ),
+          );
+          final noteFile = await repo.writeSnapshotNote(
+            ownerId: ownerId,
+            noteId: id,
+            content: content,
+          );
+          manifestNotes.add({
+            'id': id,
+            'title': title,
+            'visibility': visibility,
+            'version': version,
+            'updated_at': updatedAt.toUtc().toIso8601String(),
+            'file': noteFile,
+            'remote': true,
+            'attachments': manifestAttachments,
+          });
+          backedUpIds.add(id);
         }
         cursor = body['next_cursor']?.toString() ?? '';
         pages++;
@@ -1011,16 +1135,52 @@ class _ProfileScreenState extends State<ProfileScreen> {
       } while (cursor.isNotEmpty);
 
       // Las notas temporales que nunca llegaron al backend ya están guardadas
-      // en Drift. Márcalas también como pendientes para que la lista las trate
-      // como copias locales editables y las suba al reconectar.
+      // en Drift. También se escriben en el snapshot para no perderlas.
       for (final cached in cachedNotes) {
         if (backedUpIds.contains(cached.id)) continue;
         await repo.upsertNote(cached.copyWith(needsSync: true));
         backedUpIds.add(cached.id);
+        final manifestAttachments = <Map<String, dynamic>>[];
+        for (final row in await repo.localAttachmentsForNote(
+          noteId: cached.id,
+          ownerId: ownerId,
+        )) {
+          final attachmentId = attachmentIdFromUrl(row.placeholder);
+          final path = await repo.snapshotStore.writeAttachment(
+            ownerId: ownerId,
+            attachmentId: attachmentId.isEmpty ? row.placeholder : attachmentId,
+            fileName: row.fileName,
+            mime: row.mime,
+            bytes: row.bytes,
+          );
+          attachmentCount++;
+          manifestAttachments.add({
+            'attachment_id': attachmentId.isEmpty ? null : attachmentId,
+            'placeholder': row.placeholder,
+            'file_name': row.fileName,
+            'mime': row.mime,
+            'file': path,
+          });
+        }
+        final noteFile = await repo.writeSnapshotNote(
+          ownerId: ownerId,
+          noteId: cached.id,
+          content: cached.content,
+        );
+        manifestNotes.add({
+          'id': cached.id,
+          'title': cached.title,
+          'visibility': cached.visibility,
+          'version': cached.version,
+          'updated_at': cached.updatedAt.toUtc().toIso8601String(),
+          'file': noteFile,
+          'remote': false,
+          'attachments': manifestAttachments,
+        });
       }
 
-      // Verifica en Drift que todas las notas remotas procesadas quedaron
-      // realmente persistidas antes de permitir que se desconecte Drive.
+      // Verifica en Drift que todas las notas procesadas quedaron realmente
+      // persistidas antes de permitir que se desconecte Drive.
       final localNotes = await repo.getAllNotes(ownerId: ownerId);
       final localById = {for (final note in localNotes) note.id: note};
       for (final id in backedUpIds) {
@@ -1028,12 +1188,17 @@ class _ProfileScreenState extends State<ProfileScreen> {
           throw StateError('La copia local del apunte $id no se persistió.');
         }
       }
-      var attachmentCount = 0;
-      for (final note in localNotes) {
-        attachmentCount += (await repo.pendingAttachmentsForNote(
-          note.id,
-        )).length;
-      }
+
+      await repo.writeSnapshotManifest(
+        ownerId: ownerId,
+        manifest: {
+          'version': 1,
+          'owner_user_id': ownerId,
+          'generated_at': DateTime.now().toUtc().toIso8601String(),
+          'notes': manifestNotes,
+        },
+      );
+
       return _DriveLocalBackupSummary(
         noteCount: localNotes.length,
         attachmentCount: attachmentCount,

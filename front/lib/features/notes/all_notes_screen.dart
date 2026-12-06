@@ -998,7 +998,9 @@ class AllNotesScreenState extends State<AllNotesScreen> {
   /// No duplica el pipeline de creación: si hay un Future en curso lo espera.
   Future<void> _syncWithDrive() async {
     if (AppDatabaseManager.instance.isClosed) return;
-    await AppDatabaseManager.instance.guard(_syncWithDriveImpl);
+    final future = AppDatabaseManager.instance.guard(_syncWithDriveImpl);
+    DriveSyncSignal.trackPending(_ownerId(), future);
+    await future;
   }
 
   Future<void> _syncWithDriveImpl() async {
@@ -1275,7 +1277,11 @@ class AllNotesScreenState extends State<AllNotesScreen> {
         continue; // Conservar referencia; nunca borrar silenciosamente el adjunto.
       }
       final previousId = stored?.uploadedId;
-      if (previousId != null) {
+      // Un recibo guardado solo evita repetir una subida de un placeholder
+      // temporal dentro del mismo flujo. Para `attachment:<uuid>` se debe
+      // consultar siempre al backend: el recibo no identifica a qué cuenta de
+      // Drive pertenece y podría dejar el adjunto apuntando al Drive anterior.
+      if (previousId != null && preservedAttachmentId == null) {
         content = content.replaceAll('($url)', '(attachment:$previousId)');
         uploadedIds.add(previousId);
         continue;
@@ -1288,7 +1294,9 @@ class AllNotesScreenState extends State<AllNotesScreen> {
         attachmentId: preservedAttachmentId,
       );
       if (result.ok && result.attachmentId != null) {
-        await _repo?.recordAttachmentUpload(url, result.attachmentId!);
+        if (preservedAttachmentId == null) {
+          await _repo?.recordAttachmentUpload(url, result.attachmentId!);
+        }
         _pendingAttachmentFiles.remove(url);
         if (preservedAttachmentId == null) {
           content = content.replaceAll(
@@ -3032,6 +3040,8 @@ class AllNotesScreenState extends State<AllNotesScreen> {
           onClone: () => _cloneFlow(opened),
           pendingSyncOf: _pendingSyncFor,
           refreshNote: _currentNoteById,
+          repo: _repo,
+          ownerId: _ownerId(),
           onReopenWith: (fresh) {
             Navigator.of(context).pop();
             unawaited(_openNoteViewer(fresh));
@@ -3291,6 +3301,7 @@ class AllNotesScreenState extends State<AllNotesScreen> {
             ),
           );
           _pendingNoteSyncs[tempId] = syncFuture;
+          DriveSyncSignal.trackPending(_ownerId(), syncFuture);
           unawaited(syncFuture);
         },
       ),
@@ -4807,6 +4818,8 @@ class _NoteDetailSheet extends StatefulWidget {
   final Future<void>? Function(String noteId)? pendingSyncOf;
   final Future<LocalNote?> Function(String noteId)? refreshNote;
   final void Function(LocalNote fresh)? onReopenWith;
+  final LocalNotesRepository? repo;
+  final String? ownerId;
 
   const _NoteDetailSheet({
     required this.scrollController,
@@ -4828,6 +4841,8 @@ class _NoteDetailSheet extends StatefulWidget {
     this.pendingSyncOf,
     this.refreshNote,
     this.onReopenWith,
+    this.repo,
+    this.ownerId,
   });
 
   @override
@@ -4956,6 +4971,23 @@ class _NoteDetailSheetState extends State<_NoteDetailSheet> {
     return 'No se pudo cargar la versión del servidor. Se muestra la copia local.';
   }
 
+  /// Adjuntos que «Guardar copia local» dejó en la base para esta nota. Se
+  /// usan como fuente cuando el detalle remoto ya no puede responder.
+  Future<List<Map<String, dynamic>>> _cachedAttachmentResources() async {
+    final repo = widget.repo;
+    final ownerId = widget.ownerId;
+    if (repo == null || ownerId == null || ownerId.isEmpty) return const [];
+    try {
+      final cached = await repo.localAttachmentsForNote(
+        noteId: widget.note.id,
+        ownerId: ownerId,
+      );
+      return cachedAttachmentResources(widget.note.id, cached);
+    } catch (_) {
+      return const [];
+    }
+  }
+
   Future<void> _loadRemote() async {
     final local = await widget.refreshNote?.call(widget.note.id);
     if (!mounted) return;
@@ -4966,6 +4998,11 @@ class _NoteDetailSheetState extends State<_NoteDetailSheet> {
         _content = local.content;
         _visibility = local.visibility;
       });
+    }
+    final cachedAttachments = await _cachedAttachmentResources();
+    if (!mounted) return;
+    if (cachedAttachments.isNotEmpty) {
+      setState(() => _attachments = cachedAttachments);
     }
     final res = await widget.onFetchRemote();
     if (!mounted) return;
@@ -4982,7 +5019,7 @@ class _NoteDetailSheetState extends State<_NoteDetailSheet> {
         final rt = d['title'];
         if (rt is String && rt.isNotEmpty) _title = rt;
       } else if (res.status == -1) {
-        // Offline: se mantiene el contenido local como fallback.
+        // Offline: se mantiene el contenido y los adjuntos locales.
       } else {
         _remoteNoteUnavailable =
             res.code == 'note_unavailable' ||
@@ -7566,6 +7603,16 @@ Widget _buildResourceImage({
   Widget Function(BuildContext, Widget, ImageChunkEvent?)? loadingBuilder,
   String debugLabel = 'ATTACHMENT',
 }) {
+  // Copia local explícita (backup o adjunto pendiente): se pinta sin red.
+  final localBytes = resource?['local_bytes'];
+  if (localBytes is Uint8List && localBytes.isNotEmpty) {
+    return Image.memory(
+      localBytes,
+      fit: fit,
+      gaplessPlayback: true,
+      errorBuilder: (_, _, _) => fallback(),
+    );
+  }
   // Adjunto en memoria de una nota local aún sin subir: se pinta el binario
   // local (no se dispara el endpoint ni el error de "IMAGEN NO DISPONIBLE").
   final pending = _pendingAttachmentFiles[url.trim()];
@@ -8055,11 +8102,33 @@ class _ResourceViewerDialogState extends State<_ResourceViewerDialog> {
   /// Un adjunto real siempre se sirve por el endpoint autenticado, aunque su
   /// `file_url` sea un enlace de Drive (mock o real). Así el visor no depende
   /// de que el archivo del autor siga compartido ni de que Drive exista.
-  bool get _hasAttachment => _noteId != null && _attachmentId != null;
+  /// Si la copia local trae bytes (backup o subida pendiente), se usan directo.
+  bool get _hasLocalBytes {
+    final bytes = resource['local_bytes'];
+    return bytes is Uint8List && bytes.isNotEmpty;
+  }
+
+  bool get _hasAttachment =>
+      _hasLocalBytes || (_noteId != null && _attachmentId != null);
 
   Future<AttachmentContent> _loadContent() async {
     final cached = _content;
     if (cached != null) return cached;
+    if (_hasLocalBytes) {
+      final bytes = resource['local_bytes'] as Uint8List;
+      final mime = (resource['mime'] as String?)?.trim() ?? '';
+      final mimeType = mime.isEmpty ? 'application/octet-stream' : mime;
+      final content = AttachmentContent(
+        bytes: bytes,
+        mimeType: mimeType,
+        fileName: safeAttachmentFileName(
+          (resource['name'] as String?) ?? 'adjunto',
+          mimeType: mimeType,
+        ),
+      );
+      if (mounted) setState(() => _content = content);
+      return content;
+    }
     final content = await fetchAttachmentContent(
       baseUrl: notesBaseUrl,
       noteId: _noteId!,
