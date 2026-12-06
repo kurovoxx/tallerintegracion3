@@ -71,6 +71,15 @@ class _GradeItem {
   /// Nombre backend preservado al hidratar (para guardar sin renombrar).
   String? backendName;
 
+  /// ID de la nota en Academic (null = fila nueva o simulador local). Al
+  /// guardar, las filas con ID actualizan ese mismo registro (conserva su
+  /// fecha programada y sus recordatorios).
+  String? backendId;
+
+  /// Estado guardado en Academic (pending/graded/excused/missing). Sin nota,
+  /// se conserva al guardar en vez de forzarlo a pending.
+  String? backendStatus;
+
   bool get isSubdivided => children.isNotEmpty;
 
   void dispose() {
@@ -108,7 +117,12 @@ class GradeCalculatorScreen extends StatefulWidget {
     this.initialCourse,
     this.embedded = false,
     this.onSaved,
+    this.dataVersion = 0,
+    this.academicApi,
   });
+
+  /// Cliente de Academic inyectable (pruebas). Sin él se crea uno propio.
+  final AcademicApi? academicApi;
 
   /// Materia de la ventana que se usa para hidratar las notas.
   /// Vacío = simulador local sin curso asociado.
@@ -121,6 +135,12 @@ class GradeCalculatorScreen extends StatefulWidget {
   /// Se invoca tras un guardado backend exitoso (sin fallos parciales)
   /// para que el padre recargue IDs vivos (rename sobre IDs nuevos).
   final VoidCallback? onSaved;
+
+  /// El padre lo incrementa cuando las notas del ramo cambian fuera de la
+  /// calculadora (p. ej. una evaluación creada o reprogramada desde el
+  /// calendario del curso). Si no hay ediciones sin guardar, la calculadora
+  /// se recarga para mostrar la misma información que el calendario.
+  final int dataVersion;
 
   @override
   State<GradeCalculatorScreen> createState() => _GradeCalculatorScreenState();
@@ -156,7 +176,7 @@ class _GradeCalculatorScreenState extends State<GradeCalculatorScreen> {
   // Backend Academic: con sesión se hidratan las notas (GET anidados +
   // average) y se persiste el árbol (fan-out de hijas); sin sesión rige
   // el estado local.
-  final AcademicApi _academicApi = AcademicApi();
+  late final AcademicApi _academicApi = widget.academicApi ?? AcademicApi();
   bool _backendMode = false;
   String? _backendSubjectId;
   double? _backendAverage;
@@ -164,6 +184,14 @@ class _GradeCalculatorScreenState extends State<GradeCalculatorScreen> {
   String? _backendError;
   bool _isSavingBackend = false;
   bool _isReloading = false;
+
+  /// IDs (tops y subnotas) que se cargaron de Academic: lo que la
+  /// calculadora conoce y puede actualizar o eliminar al guardar.
+  Set<String> _knownIds = {};
+
+  /// Firma de las filas tal como se cargaron, para saber si hay ediciones
+  /// sin guardar antes de recargar por un cambio externo.
+  String? _loadedSignature;
 
   @override
   void initState() {
@@ -174,12 +202,65 @@ class _GradeCalculatorScreenState extends State<GradeCalculatorScreen> {
   }
 
   @override
+  void didUpdateWidget(covariant GradeCalculatorScreen oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (widget.dataVersion != oldWidget.dataVersion &&
+        _backendMode &&
+        !_isSavingBackend &&
+        !_hasUnsavedChanges) {
+      _loadFromBackend();
+    }
+  }
+
+  bool get _hasUnsavedChanges =>
+      _loadedSignature != null && _signature() != _loadedSignature;
+
+  /// Firma compacta de lo que se guardaría (IDs, notas y pesos).
+  String _signature() {
+    if (_finalExamMode) return 'final-exam-mode';
+    return _normalDrafts()
+        .map(
+          (d) =>
+              '${d.id}:${d.score}:${d.weight}:${d.status}'
+              '[${d.children.map((c) => '${c.id}:${c.score}:${c.weight}:${c.status}').join(',')}]',
+        )
+        .join('|');
+  }
+
+  /// Reemplaza las filas por las notas de Academic y recuerda sus IDs.
+  void _hydrate(
+    List<AcademicGradeNode> nodes,
+    String subjectId,
+    AcademicAverage? average,
+  ) {
+    _resetResult();
+    _disposeNormalGrades();
+    _normalGrades = nodes.map((n) {
+      final item = _itemFromGrade(n.grade, 'backend-${n.grade.id}');
+      item.children = n.children
+          .map((c) => _itemFromGrade(c, 'backend-${c.id}'))
+          .toList();
+      return item;
+    }).toList();
+    if (_normalGrades.isEmpty) _initializeNormalGrades();
+    _knownIds = {
+      for (final n in nodes) ...[n.grade.id, for (final c in n.children) c.id],
+    };
+    _backendMode = true;
+    _backendSubjectId = subjectId;
+    _backendAverage = average?.average;
+    _backendAverageStatus = average?.status;
+    _backendError = null;
+    _loadedSignature = _signature();
+  }
+
+  @override
   void dispose() {
     _targetController.dispose();
     _disposeNormalGrades();
     _finalGrade?.dispose();
     _exam?.dispose();
-    _academicApi.dispose();
+    if (widget.academicApi == null) _academicApi.dispose();
     super.dispose();
   }
 
@@ -280,7 +361,10 @@ class _GradeCalculatorScreenState extends State<GradeCalculatorScreen> {
   }
 
   _GradeItem _itemFromGrade(AcademicGrade g, String id) {
-    final item = _GradeItem(id: id)..backendName = g.name;
+    final item = _GradeItem(id: id)
+      ..backendName = g.name
+      ..backendId = g.id
+      ..backendStatus = g.status;
     final ui = gradeRawToUi(g.score);
     if (ui != null) item.scoreController.text = _formatScore(ui);
     item.weightController.text = _formatWeight(fractionToPercent(g.weight));
@@ -380,23 +464,7 @@ class _GradeCalculatorScreenState extends State<GradeCalculatorScreen> {
       }
       final subjectId = match.id;
       final average = avg;
-      setState(() {
-        _resetResult();
-        _disposeNormalGrades();
-        _normalGrades = nodes.map((n) {
-          final item = _itemFromGrade(n.grade, 'backend-${n.grade.id}');
-          item.children = n.children
-              .map((c) => _itemFromGrade(c, 'backend-${c.id}'))
-              .toList();
-          return item;
-        }).toList();
-        if (_normalGrades.isEmpty) _initializeNormalGrades();
-        _backendMode = true;
-        _backendSubjectId = subjectId;
-        _backendAverage = average?.average;
-        _backendAverageStatus = average?.status;
-        _backendError = null;
-      });
+      setState(() => _hydrate(nodes, subjectId, average));
       // Mismo path post-guardado: recarga lista + promedio en el padre para
       // no desincronizar (recarga fresca, sin duplicados ni IDs viejos).
       final cb = widget.onSaved;
@@ -410,27 +478,23 @@ class _GradeCalculatorScreenState extends State<GradeCalculatorScreen> {
       );
       return;
     }
-    setState(() {
-      _resetResult();
-      _disposeNormalGrades();
-      _normalGrades = nodes.map((n) {
-        final item = _itemFromGrade(n.grade, 'backend-${n.grade.id}');
-        item.children = n.children
-            .map((c) => _itemFromGrade(c, 'backend-${c.id}'))
-            .toList();
-        return item;
-      }).toList();
-      if (_normalGrades.isEmpty) _initializeNormalGrades();
-      _backendMode = true;
-      _backendSubjectId = match!.id;
-      _backendAverage = avg?.average;
-      _backendAverageStatus = avg?.status;
-      _backendError = null;
-    });
+    final subjectId = match.id;
+    setState(() => _hydrate(nodes, subjectId, avg));
+  }
+
+  /// Estado al guardar: con nota es graded; sin nota se conserva el estado
+  /// guardado (pending/excused/missing) y una fila nueva queda pending.
+  String _statusFor(_GradeItem item, int? score) {
+    if (score != null) return 'graded';
+    final saved = item.backendStatus;
+    if (saved == 'excused' || saved == 'missing') return saved!;
+    return 'pending';
   }
 
   /// Estado local -> borradores (pesos %→fracción, notas UI→10–70).
-  /// Omite filas totalmente vacías (sin nota, sin peso y sin hijas).
+  /// Omite filas nuevas totalmente vacías (sin nota, sin peso y sin hijas);
+  /// una fila que ya existe en Academic nunca se omite (sería borrarla sin
+  /// que el usuario la quitara).
   List<GradeDraft> _normalDrafts() {
     final out = <GradeDraft>[];
     for (var i = 0; i < _normalGrades.length; i++) {
@@ -442,23 +506,30 @@ class _GradeCalculatorScreenState extends State<GradeCalculatorScreen> {
         final ch = item.children[j];
         final cs = gradeUiToRaw(_parseNumber(ch.scoreController.text));
         final cw = percentToFraction(_readWeight(ch)) ?? 0;
-        if (cs == null && cw == 0) continue;
+        if (cs == null && cw == 0 && ch.backendId == null) continue;
         children.add(
           GradeDraft(
+            id: ch.backendId,
             name: ch.backendName ?? 'SUBNOTA ${j + 1}',
             score: cs,
             weight: cw,
-            status: cs != null ? 'graded' : 'pending',
+            status: _statusFor(ch, cs),
           ),
         );
       }
-      if (score == null && weight == 0 && children.isEmpty) continue;
+      if (score == null &&
+          weight == 0 &&
+          children.isEmpty &&
+          item.backendId == null) {
+        continue;
+      }
       out.add(
         GradeDraft(
+          id: item.backendId,
           name: item.backendName ?? 'NOTA ${i + 1}',
           score: score,
           weight: weight,
-          status: score != null ? 'graded' : 'pending',
+          status: _statusFor(item, score),
           children: children,
         ),
       );
@@ -466,11 +537,58 @@ class _GradeCalculatorScreenState extends State<GradeCalculatorScreen> {
     return out;
   }
 
-  /// Persiste el árbol (borra y recrea con fan-out de hijas). Reintentable
-  /// sin duplicar.
+  /// Ponderación total (en %) de un grupo de filas.
+  double _sumWeights(Iterable<_GradeItem> items) =>
+      items.fold<double>(0, (sum, item) => sum + _readWeight(item));
+
+  /// Error de ponderaciones que impide guardar: ningún grupo (notas del
+  /// ramo o subnotas de una nota) puede superar el 100 %. Un total menor se
+  /// permite: hay ramos con evaluaciones todavía sin definir.
+  String? _weightErrorForSave() {
+    if (_finalExamMode) {
+      final items = [?_finalGrade, ?_exam];
+      if (_sumWeights(items) > 100.5) {
+        return 'Nota final y examen suman más de 100%.';
+      }
+      return null;
+    }
+    final total = _sumWeights(_normalGrades);
+    if (total > 100.5) {
+      return 'Las ponderaciones suman ${_formatWeight(total)}%: no pueden '
+          'superar el 100%.';
+    }
+    for (var i = 0; i < _normalGrades.length; i++) {
+      final item = _normalGrades[i];
+      if (item.children.isEmpty) continue;
+      final sub = _sumWeights(item.children);
+      if (sub > 100.5) {
+        return 'Las subnotas de ${item.backendName ?? 'NOTA ${i + 1}'} '
+            'suman ${_formatWeight(sub)}%: no pueden superar el 100%.';
+      }
+    }
+    return null;
+  }
+
+  void _showSaveSnack(String message) {
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(content: Text(message), backgroundColor: AppColors.border),
+    );
+  }
+
+  /// Guarda en Academic actualizando cada nota por su ID (ver
+  /// [AcademicApi.syncGradeTree]): una evaluación conserva su fecha, su
+  /// estado y su identidad aunque todavía no tenga nota. Después recarga
+  /// para quedar con los IDs reales (evita duplicar al volver a guardar).
   Future<void> _saveToBackend() async {
     final subjectId = _backendSubjectId;
     if (!_backendMode || subjectId == null || _isSavingBackend) return;
+    final weightError = _weightErrorForSave();
+    if (weightError != null) {
+      setState(() => _backendError = weightError);
+      _showSaveSnack('No se guardó: $weightError');
+      return;
+    }
     setState(() {
       _isSavingBackend = true;
       _backendError = null;
@@ -478,70 +596,63 @@ class _GradeCalculatorScreenState extends State<GradeCalculatorScreen> {
     try {
       final List<GradeDraft> tops;
       if (_finalExamMode && _finalGrade != null && _exam != null) {
+        // Cambiar a «nota final + examen» reemplaza las notas del ramo:
+        // es una decisión explícita del usuario al cambiar de modo.
         final fs = gradeUiToRaw(
           _parseNumber(_finalGrade!.scoreController.text),
         );
         final es = gradeUiToRaw(_parseNumber(_exam!.scoreController.text));
         tops = [
           GradeDraft(
+            id: _finalGrade!.backendId,
             name: _finalGrade!.backendName ?? 'Final',
             score: fs,
             weight: (percentToFraction(_readWeight(_finalGrade!)) ?? 0.7),
-            status: fs != null ? 'graded' : 'pending',
+            status: _statusFor(_finalGrade!, fs),
           ),
           GradeDraft(
+            id: _exam!.backendId,
             name: _exam!.backendName ?? 'Examen',
             score: es,
             weight: (percentToFraction(_readWeight(_exam!)) ?? 0.3),
-            status: es != null ? 'graded' : 'pending',
+            status: _statusFor(_exam!, es),
             isFinalExam: true,
           ),
         ];
       } else {
         tops = _normalDrafts();
       }
-      final res = await _academicApi.saveGradeTree(
+      final res = await _academicApi.syncGradeTree(
         subjectId: subjectId,
         tops: tops,
+        knownIds: _knownIds,
       );
-      AcademicAverage? avg;
-      try {
-        avg = await _academicApi.getAverage(subjectId);
-      } catch (_) {
-        avg = null;
+      if (!mounted) return;
+      if (res.conflict) {
+        // Otra pantalla cambió las evaluaciones del ramo: no se pisa nada.
+        await _loadFromBackend();
+        _showSaveSnack(
+          'Las evaluaciones del ramo cambiaron en otra sección. Se '
+          'recargaron: revisa la calculadora y vuelve a guardar.',
+        );
+        return;
       }
-      if (!mounted) return;
-      setState(() {
-        _backendAverage = avg?.average;
-        _backendAverageStatus = avg?.status;
-      });
-      final problems = [
-        ...res.failedTops.entries.map((e) => '${e.key}: ${e.value}'),
-        ...res.failedChildren.entries.map((e) => '${e.key}: ${e.value}'),
-        if (res.deleteError != null) 'borrado: ${res.deleteError}',
-      ];
+      // Recarga: filas nuevas toman su ID y el promedio oficial se actualiza.
+      await _loadFromBackend();
+      final problems = res.failed.entries
+          .map((e) => '${e.key}: ${e.value}')
+          .toList();
       final cb = widget.onSaved;
-      if (problems.isEmpty && cb != null) cb();
-      if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text(
-            problems.isEmpty
-                ? 'Notas guardadas correctamente'
-                : 'Guardado parcial: ${problems.join(' · ')}',
-          ),
-          backgroundColor: AppColors.border,
-        ),
+      if (cb != null) cb();
+      _showSaveSnack(
+        problems.isEmpty
+            ? 'Notas guardadas correctamente'
+            : 'Guardado parcial: ${problems.join(' · ')}',
       );
     } on AcademicApiException catch (e) {
       if (!mounted) return;
       setState(() => _backendError = e.message);
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text('No se pudo guardar: ${e.message}'),
-          backgroundColor: AppColors.border,
-        ),
-      );
+      _showSaveSnack('No se pudo guardar: ${e.message}');
     } finally {
       if (mounted) setState(() => _isSavingBackend = false);
     }

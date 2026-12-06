@@ -22,6 +22,7 @@ import 'subject_name_suggestions.dart';
 /// (10-70, null = pendiente), peso como fracción 0-1.
 class GradeDraft {
   GradeDraft({
+    this.id,
     required this.name,
     this.score,
     required this.weight,
@@ -30,6 +31,9 @@ class GradeDraft {
     this.children = const [],
   });
 
+  /// ID de la nota en Academic si ya existe (null = nota nueva). Con ID,
+  /// [syncGradeTree] actualiza ese mismo registro en vez de recrearlo.
+  final String? id;
   final String name;
   final int? score;
   final double weight;
@@ -58,6 +62,29 @@ class GradeTreeResult {
       failedTops.isNotEmpty ||
       failedChildren.isNotEmpty ||
       deleteError != null;
+}
+
+/// Resultado de [AcademicApi.syncGradeTree].
+class GradeSyncResult {
+  GradeSyncResult({
+    this.conflict = false,
+    this.failed = const {},
+    this.created = 0,
+    this.updated = 0,
+    this.deleted = 0,
+  });
+
+  /// Las notas del ramo cambiaron desde que se cargaron (otra pantalla creó
+  /// o borró una evaluación). No se modificó nada: hay que recargar.
+  final bool conflict;
+
+  /// Operaciones fallidas, por nombre de la nota.
+  final Map<String, String> failed;
+  final int created;
+  final int updated;
+  final int deleted;
+
+  bool get hasFailures => conflict || failed.isNotEmpty;
 }
 
 const _pillanOrigin = 'https://ti3-brojas.dev.censei.cl';
@@ -396,6 +423,59 @@ class AcademicApi {
     ).map(AcademicCalendarEvent.fromJson).toList();
   }
 
+  // GET /notification-settings/me -> 200 {evaluation_email_reminders}.
+  // Preferencia de recordatorios de evaluaciones por correo (5_4_4); sin
+  // preferencia guardada el backend responde true.
+  Future<bool> getEvaluationEmailReminders() async {
+    final res = await AuthedHttp.run(
+      () => _client
+          .get(
+            Uri.parse('$_baseUrl/notification-settings/me'),
+            headers: _headers(),
+          )
+          .timeout(const Duration(seconds: 10)),
+    );
+    if (res.statusCode != 200) {
+      throw _toError(
+        res,
+        'No se pudo cargar tu preferencia de recordatorios.',
+      );
+    }
+    return _readEvaluationEmailReminders(res);
+  }
+
+  // PATCH /notification-settings/me {evaluation_email_reminders} -> 200 con
+  // el estado guardado (5_4_4).
+  Future<bool> setEvaluationEmailReminders(bool enabled) async {
+    final res = await AuthedHttp.run(
+      () => _client
+          .patch(
+            Uri.parse('$_baseUrl/notification-settings/me'),
+            headers: _headers(json: true),
+            body: jsonEncode(<String, dynamic>{
+              'evaluation_email_reminders': enabled,
+            }),
+          )
+          .timeout(const Duration(seconds: 10)),
+    );
+    if (res.statusCode != 200) {
+      throw _toError(
+        res,
+        'No se pudo guardar tu preferencia de recordatorios.',
+      );
+    }
+    return _readEvaluationEmailReminders(res);
+  }
+
+  bool _readEvaluationEmailReminders(http.Response res) {
+    final decoded = jsonDecode(utf8.decode(res.bodyBytes));
+    final value = decoded is Map ? decoded['evaluation_email_reminders'] : null;
+    if (value is! bool) {
+      throw AcademicApiException('Respuesta inesperada del servidor.');
+    }
+    return value;
+  }
+
   // POST /calendar-events -> 201 evento personal creado.
   Future<AcademicCalendarEvent> createCalendarEvent({
     required String title,
@@ -640,6 +720,127 @@ class AcademicApi {
     if (res.statusCode != 204) {
       throw _toError(res, 'No se pudo eliminar la nota.');
     }
+  }
+
+  /// Guarda el árbol de notas de la calculadora actualizando cada nota por
+  /// su ID, sin borrar y recrear:
+  ///  - nota con [GradeDraft.id]: PATCH de nota, ponderación y estado. No se
+  ///    envían nombre ni fecha (scheduled_date), así que la fecha programada
+  ///    y un renombrado hecho en otra pantalla se conservan;
+  ///  - nota sin ID: se crea (top o subnota de su top);
+  ///  - ID de [knownIds] que ya no está en [tops]: el usuario la quitó en la
+  ///    calculadora, se elimina.
+  /// [knownIds] son las notas (tops y subnotas) que la calculadora cargó. Si
+  /// el ramo tiene ahora notas distintas (p. ej. una evaluación creada desde
+  /// el calendario después de cargar), no se toca nada y se devuelve
+  /// `conflict`, para no borrar evaluaciones que la calculadora no conoce.
+  Future<GradeSyncResult> syncGradeTree({
+    required String subjectId,
+    required List<GradeDraft> tops,
+    required Set<String> knownIds,
+  }) async {
+    final current = await listGrades(subjectId);
+    final currentIds = <String>{
+      for (final node in current) ...[
+        node.grade.id,
+        for (final child in node.children) child.id,
+      ],
+    };
+    if (currentIds.length != knownIds.length ||
+        !currentIds.containsAll(knownIds)) {
+      return GradeSyncResult(conflict: true);
+    }
+
+    final failed = <String, String>{};
+    var created = 0, updated = 0, deleted = 0;
+
+    Map<String, dynamic> patchOf(GradeDraft d) => <String, dynamic>{
+      'score': d.score,
+      'weight': d.weight,
+      'status': d.status,
+    };
+
+    // 1. Bajas: notas que la calculadora cargó y el usuario quitó. Al
+    //    borrar un top caen sus subnotas por cascada.
+    final keptIds = <String>{
+      for (final top in tops) ...[
+        ?top.id,
+        for (final child in top.children) ?child.id,
+      ],
+    };
+    final removedTops = <String>{};
+    for (final node in current) {
+      if (!keptIds.contains(node.grade.id)) {
+        try {
+          await deleteGrade(node.grade.id);
+          removedTops.add(node.grade.id);
+          deleted++;
+        } on AcademicApiException catch (e) {
+          failed[node.grade.name] = e.message;
+        }
+      }
+    }
+    for (final node in current) {
+      if (removedTops.contains(node.grade.id)) continue;
+      for (final child in node.children) {
+        if (keptIds.contains(child.id)) continue;
+        try {
+          await deleteGrade(child.id);
+          deleted++;
+        } on AcademicApiException catch (e) {
+          failed['${node.grade.name} › ${child.name}'] = e.message;
+        }
+      }
+    }
+
+    // 2. Altas y cambios, en el orden de la calculadora.
+    for (final top in tops) {
+      String? topId = top.id;
+      try {
+        if (topId != null) {
+          await patchGrade(topId, patchOf(top));
+          updated++;
+        } else {
+          topId = await createGrade(
+            subjectId: subjectId,
+            name: top.name,
+            score: top.score,
+            weight: top.weight,
+            status: top.status,
+            isFinalExam: top.isFinalExam,
+          );
+          created++;
+        }
+      } on AcademicApiException catch (e) {
+        failed[top.name] = e.message;
+        continue;
+      }
+      for (final child in top.children) {
+        try {
+          if (child.id != null) {
+            await patchGrade(child.id!, patchOf(child));
+            updated++;
+          } else {
+            await createGradeChild(
+              parentGradeId: topId,
+              name: child.name,
+              score: child.score,
+              weight: child.weight,
+              status: child.status,
+            );
+            created++;
+          }
+        } on AcademicApiException catch (e) {
+          failed['${top.name} › ${child.name}'] = e.message;
+        }
+      }
+    }
+    return GradeSyncResult(
+      failed: failed,
+      created: created,
+      updated: updated,
+      deleted: deleted,
+    );
   }
 
   /// Guardado completo del árbol: borra las notas actuales y recrea tops
