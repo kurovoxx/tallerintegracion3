@@ -14,7 +14,7 @@ import (
 
 // EvaluationReminderStore es lo que el worker necesita de la BD.
 type EvaluationReminderStore interface {
-	PlanRun(ctx context.Context, sendDate, tomorrow, slot string, now time.Time) (model.ReminderPlan, error)
+	PlanRun(ctx context.Context, sendDate, tomorrow, dayAfter, slot string, now time.Time) (model.ReminderPlan, error)
 	CloseStale(ctx context.Context, today string, now time.Time) (int64, error)
 	ClaimNext(ctx context.Context, now time.Time, lease time.Duration) (*model.ReminderDelivery, error)
 	ListValidItems(ctx context.Context, deliveryID string) ([]model.ReminderItem, error)
@@ -130,12 +130,17 @@ func SantiagoLocation() *time.Location {
 // EvaluationReminderService envía por correo resúmenes de las evaluaciones
 // pendientes (5_4_4), con como máximo dos correos por usuario y día:
 //
-//   - main: primera pasada desde las 09:00 de Chile. Evaluaciones de mañana
-//     y, marcadas como "hoy", las de hoy que aún no se notificaron (p. ej.
-//     agregadas después del corte de ayer).
-//   - extra: primera pasada desde las 20:00. Evaluaciones de mañana
-//     agregadas (o liberadas) después del resumen principal.
+//   - main: primera pasada desde las 09:00 de Chile. Evaluaciones de hoy,
+//     mañana y pasado mañana (ventana de tres días).
+//   - extra: primera pasada desde las 20:00. Evaluaciones de mañana y
+//     pasado mañana que no salieron en el resumen de la mañana (agregadas
+//     o liberadas después de él).
 //   - Desde las 22:00 no se planifica ni se envía nada.
+//
+// Deduplicación diaria: una evaluación aparece como máximo una vez por día
+// de envío (ítems activos por grade_id + scheduled_date + send_date). Al día
+// siguiente puede volver a aparecer, así que una evaluación se recuerda
+// hasta tres días seguidos (pasado mañana, mañana y hoy).
 //
 // Todo el estado vive en Postgres, así que varias réplicas pueden correr el
 // worker a la vez (corridas registradas bajo lock, SKIP LOCKED, lease y
@@ -197,7 +202,11 @@ func (s *EvaluationReminderService) RunOnce(ctx context.Context, now time.Time) 
 	if err != nil {
 		return stats, err
 	}
-	mainRun, err := s.store.PlanRun(ctx, today, tomorrow, model.ReminderSlotMain, now)
+	dayAfter, err := addCivilDays(today, 2)
+	if err != nil {
+		return stats, err
+	}
+	mainRun, err := s.store.PlanRun(ctx, today, tomorrow, dayAfter, model.ReminderSlotMain, now)
 	if err != nil {
 		return stats, err
 	}
@@ -205,7 +214,7 @@ func (s *EvaluationReminderService) RunOnce(ctx context.Context, now time.Time) 
 	// La extra nunca en la misma pasada que la main: si el servicio vuelve
 	// tarde (p. ej. 20:30), primero sale la main y la extra en la siguiente.
 	if !mainRun.Created && local.Hour() >= s.cfg.SecondHour {
-		extraRun, err := s.store.PlanRun(ctx, today, tomorrow, model.ReminderSlotExtra, now)
+		extraRun, err := s.store.PlanRun(ctx, today, tomorrow, dayAfter, model.ReminderSlotExtra, now)
 		if err != nil {
 			return stats, err
 		}

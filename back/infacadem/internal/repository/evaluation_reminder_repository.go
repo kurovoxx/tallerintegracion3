@@ -26,21 +26,25 @@ func NewEvaluationReminderRepository(pool *pgxpool.Pool) *EvaluationReminderRepo
 }
 
 // PlanRun ejecuta, una sola vez, la corrida `slot` del día sendDate
-// (yyyy-MM-dd, hora de Chile). tomorrow es sendDate + 1.
+// (yyyy-MM-dd, hora de Chile). tomorrow es sendDate + 1 y dayAfter es
+// sendDate + 2 (fechas civiles, ver civil_date.go).
 //
-//   - main: evaluaciones de hoy (kind today) y de mañana (kind tomorrow).
-//   - extra: solo evaluaciones de mañana.
+//   - main: evaluaciones de hoy (kind today), mañana (tomorrow) y pasado
+//     mañana (day_after).
+//   - extra: evaluaciones de mañana y pasado mañana (las de hoy agregadas
+//     después de la main no se avisan a las 20:00).
 //
 // En ambos casos: pendientes, sin nota, de usuarios con la preferencia
-// activa, sin un ítem activo para esa misma fecha (nunca se repite una
-// evaluación ya notificada o en curso) y sin otra entrega vigente del
-// usuario en la misma corrida. Una entrega por usuario, con
-// next_attempt_at = now para enviarla en la misma pasada.
+// activa, sin un ítem activo de ESE MISMO DÍA DE ENVÍO para esa evaluación
+// y fecha (deduplicación diaria, migración 009: si salió a las 09:00 no se
+// repite a las 20:00, pero al día siguiente puede volver a aparecer) y sin
+// otra entrega vigente del usuario en la misma corrida. Una entrega por
+// usuario, con next_attempt_at = now para enviarla en la misma pasada.
 //
 // La corrida queda registrada en evaluation_reminder_runs en la misma
 // transacción y bajo pg_advisory_xact_lock: entre réplicas, solo una la
 // ejecuta. Si ya estaba registrada devuelve Created=false sin planificar.
-func (r *EvaluationReminderRepository) PlanRun(ctx context.Context, sendDate, tomorrow, slot string, now time.Time) (model.ReminderPlan, error) {
+func (r *EvaluationReminderRepository) PlanRun(ctx context.Context, sendDate, tomorrow, dayAfter, slot string, now time.Time) (model.ReminderPlan, error) {
 	var plan model.ReminderPlan
 	tx, err := r.pool.BeginTx(ctx, pgx.TxOptions{})
 	if err != nil {
@@ -64,36 +68,39 @@ func (r *EvaluationReminderRepository) PlanRun(ctx context.Context, sendDate, to
 	tag, err := tx.Exec(ctx, `
 		WITH candidates AS (
 			SELECT c.user_id, g.id AS grade_id, g.scheduled_date,
-			       CASE WHEN g.scheduled_date = $1::date THEN 'today' ELSE 'tomorrow' END AS kind
+			       CASE WHEN g.scheduled_date = $1::date THEN 'today'
+			            WHEN g.scheduled_date = $2::date THEN 'tomorrow'
+			            ELSE 'day_after' END AS kind
 			FROM academic.grades g
 			JOIN academic.subjects s ON s.id = g.subject_id
 			JOIN academic.curricula c ON c.id = s.curriculum_id
 			LEFT JOIN academic.notification_settings ns ON ns.user_id = c.user_id
-			WHERE (g.scheduled_date = $2::date
-			       OR ($3::varchar = 'main' AND g.scheduled_date = $1::date))
+			WHERE (g.scheduled_date IN ($2::date, $3::date)
+			       OR ($4::varchar = 'main' AND g.scheduled_date = $1::date))
 			  AND g.status = 'pending'
 			  AND g.score IS NULL
 			  AND COALESCE(ns.evaluation_email_reminders, true)
 			  AND NOT EXISTS (
 				SELECT 1 FROM academic.evaluation_reminder_items i
-				WHERE i.grade_id = g.id AND i.scheduled_date = g.scheduled_date AND i.active
+				WHERE i.grade_id = g.id AND i.scheduled_date = g.scheduled_date
+				  AND i.send_date = $1::date AND i.active
 			  )
 			  AND NOT EXISTS (
 				SELECT 1 FROM academic.evaluation_reminder_deliveries d
-				WHERE d.user_id = c.user_id AND d.send_date = $1::date AND d.slot = $3::varchar
+				WHERE d.user_id = c.user_id AND d.send_date = $1::date AND d.slot = $4::varchar
 				  AND d.status IN ('pending', 'processing', 'sent')
 			  )
 		), deliveries AS (
 			INSERT INTO academic.evaluation_reminder_deliveries (user_id, send_date, slot, next_attempt_at)
-			SELECT DISTINCT user_id, $1::date, $3::varchar, $4::timestamptz FROM candidates
+			SELECT DISTINCT user_id, $1::date, $4::varchar, $5::timestamptz FROM candidates
 			ON CONFLICT DO NOTHING
 			RETURNING id, user_id
 		)
-		INSERT INTO academic.evaluation_reminder_items (delivery_id, grade_id, scheduled_date, kind)
-		SELECT d.id, c.grade_id, c.scheduled_date, c.kind
+		INSERT INTO academic.evaluation_reminder_items (delivery_id, grade_id, scheduled_date, kind, send_date)
+		SELECT d.id, c.grade_id, c.scheduled_date, c.kind, $1::date
 		FROM candidates c
 		JOIN deliveries d ON d.user_id = c.user_id
-		ON CONFLICT DO NOTHING`, sendDate, tomorrow, slot, now.UTC())
+		ON CONFLICT DO NOTHING`, sendDate, tomorrow, dayAfter, slot, now.UTC())
 	if err != nil {
 		return plan, fmt.Errorf("plan run: %w", err)
 	}

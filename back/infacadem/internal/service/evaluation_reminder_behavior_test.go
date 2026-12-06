@@ -268,7 +268,8 @@ func TestReminderBehavior_ResumenPrincipal(t *testing.T) {
 	h.every("2026-12-05 07:00", "2026-12-05 08:55", 5*time.Minute)
 	h.expectMails("ana@example.com", 0, nil, nil)
 	h.at("2026-12-05 09:00")
-	h.expectMails("ana@example.com", 1, []string{"mañana tienes 3 evaluaciones", "Mañana, domingo 6 de diciembre:", "Prueba 1", "Control 2", "Tarea"}, []string{"Pasado mañana", "Hoy"})
+	// Ventana de tres días: la de pasado mañana va en su propia sección.
+	h.expectMails("ana@example.com", 1, []string{"tienes 3 evaluaciones mañana y 1 evaluación pasado mañana", "Mañana, domingo 6 de diciembre:", "Pasado mañana, lunes 7 de diciembre:", "Prueba 1", "Control 2", "Tarea", "Pasado mañana"}, []string{"Hoy"})
 	h.expectMails("beto@example.com", 1, []string{"mañana tienes 1 evaluación", "Certamen"}, nil)
 	h.every("2026-12-05 09:05", "2026-12-05 19:55", 5*time.Minute)
 	h.expectMails("ana@example.com", 1, nil, nil)
@@ -293,9 +294,10 @@ func TestReminderBehavior_ResumenAdicionalAcumula(t *testing.T) {
 	h.expectMails("ana@example.com", 2, []string{"mañana tienes 3 evaluaciones", "Agregada 10:00", "Agregada 13:00", "Agregada 17:00"}, []string{"Temprana"})
 	h.every("2026-12-05 20:05", "2026-12-05 21:55", 5*time.Minute)
 	h.expectMails("ana@example.com", 2, nil, nil)
-	// 13: al día siguiente "Temprana" (ya notificada) no se repite como "hoy".
+	// Deduplicación DIARIA (009): al día siguiente las cuatro vuelven a
+	// aparecer una sola vez, ahora como "hoy", y no se repiten a las 20:00.
 	h.every("2026-12-06 09:00", "2026-12-06 21:55", 30*time.Minute)
-	h.expectMails("ana@example.com", 2, nil, nil)
+	h.expectMails("ana@example.com", 3, []string{"hoy tienes 4 evaluaciones", "Hoy, domingo 6 de diciembre:", "Temprana", "Agregada 10:00", "Agregada 13:00", "Agregada 17:00"}, []string{"Mañana,"})
 }
 
 // 4: 21:59 con la extra ya enviada → pasa a la main del día siguiente como
@@ -314,7 +316,9 @@ func TestReminderBehavior_Agregada2159(t *testing.T) {
 		h.every("2026-12-05 22:00", "2026-12-06 08:55", 5*time.Minute)
 		h.expectMails("ana@example.com", 2, nil, nil)
 		h.at("2026-12-06 09:00")
-		h.expectMails("ana@example.com", 3, []string{"Recordatorio: hoy tienes 1 evaluación", "Hoy, domingo 6 de diciembre:", "A las 21:59"}, []string{"Mañana", "Temprana", "Tarde 15:00"})
+		// La de las 21:59 no salió ayer y sale hoy; las ya avisadas ayer
+		// también vuelven (otro día de envío), todas en la sección Hoy.
+		h.expectMails("ana@example.com", 3, []string{"Recordatorio: hoy tienes 3 evaluaciones", "Hoy, domingo 6 de diciembre:", "A las 21:59", "Temprana", "Tarde 15:00"}, []string{"Mañana,"})
 	})
 	t.Run("extra pendiente", func(t *testing.T) {
 		h := newBehHarness(t)
@@ -341,7 +345,9 @@ func TestReminderBehavior_AgregadaDespuesDelCorte(t *testing.T) {
 			h.every("2026-12-05 "+added, "2026-12-06 08:59", time.Minute)
 			h.expectMails("ana@example.com", 1, nil, nil)
 			h.at("2026-12-06 09:00")
-			h.expectMails("ana@example.com", 2, []string{"Recordatorio: hoy tienes 1 evaluación", "Hoy, domingo 6 de diciembre:", "Agregada " + added}, []string{"Mañana", "Temprana"})
+			// Nada de noche; a las 09:00 la agregada tarde y la ya avisada
+			// ayer (deduplicación diaria) salen como de hoy.
+			h.expectMails("ana@example.com", 2, []string{"Recordatorio: hoy tienes 2 evaluaciones", "Hoy, domingo 6 de diciembre:", "Agregada " + added, "Temprana"}, []string{"Mañana,"})
 		})
 	}
 }
@@ -546,7 +552,8 @@ func TestReminderBehavior_CambiosAntesDelEnvio(t *testing.T) {
 
 // Reglas globales: simulación de dos días con pasadas cada 5 minutos y
 // evaluaciones agregadas a toda hora → nunca más de dos correos por usuario
-// y día, ninguno fuera de [09:00, 22:00) y ninguna evaluación repetida.
+// y día, ninguno fuera de [09:00, 22:00), ninguna evaluación repetida EL
+// MISMO DÍA y ninguna en más de tres días distintos (009).
 func TestReminderBehavior_NuncaMasDeDosCorreosPorDia(t *testing.T) {
 	h := newBehHarness(t)
 	type sentAt struct {
@@ -581,7 +588,8 @@ func TestReminderBehavior_NuncaMasDeDosCorreosPorDia(t *testing.T) {
 		}
 	}
 	perDay := map[string]int{}
-	seen := map[string]int{}
+	seen := map[string]int{} // día + evaluación
+	days := map[string]int{} // evaluación -> días en que apareció
 	for _, s := range log {
 		local := s.at.In(SantiagoLocation())
 		if local.Hour() < 9 || local.Hour() >= 22 {
@@ -590,7 +598,8 @@ func TestReminderBehavior_NuncaMasDeDosCorreosPorDia(t *testing.T) {
 		perDay[local.Format(isoDate)]++
 		for _, line := range strings.Split(s.text, "\n") {
 			if strings.HasPrefix(line, "- ") {
-				seen[line]++
+				seen[local.Format(isoDate)+"|"+line]++
+				days[line]++
 			}
 		}
 	}
@@ -601,7 +610,12 @@ func TestReminderBehavior_NuncaMasDeDosCorreosPorDia(t *testing.T) {
 	}
 	for line, c := range seen {
 		if c > 1 {
-			t.Fatalf("evaluación repetida %d veces: %s", c, line)
+			t.Fatalf("evaluación repetida %d veces el mismo día: %s", c, line)
+		}
+	}
+	for line, c := range days {
+		if c > 3 {
+			t.Fatalf("evaluación en %d días (máximo 3): %s", c, line)
 		}
 	}
 	if perDay["2026-12-05"] != 2 || perDay["2026-12-06"] != 2 {
@@ -609,19 +623,21 @@ func TestReminderBehavior_NuncaMasDeDosCorreosPorDia(t *testing.T) {
 	}
 }
 
-// Cambio de horario de septiembre con la BD real: la evaluación del domingo
-// 6 se recuerda el sábado 5 como "mañana" y la del lunes 7 el domingo 6.
+// Cambio de horario de septiembre con la BD real: el sábado 5 se avisan la
+// del domingo 6 ("mañana") y la del lunes 7 ("pasado mañana"); el domingo 6,
+// tras el salto 00:00 → 01:00, la del domingo como "hoy" y la del lunes como
+// "mañana", con las fechas correctas.
 func TestReminderBehavior_CambioDeHorarioSeptiembre(t *testing.T) {
 	h := newBehHarness(t)
 	h.grade(behUserA, "Domingo", "2026-09-06")
 	h.grade(behUserA, "Lunes", "2026-09-07")
 	h.every("2026-09-05 08:00", "2026-09-05 23:55", 5*time.Minute)
-	h.expectMails("ana@example.com", 1, []string{"Mañana, domingo 6 de septiembre:", "Domingo"}, []string{"Lunes", "Hoy"})
+	h.expectMails("ana@example.com", 1, []string{"Mañana, domingo 6 de septiembre:", "Domingo", "Pasado mañana, lunes 7 de septiembre:", "Lunes"}, []string{"Hoy"})
 	// La noche del cambio (00:00 → 01:00) y la mañana del domingo.
 	for at := utcAt(t, "2026-09-06T03:00:00Z"); at.Before(utcAt(t, "2026-09-07T02:00:00Z")); at = at.Add(5 * time.Minute) {
 		if _, err := h.svc.RunOnce(context.Background(), at); err != nil {
 			t.Fatal(err)
 		}
 	}
-	h.expectMails("ana@example.com", 2, []string{"Mañana, lunes 7 de septiembre:", "Lunes"}, []string{"Domingo", "Hoy"})
+	h.expectMails("ana@example.com", 2, []string{"Hoy, domingo 6 de septiembre:", "Domingo", "Mañana, lunes 7 de septiembre:", "Lunes"}, []string{"Pasado mañana"})
 }

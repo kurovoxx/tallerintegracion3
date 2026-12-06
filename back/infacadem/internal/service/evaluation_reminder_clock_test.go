@@ -243,16 +243,18 @@ func TestReminderClock_NoTomaEntregasDespuesDelCorte(t *testing.T) {
 		t.Fatalf("la otra entrega queda pendiente sin tomarse: %d", pending)
 	}
 	h.at("2026-12-06 09:00")
-	got := 0
+	// La pendiente (la que no se tomó) sale al día siguiente como hoy. La
+	// ya enviada también vuelve como hoy: otro día de envío (009).
+	got := map[string]int{}
 	for _, addr := range []string{"ana@example.com", "beto@example.com"} {
 		for _, msg := range h.mails(addr) {
 			if strings.Contains(msg.Text, "Hoy, domingo 6 de diciembre:") && strings.Contains(msg.Text, "Tarde") {
-				got++
+				got[addr]++
 			}
 		}
 	}
-	if got != 1 {
-		t.Fatalf("la pendiente sale al día siguiente como hoy: %d", got)
+	if got["ana@example.com"] != 1 || got["beto@example.com"] != 1 {
+		t.Fatalf("la pendiente y la ya enviada salen una vez como hoy: %v", got)
 	}
 }
 

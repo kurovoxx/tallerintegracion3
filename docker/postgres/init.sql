@@ -411,12 +411,14 @@ CREATE TABLE IF NOT EXISTS academic.evaluation_reminder_items (
     grade_id uuid NOT NULL REFERENCES academic.grades(id) ON DELETE CASCADE,
     scheduled_date date NOT NULL,
     kind varchar(10) NOT NULL
-        CONSTRAINT evaluation_reminder_items_kind_check CHECK (kind IN ('today', 'tomorrow')),
+        CONSTRAINT evaluation_reminder_items_kind_check CHECK (kind IN ('today', 'tomorrow', 'day_after')),
     active boolean NOT NULL DEFAULT true,
+    -- Día del resumen (send_date de la entrega); deduplicación diaria (009).
+    send_date date NOT NULL,
     PRIMARY KEY (delivery_id, grade_id)
 );
-CREATE UNIQUE INDEX IF NOT EXISTS ux_evaluation_reminder_items_active
-    ON academic.evaluation_reminder_items (grade_id, scheduled_date)
+CREATE UNIQUE INDEX IF NOT EXISTS ux_evaluation_reminder_items_active_day
+    ON academic.evaluation_reminder_items (grade_id, scheduled_date, send_date)
     WHERE active;
 CREATE INDEX IF NOT EXISTS idx_grades_scheduled_date
     ON academic.grades (scheduled_date)

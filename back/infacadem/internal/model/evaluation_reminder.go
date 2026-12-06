@@ -22,6 +22,7 @@ const (
 const (
 	ReminderKindToday    = "today"
 	ReminderKindTomorrow = "tomorrow"
+	ReminderKindDayAfter = "day_after" // pasado mañana (migración 009)
 )
 
 // Motivos (columna reason) de los estados finales distintos de sent.

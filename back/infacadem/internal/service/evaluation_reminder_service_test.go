@@ -15,7 +15,7 @@ import (
 const reminderUser = "11111111-1111-4111-8111-111111111111"
 
 // planCall registra una llamada a PlanRun.
-type planCall struct{ sendDate, tomorrow, slot string }
+type planCall struct{ sendDate, tomorrow, dayAfter, slot string }
 
 // memReminderStore simula la BD: corridas una sola vez por (día, slot),
 // claim por orden de llegada, fencing por attempts en Finish.
@@ -45,11 +45,11 @@ func (m *memReminderStore) add(id, sendDate string, attempts int, items ...model
 	m.items[id] = items
 }
 
-func (m *memReminderStore) PlanRun(_ context.Context, sendDate, tomorrow, slot string, _ time.Time) (model.ReminderPlan, error) {
+func (m *memReminderStore) PlanRun(_ context.Context, sendDate, tomorrow, dayAfter, slot string, _ time.Time) (model.ReminderPlan, error) {
 	if m.planErr != nil {
 		return model.ReminderPlan{}, m.planErr
 	}
-	m.plans = append(m.plans, planCall{sendDate, tomorrow, slot})
+	m.plans = append(m.plans, planCall{sendDate, tomorrow, dayAfter, slot})
 	key := sendDate + "|" + slot
 	if m.runsDone[key] {
 		return model.ReminderPlan{}, nil
@@ -196,12 +196,12 @@ func TestReminder_PlanificaSoloDentroDeLaVentana(t *testing.T) {
 	run("2026-12-04 22:00") // corte: ni siquiera consulta corridas
 	run("2026-12-04 23:50")
 	want := []planCall{
-		{"2026-12-04", "2026-12-05", model.ReminderSlotMain},
-		{"2026-12-04", "2026-12-05", model.ReminderSlotMain},
-		{"2026-12-04", "2026-12-05", model.ReminderSlotMain},
-		{"2026-12-04", "2026-12-05", model.ReminderSlotExtra},
-		{"2026-12-04", "2026-12-05", model.ReminderSlotMain},
-		{"2026-12-04", "2026-12-05", model.ReminderSlotExtra},
+		{"2026-12-04", "2026-12-05", "2026-12-06", model.ReminderSlotMain},
+		{"2026-12-04", "2026-12-05", "2026-12-06", model.ReminderSlotMain},
+		{"2026-12-04", "2026-12-05", "2026-12-06", model.ReminderSlotMain},
+		{"2026-12-04", "2026-12-05", "2026-12-06", model.ReminderSlotExtra},
+		{"2026-12-04", "2026-12-05", "2026-12-06", model.ReminderSlotMain},
+		{"2026-12-04", "2026-12-05", "2026-12-06", model.ReminderSlotExtra},
 	}
 	if len(store.plans) != len(want) {
 		t.Fatalf("llamadas a PlanRun: %v", store.plans)

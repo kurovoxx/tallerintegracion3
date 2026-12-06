@@ -17,21 +17,26 @@ const (
 	sendDay  = "2026-12-05" // día de envío (hoy)
 	nextDay  = "2026-12-06" // mañana
 	laterDay = "2026-12-07"
-	userC    = "33333333-3333-4333-8333-333333333333"
-	userD    = "44444444-4444-4444-8444-444444444444"
+	// Pasado mañana del día de envío (ventana de tres días, migración 009).
+	dayAfterDay = laterDay
+	// Primera fecha fuera de la ventana (hoy + 3).
+	outOfWindowDay = "2026-12-08"
+	userC          = "33333333-3333-4333-8333-333333333333"
+	userD          = "44444444-4444-4444-8444-444444444444"
 )
 
 var t0 = time.Date(2026, 12, 5, 12, 0, 0, 0, time.UTC) // 09:00 en Chile
 
-// reminderTestPool: schema de prueba + migraciones reales 006, 007 y 008.
+// reminderTestPool: schema de prueba + migraciones reales 006 a 009.
 func reminderTestPool(t *testing.T) *pgxpool.Pool {
 	t.Helper()
 	pool := repoTestPool(t)
 	exec := func(sql string) error { _, err := pool.Exec(context.Background(), sql); return err }
-	for _, m := range []string{"006_notification_settings.sql", "007_evaluation_reminders.sql", "008_evaluation_reminder_batches.sql"} {
+	for _, m := range []string{"006_notification_settings.sql", "007_evaluation_reminders.sql", "008_evaluation_reminder_batches.sql", "009_evaluation_reminder_three_days.sql"} {
 		applyMigration(t, exec, m)
 	}
-	applyMigration(t, exec, "008_evaluation_reminder_batches.sql") // idempotente
+	applyMigration(t, exec, "008_evaluation_reminder_batches.sql")    // idempotente
+	applyMigration(t, exec, "009_evaluation_reminder_three_days.sql") // idempotente
 	return pool
 }
 
@@ -95,7 +100,7 @@ func countRows(t *testing.T, pool *pgxpool.Pool, sql string, args ...any) int {
 
 func mustPlan(t *testing.T, r *EvaluationReminderRepository, slot string, now time.Time) model.ReminderPlan {
 	t.Helper()
-	p, err := r.PlanRun(context.Background(), sendDay, nextDay, slot, now)
+	p, err := r.PlanRun(context.Background(), sendDay, nextDay, dayAfterDay, slot, now)
 	if err != nil {
 		t.Fatalf("plan %s: %v", slot, err)
 	}
@@ -118,7 +123,8 @@ func TestReminderRepo_PlanRunMain(t *testing.T) {
 	seedGrade(t, pool, subA, "A-subnota", nextDay, "pending", nil, &parent)
 	seedGrade(t, pool, subA, "A-con-nota", nextDay, "graded", &score, nil)
 	seedGrade(t, pool, subA, "A-justificada", nextDay, "excused", nil, nil)
-	seedGrade(t, pool, subA, "A-pasado-manana", laterDay, "pending", nil, nil)
+	seedGrade(t, pool, subA, "A-pasado-manana", dayAfterDay, "pending", nil, nil)
+	seedGrade(t, pool, subA, "A-en-tres-dias", outOfWindowDay, "pending", nil, nil) // fuera de la ventana
 	seedGrade(t, pool, subA, "A-ayer", "2026-12-04", "pending", nil, nil)
 	seedGrade(t, pool, subB, "B-manana", nextDay, "pending", nil, nil)
 	seedGrade(t, pool, subC, "C-manana", nextDay, "pending", nil, nil)
@@ -128,11 +134,13 @@ func TestReminderRepo_PlanRunMain(t *testing.T) {
 
 	r := NewEvaluationReminderRepository(pool)
 	p := mustPlan(t, r, model.ReminderSlotMain, t0)
-	if !p.Created || p.Planned != 4 {
+	// Ventana de tres días (009): hoy, mañana y pasado mañana; hoy+3,
+	// vencidas, con nota, no pendientes y preferencia apagada quedan fuera.
+	if !p.Created || p.Planned != 5 {
 		t.Fatalf("main: %+v", p)
 	}
 	got := itemsByUser(t, pool)
-	if strings.Join(got[repoUserA+"|main"], ",") != "A-hoy:today:true,A-manana:tomorrow:true,A-subnota:tomorrow:true" ||
+	if strings.Join(got[repoUserA+"|main"], ",") != "A-hoy:today:true,A-manana:tomorrow:true,A-pasado-manana:day_after:true,A-subnota:tomorrow:true" ||
 		strings.Join(got[repoUserB+"|main"], ",") != "B-manana:tomorrow:true" || len(got) != 2 {
 		t.Fatalf("ítems inesperados: %v", got)
 	}
@@ -386,8 +394,13 @@ func TestReminderRepo_ListValidItemsRevalida(t *testing.T) {
 	if n := countRows(t, pool, `SELECT count(*) FROM academic.evaluation_reminder_items WHERE grade_id = $1 AND active`, moved); n != 0 {
 		t.Fatalf("la evaluación movida debe quedar liberada")
 	}
-	if p, err := r.PlanRun(ctx, nextDay, laterDay, model.ReminderSlotMain, t0.Add(24*time.Hour)); err != nil || p.Planned != 1 {
-		t.Fatalf("la nueva fecha debe planificarse: %+v %v", p, err)
+	// Al día siguiente (06/12): la movida (ahora mañana) y Lab 3, que ya se
+	// avisó ayer pero hoy es otro día de envío (deduplicación diaria, 009).
+	if p, err := r.PlanRun(ctx, nextDay, laterDay, "2026-12-08", model.ReminderSlotMain, t0.Add(24*time.Hour)); err != nil || p.Planned != 2 {
+		t.Fatalf("la nueva fecha y Lab 3 deben planificarse: %+v %v", p, err)
+	}
+	if n := countRows(t, pool, `SELECT count(*) FROM academic.evaluation_reminder_items WHERE active AND send_date = $1::date AND grade_id IN ($2, $3)`, nextDay, moved, keep); n != 2 {
+		t.Fatalf("ítems del 06/12: %d", n)
 	}
 }
 
@@ -408,7 +421,7 @@ func TestReminderRepo_ConcurrenciaEntreReplicas(t *testing.T) {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			p, err := r.PlanRun(ctx, sendDay, nextDay, model.ReminderSlotMain, t0)
+			p, err := r.PlanRun(ctx, sendDay, nextDay, dayAfterDay, model.ReminderSlotMain, t0)
 			if err != nil {
 				t.Error(err)
 				return
@@ -467,7 +480,7 @@ func TestReminderRepo_CicloConPoolDeProduccion(t *testing.T) {
 	}
 	defer pool.Close()
 	r := NewEvaluationReminderRepository(pool)
-	if p, err := r.PlanRun(ctx, sendDay, nextDay, model.ReminderSlotMain, t0); err != nil || p.Planned != 2 {
+	if p, err := r.PlanRun(ctx, sendDay, nextDay, dayAfterDay, model.ReminderSlotMain, t0); err != nil || p.Planned != 2 {
 		t.Fatalf("plan: %+v %v", p, err)
 	}
 	d, err := r.ClaimNext(ctx, t0, time.Minute)
@@ -484,7 +497,7 @@ func TestReminderRepo_CicloConPoolDeProduccion(t *testing.T) {
 		t.Fatalf("ítems: %v", got)
 	}
 	// CloseStale con ids (uuid[]) por protocolo simple.
-	if _, err := r.PlanRun(ctx, sendDay, nextDay, model.ReminderSlotExtra, t0.Add(11*time.Hour)); err != nil {
+	if _, err := r.PlanRun(ctx, sendDay, nextDay, dayAfterDay, model.ReminderSlotExtra, t0.Add(11*time.Hour)); err != nil {
 		t.Fatal(err)
 	}
 	if n, err := r.CloseStale(ctx, nextDay, t0.Add(24*time.Hour)); err != nil || n != 1 {
