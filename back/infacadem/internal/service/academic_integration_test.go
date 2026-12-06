@@ -11,8 +11,8 @@ package service
 //   go test ./internal/service/ -run TestAcademicIntegration -count=1 -v
 //   docker rm -f academic-test-db
 //
-// Sin ACADEMIC_TEST_DATABASE_URL hace skip. Crea SCHEMA academic + tablas
-// mínimas (subset de docker/postgres/init.sql) y limpia con DROP SCHEMA.
+// Sin ACADEMIC_TEST_DATABASE_URL hace skip. Crea el schema academic con las
+// migraciones reales (internal/testdb) y lo limpia con DROP SCHEMA.
 // Nota: el paquete handler/grpc usa la misma BD y el mismo schema en su test
 // de integración; con la env fijada, correr el suite completo con -p 1
 // (misma solución que back/auth: evita crear el schema en paralelo con 42P06):
@@ -21,114 +21,18 @@ package service
 
 import (
 	"context"
-	"os"
 	"testing"
 
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/kurovoxx/tallerintegracion3/back/infacadem/internal/repository"
+	"github.com/kurovoxx/tallerintegracion3/back/infacadem/internal/testdb"
 )
-
-const integrationSchemaSQL = `
-CREATE EXTENSION IF NOT EXISTS pgcrypto;
-CREATE TABLE academic.curricula (
-    id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
-    user_id uuid NOT NULL,
-    name varchar(200) NOT NULL,
-    created_at timestamptz NOT NULL DEFAULT now()
-);
-CREATE TABLE academic.subjects (
-    id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
-    curriculum_id uuid NOT NULL REFERENCES academic.curricula(id) ON DELETE CASCADE,
-    name varchar(200) NOT NULL,
-    code varchar(50),
-    professor varchar(200),
-    room varchar(100),
-    semester int,
-    credits int,
-    total_classes int,
-    min_attendance_pct decimal(5,2),
-    average_decimal_places smallint NOT NULL DEFAULT 2 CHECK (average_decimal_places BETWEEN 0 AND 2),
-    status varchar(20) NOT NULL DEFAULT 'in_progress'
-        CHECK (status IN ('in_progress', 'approved', 'failed', 'pending'))
-);
-CREATE TABLE academic.schedules (
-    id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
-    subject_id uuid NOT NULL REFERENCES academic.subjects(id) ON DELETE CASCADE,
-    day_of_week int NOT NULL CHECK (day_of_week BETWEEN 0 AND 6),
-    start_time time NOT NULL,
-    end_time time NOT NULL,
-    modality varchar(50),
-    room varchar(100),
-    CHECK (end_time > start_time)
-);
-CREATE TABLE academic.contents (
-    id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
-    subject_id uuid NOT NULL REFERENCES academic.subjects(id) ON DELETE CASCADE,
-    title varchar(200) NOT NULL,
-    body text,
-    position int NOT NULL DEFAULT 0,
-    done boolean NOT NULL DEFAULT false
-);
-CREATE TABLE academic.grades (
-    id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
-    subject_id uuid NOT NULL REFERENCES academic.subjects(id) ON DELETE CASCADE,
-    parent_grade_id uuid REFERENCES academic.grades(id) ON DELETE CASCADE,
-    is_final_exam boolean NOT NULL DEFAULT false,
-    status varchar(20) NOT NULL DEFAULT 'pending' CHECK (status IN ('graded', 'pending', 'excused', 'missing')),
-    name varchar(200) NOT NULL,
-    score smallint CHECK (score BETWEEN 10 AND 70),
-    weight decimal(4,3) NOT NULL,
-    scheduled_date date,
-    topics text,
-    notify_discord boolean NOT NULL DEFAULT false,
-    google_calendar_event_id varchar(255),
-    pinned boolean NOT NULL DEFAULT false,
-    created_at timestamptz NOT NULL DEFAULT now()
-);
-CREATE TABLE academic.grade_requirements (
-    id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
-    subject_id uuid NOT NULL REFERENCES academic.subjects(id) ON DELETE CASCADE,
-    source_grade_id uuid REFERENCES academic.grades(id) ON DELETE CASCADE,
-    checks_final_average boolean NOT NULL DEFAULT false,
-    comparator varchar(2) NOT NULL CHECK (comparator IN ('>', '>=', '<', '<=', '=')),
-    threshold_value decimal(5,2) NOT NULL,
-    action varchar(20) NOT NULL CHECK (action IN ('force_exam', 'force_fail', 'force_pass')),
-    created_at timestamptz NOT NULL DEFAULT now(),
-    CHECK (checks_final_average = true OR source_grade_id IS NOT NULL)
-);
-CREATE TABLE academic.absences (
-    id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
-    subject_id uuid NOT NULL REFERENCES academic.subjects(id) ON DELETE CASCADE,
-    date date NOT NULL,
-    justified boolean NOT NULL DEFAULT false,
-    source varchar(20),
-    type varchar(50),
-    created_at timestamptz NOT NULL DEFAULT now()
-);
-`
 
 func setupIntegration(t *testing.T) (*CurriculumService, *SubjectService, *ScheduleService, *pgxpool.Pool) {
 	t.Helper()
-	url := os.Getenv("ACADEMIC_TEST_DATABASE_URL")
-	if url == "" {
-		t.Skip("ACADEMIC_TEST_DATABASE_URL not configured")
-	}
-	ctx := context.Background()
-	pool, err := pgxpool.New(ctx, url)
-	if err != nil {
-		t.Fatalf("connect test db: %v", err)
-	}
-	if _, err := pool.Exec(ctx, `CREATE SCHEMA academic`); err != nil {
-		pool.Close()
-		t.Fatalf("requires an empty test database (CREATE SCHEMA academic failed): %v", err)
-	}
-	t.Cleanup(func() {
-		_, _ = pool.Exec(context.Background(), `DROP SCHEMA academic CASCADE`)
-		pool.Close()
-	})
-	if _, err := pool.Exec(ctx, integrationSchemaSQL); err != nil {
-		t.Fatalf("apply schema: %v", err)
-	}
+	// Esquema = migraciones reales de db/migrations (internal/testdb); antes
+	// era una copia manual de CREATE TABLE que quedó sin semester_count.
+	pool := testdb.NewPool(t)
 	return NewCurriculumService(repository.NewCurriculumRepository(pool)),
 		NewSubjectService(repository.NewSubjectRepository(pool)),
 		NewScheduleService(repository.NewScheduleRepository(pool)),

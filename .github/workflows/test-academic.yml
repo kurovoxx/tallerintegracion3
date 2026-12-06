@@ -1,0 +1,124 @@
+name: test-academic
+
+# Suite completa de Academic (infacadem) con PostgreSQL temporal: unitarios,
+# integración (repository, service, gRPC) y recordatorios de evaluaciones.
+#
+# Antes estas pruebas de integración se omitían en CI porque ningún workflow
+# definía ACADEMIC_TEST_DATABASE_URL; por eso nadie vio que fallaban desde
+# que la migración 003 agregó curricula.semester_count. Ahora cada test crea
+# el schema academic aplicando las migraciones reales de
+# back/infacadem/db/migrations (paquete internal/testdb) y lo borra al
+# terminar. Un test omitido cuenta como fallo (SKIP no es PASS).
+on:
+  pull_request:
+    paths: ["back/infacadem/**", ".github/workflows/test-academic.yml"]
+  push:
+    paths: ["back/infacadem/**", ".github/workflows/test-academic.yml"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  academic:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: back/infacadem
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: academic_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres -d academic_test"
+          --health-interval 5s --health-timeout 5s --health-retries 10
+    env:
+      # BD dedicada de prueba en el contenedor efímero del job (sin secretos
+      # reales). Debe estar vacía: los tests crean y borran el schema academic.
+      ACADEMIC_TEST_DATABASE_URL: postgres://postgres:postgres@localhost:5432/academic_test?sslmode=disable
+      # BD aparte solo para comprobar que las migraciones aplican y son
+      # idempotentes antes de correr los tests (diagnóstico más claro).
+      ACADEMIC_MIGRATIONS_CHECK_URL: postgres://postgres:postgres@localhost:5432/academic_migrations_check?sslmode=disable
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: back/infacadem/go.mod
+          cache-dependency-path: back/infacadem/go.sum
+      - name: go vet
+        run: go vet ./...
+      - name: go build
+        run: go build ./...
+      - name: PostgreSQL listo
+        run: |
+          for _ in $(seq 1 30); do
+            pg_isready -h localhost -p 5432 -U postgres -d academic_test && exit 0
+            sleep 2
+          done
+          echo "PostgreSQL no respondió" >&2
+          exit 1
+      - name: migraciones de Academic (dos pasadas, BD aparte)
+        env:
+          PGPASSWORD: postgres
+        run: |
+          set -euo pipefail
+          psql -h localhost -U postgres -d academic_test -v ON_ERROR_STOP=1 -c "CREATE DATABASE academic_migrations_check"
+          export LC_ALL=C  # mismo orden lexicográfico que run-local y el gate
+          for pass in 1 2; do
+            for m in db/migrations/*.sql; do
+              echo "pasada $pass: $m"
+              psql "$ACADEMIC_MIGRATIONS_CHECK_URL" -v ON_ERROR_STOP=1 -q -f "$m"
+            done
+          done
+          psql -h localhost -U postgres -d academic_test -v ON_ERROR_STOP=1 -c "DROP DATABASE academic_migrations_check"
+      - name: tests Academic (SKIP = fallo)
+        run: |
+          set -uo pipefail
+          # -p 1: los paquetes comparten el schema academic de la BD de prueba.
+          # Sin -e: si go test falla, igual se imprime el resumen con los
+          # tests fallidos antes de terminar con error.
+          go test ./... -p 1 -count=1 -timeout=10m -json | tee /tmp/academic-tests.json
+          tests_status=$?
+          python3 - <<'EOF'
+          import json
+          required = {
+              'TestAcademicIntegration_CRUDCascada', 'TestAcademicIntegration_GradesCascada',
+              'TestAcademicIntegration_FinalUnico', 'TestAcademicIntegration_Attendance',
+              'TestAcademicIntegration_Overview', 'TestGetSubject_ConPostgresReal',
+              'TestReminderBehavior_ResumenPrincipal', 'TestReminderTresDias_ProgresionDeUnaEvaluacion',
+          }
+          passed, skipped, failed = set(), [], []
+          with open('/tmp/academic-tests.json') as f:
+              for line in f:
+                  try:
+                      ev = json.loads(line)
+                  except ValueError:
+                      continue
+                  test, action = ev.get('Test'), ev.get('Action')
+                  if not test:
+                      if action == 'fail':
+                          failed.append(ev.get('Package'))
+                      continue
+                  if action == 'pass':
+                      passed.add(test.split('/')[0])
+                  elif action == 'skip':
+                      skipped.append(test)
+                  elif action == 'fail':
+                      failed.append(test)
+          missing = sorted(required - passed)
+          print(f"PASS={len(passed)} SKIP={len(skipped)} FAIL={len(failed)} faltan={missing}")
+          if failed or skipped or missing:
+              raise SystemExit(f'Academic debe pasar sin FAIL ni SKIP. FAIL={failed} SKIP={skipped} faltan={missing}')
+          print('Academic: suite completa con PostgreSQL, sin omisiones')
+          EOF
+          summary_status=$?
+          if [ "$tests_status" -ne 0 ] || [ "$summary_status" -ne 0 ]; then
+            echo "Fallo en tests Academic (go test=$tests_status, resumen=$summary_status)" >&2
+            exit 1
+          fi
