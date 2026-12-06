@@ -922,21 +922,26 @@ class SocialService {
     return id;
   }
 
-  // GET /groups/:id/meetings -> 200 {data: [...]}. Solo miembros, futuras.
-  // Ventana "próximas reuniones" (tarea 3_5_14).
+  // GET /groups/:id/meetings -> 200 {data: [...]}. Solo miembros.
+  // Sin parámetros: próximas (3_5_14). Con from: desde from, sin límite.
+  // Con from y to: [from, to), máximo 62 días, incluidas las pasadas (vista
+  // mensual del horario, 5_4_1). `to` sin `from` no se envía.
   Future<List<MeetingItem>> listMeetings(
     String groupId, {
     DateTime? from,
+    DateTime? to,
   }) async {
     final id = groupId.trim();
     if (id.isEmpty) {
       throw SocialApiException('groupId vacío.', code: 'invalid_group_id');
     }
-    final uri = Uri.parse('$baseUrl/groups/$id/meetings').replace(
-      queryParameters: from == null
-          ? null
-          : {'from': from.toUtc().toIso8601String()},
-    );
+    final query = <String, String>{
+      if (from != null) 'from': from.toUtc().toIso8601String(),
+      if (from != null && to != null) 'to': to.toUtc().toIso8601String(),
+    };
+    final uri = Uri.parse(
+      '$baseUrl/groups/$id/meetings',
+    ).replace(queryParameters: query.isEmpty ? null : query);
     final res = await AuthedHttp.run(
       () => _client
           .get(uri, headers: _headers())

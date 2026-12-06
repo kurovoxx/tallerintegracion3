@@ -1,0 +1,18 @@
+# Copia del cliente para Academic/infacadem (los servicios no se importan
+# entre sí y la imagen de infacadem solo ve back/infacadem). Mismo contrato,
+# otro go_package. La usa el worker de recordatorios de evaluaciones (5_4_4)
+# para resolver correo y verificación con LookupUsers.
+# Se corre desde back/proto/auth: buf generate --template buf.gen.infacadem.yaml
+version: v2
+managed:
+  enabled: true
+  override:
+    - file_option: go_package
+      value: github.com/kurovoxx/tallerintegracion3/back/infacadem/internal/gen/identityv1;identityv1
+plugins:
+  - local: protoc-gen-go
+    out: ../../infacadem
+    opt: module=github.com/kurovoxx/tallerintegracion3/back/infacadem
+  - local: protoc-gen-go-grpc
+    out: ../../infacadem
+    opt: module=github.com/kurovoxx/tallerintegracion3/back/infacadem

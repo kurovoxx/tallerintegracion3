@@ -1168,12 +1168,18 @@ Future<DateTime?> showNeobrutalistDatePicker({
   required DateTime initialDate,
   required DateTime firstDate,
   required DateTime lastDate,
+  String? helpText,
+  String? confirmText,
+  String? cancelText,
 }) {
   return showDatePicker(
     context: context,
     initialDate: initialDate,
     firstDate: firstDate,
     lastDate: lastDate,
+    helpText: helpText,
+    confirmText: confirmText,
+    cancelText: cancelText,
     barrierColor: AppColors.scrim,
     builder: (context, child) {
       final base = Theme.of(context);

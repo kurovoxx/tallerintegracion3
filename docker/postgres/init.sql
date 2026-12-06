@@ -364,6 +364,75 @@ CREATE TABLE IF NOT EXISTS academic.calendar_events (
 CREATE INDEX IF NOT EXISTS idx_calendar_events_user_date
     ON academic.calendar_events (user_id, event_date);
 
+-- Preferencias de notificación académicas (5_4_4, migración 006). Sin fila =
+-- recordatorios de evaluaciones por correo activados.
+CREATE TABLE IF NOT EXISTS academic.notification_settings (
+    user_id uuid PRIMARY KEY,
+    evaluation_email_reminders boolean NOT NULL DEFAULT true,
+    updated_at timestamptz NOT NULL DEFAULT now()
+);
+
+-- Recordatorios de evaluaciones por correo (5_4_4, migraciones 007 y 008).
+-- Estado final equivalente a aplicar 007 + 008 (mismo orden de columnas).
+-- Ver las migraciones y documentation/evaluation-reminders.md.
+CREATE TABLE IF NOT EXISTS academic.evaluation_reminder_deliveries (
+    id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+    user_id uuid NOT NULL,
+    evaluation_date date, -- histórica (migración 007); las entregas nuevas usan send_date
+    status varchar(20) NOT NULL DEFAULT 'pending'
+        CHECK (status IN ('pending', 'processing', 'sent', 'failed', 'skipped')),
+    attempts int NOT NULL DEFAULT 0 CHECK (attempts >= 0),
+    next_attempt_at timestamptz NOT NULL DEFAULT now(),
+    locked_until timestamptz,
+    reason varchar(40),
+    last_error text,
+    sent_at timestamptz,
+    created_at timestamptz NOT NULL DEFAULT now(),
+    updated_at timestamptz NOT NULL DEFAULT now(),
+    send_date date NOT NULL,
+    slot varchar(10)
+        CONSTRAINT evaluation_reminder_deliveries_slot_check CHECK (slot IN ('main', 'extra'))
+);
+CREATE INDEX IF NOT EXISTS idx_evaluation_reminder_deliveries_open
+    ON academic.evaluation_reminder_deliveries (next_attempt_at)
+    WHERE status IN ('pending', 'processing');
+CREATE INDEX IF NOT EXISTS idx_evaluation_reminder_deliveries_user
+    ON academic.evaluation_reminder_deliveries (user_id, evaluation_date);
+CREATE UNIQUE INDEX IF NOT EXISTS ux_evaluation_reminder_deliveries_slot
+    ON academic.evaluation_reminder_deliveries (user_id, send_date, slot)
+    WHERE slot IS NOT NULL AND status IN ('pending', 'processing', 'sent');
+CREATE INDEX IF NOT EXISTS idx_evaluation_reminder_deliveries_send_date
+    ON academic.evaluation_reminder_deliveries (send_date)
+    WHERE status IN ('pending', 'processing');
+
+CREATE TABLE IF NOT EXISTS academic.evaluation_reminder_items (
+    delivery_id uuid NOT NULL
+        REFERENCES academic.evaluation_reminder_deliveries(id) ON DELETE CASCADE,
+    grade_id uuid NOT NULL REFERENCES academic.grades(id) ON DELETE CASCADE,
+    scheduled_date date NOT NULL,
+    kind varchar(10) NOT NULL
+        CONSTRAINT evaluation_reminder_items_kind_check CHECK (kind IN ('today', 'tomorrow', 'day_after')),
+    active boolean NOT NULL DEFAULT true,
+    -- Día del resumen (send_date de la entrega); deduplicación diaria (009).
+    send_date date NOT NULL,
+    PRIMARY KEY (delivery_id, grade_id)
+);
+CREATE UNIQUE INDEX IF NOT EXISTS ux_evaluation_reminder_items_active_day
+    ON academic.evaluation_reminder_items (grade_id, scheduled_date, send_date)
+    WHERE active;
+CREATE INDEX IF NOT EXISTS idx_grades_scheduled_date
+    ON academic.grades (scheduled_date)
+    WHERE scheduled_date IS NOT NULL;
+
+CREATE TABLE IF NOT EXISTS academic.evaluation_reminder_runs (
+    send_date date NOT NULL,
+    slot varchar(10) NOT NULL CHECK (slot IN ('main', 'extra')),
+    ran_at timestamptz NOT NULL,
+    planned int NOT NULL DEFAULT 0,
+    PRIMARY KEY (send_date, slot)
+);
+
+
 -- =====================================================
 -- NOTES SERVICE
 -- =====================================================

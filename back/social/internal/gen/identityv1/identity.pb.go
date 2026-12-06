@@ -206,7 +206,12 @@ type User struct {
 	DisplayName   *string                `protobuf:"bytes,3,opt,name=display_name,json=displayName,proto3,oneof" json:"display_name,omitempty"`
 	PhotoThumbUrl *string                `protobuf:"bytes,4,opt,name=photo_thumb_url,json=photoThumbUrl,proto3,oneof" json:"photo_thumb_url,omitempty"`
 	// Código público del perfil (ver GetUserResponse.public_id).
-	PublicId      *string `protobuf:"bytes,5,opt,name=public_id,json=publicId,proto3,oneof" json:"public_id,omitempty"`
+	PublicId *string `protobuf:"bytes,5,opt,name=public_id,json=publicId,proto3,oneof" json:"public_id,omitempty"`
+	// true si identity.users.email_verified_at no es NULL. Lo usa Academic
+	// para no enviar recordatorios de evaluaciones a correos sin confirmar
+	// (tarea 5_4_4). Un servidor que no lo informe deja false: el consumidor
+	// trata la ausencia como "no verificado" y no envía.
+	EmailVerified bool `protobuf:"varint,6,opt,name=email_verified,json=emailVerified,proto3" json:"email_verified,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -274,6 +279,13 @@ func (x *User) GetPublicId() string {
 		return *x.PublicId
 	}
 	return ""
+}
+
+func (x *User) GetEmailVerified() bool {
+	if x != nil {
+		return x.EmailVerified
+	}
+	return false
 }
 
 type LookupUsersRequest struct {
@@ -768,13 +780,14 @@ const file_v1_identity_proto_rawDesc = "" +
 	"\r_display_nameB\x12\n" +
 	"\x10_photo_thumb_urlB\f\n" +
 	"\n" +
-	"_public_id\"\xdf\x01\n" +
+	"_public_id\"\x86\x02\n" +
 	"\x04User\x12\x17\n" +
 	"\auser_id\x18\x01 \x01(\tR\x06userId\x12\x14\n" +
 	"\x05email\x18\x02 \x01(\tR\x05email\x12&\n" +
 	"\fdisplay_name\x18\x03 \x01(\tH\x00R\vdisplayName\x88\x01\x01\x12+\n" +
 	"\x0fphoto_thumb_url\x18\x04 \x01(\tH\x01R\rphotoThumbUrl\x88\x01\x01\x12 \n" +
-	"\tpublic_id\x18\x05 \x01(\tH\x02R\bpublicId\x88\x01\x01B\x0f\n" +
+	"\tpublic_id\x18\x05 \x01(\tH\x02R\bpublicId\x88\x01\x01\x12%\n" +
+	"\x0eemail_verified\x18\x06 \x01(\bR\remailVerifiedB\x0f\n" +
 	"\r_display_nameB\x12\n" +
 	"\x10_photo_thumb_urlB\f\n" +
 	"\n" +

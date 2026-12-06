@@ -16,6 +16,8 @@ import (
 	academicv1 "github.com/kurovoxx/tallerintegracion3/back/infacadem/internal/gen/academicv1"
 	grpcHandler "github.com/kurovoxx/tallerintegracion3/back/infacadem/internal/handler/grpc"
 	httpHandler "github.com/kurovoxx/tallerintegracion3/back/infacadem/internal/handler/http"
+	"github.com/kurovoxx/tallerintegracion3/back/infacadem/internal/identity"
+	"github.com/kurovoxx/tallerintegracion3/back/infacadem/internal/mail"
 	"github.com/kurovoxx/tallerintegracion3/back/infacadem/internal/middleware"
 	"github.com/kurovoxx/tallerintegracion3/back/infacadem/internal/repository"
 	"github.com/kurovoxx/tallerintegracion3/back/infacadem/internal/service"
@@ -214,9 +216,17 @@ func main() {
 			service.NewSubjectNameService(repository.NewSubjectNameRepository(pool), nameAI),
 		)
 		protected.GET("/subject-names/suggest", namesH.Suggest)
+
+		// Preferencias de notificación (5_4_4): recordatorios de evaluaciones
+		// por correo, activados por defecto.
+		notifH := httpHandler.NewNotificationSettingsHandler(
+			service.NewNotificationSettingsService(repository.NewNotificationSettingsRepository(pool)),
+		)
+		protected.GET("/notification-settings/me", notifH.Get)
+		protected.PATCH("/notification-settings/me", notifH.Update)
 	} else {
 		for _, method := range []string{"GET", "POST", "PATCH", "DELETE"} {
-			for _, path := range []string{"/curricula", "/curricula/:id", "/curricula/:id/subjects", "/subjects/:id", "/subjects/:id/schedules", "/schedules/:id", "/subjects/:id/grades", "/grades/:id", "/grades/:id/children", "/subjects/:id/average", "/subjects/:id/requirements", "/requirements/:id", "/subjects/:id/absences", "/absences/:id", "/subjects/:id/attendance", "/subjects/:id/contents", "/contents/:id", "/calendar-events", "/calendar-events/:id", "/academic/overview", "/subjects/:id/detail", "/subject-names/suggest"} {
+			for _, path := range []string{"/curricula", "/curricula/:id", "/curricula/:id/subjects", "/subjects/:id", "/subjects/:id/schedules", "/schedules/:id", "/subjects/:id/grades", "/grades/:id", "/grades/:id/children", "/subjects/:id/average", "/subjects/:id/requirements", "/requirements/:id", "/subjects/:id/absences", "/absences/:id", "/subjects/:id/attendance", "/subjects/:id/contents", "/contents/:id", "/calendar-events", "/calendar-events/:id", "/academic/overview", "/subjects/:id/detail", "/subject-names/suggest", "/notification-settings/me"} {
 				protected.Handle(method, path, serviceUnavailable)
 			}
 		}
@@ -252,11 +262,18 @@ func main() {
 		log.Print("gRPC no servido (sin pool de BD)")
 	}
 
+	// Recordatorios de evaluaciones por correo (5_4_4). Corre en cada
+	// réplica: el estado vive en Postgres (ver evaluation_reminder_service.go).
+	stopReminders := startEvaluationReminders(cfg, pool)
+
 	// Apagado gracioso: SIGINT/SIGTERM drenan gRPC y HTTP sin colgar.
 	quit := make(chan os.Signal, 1)
 	signal.Notify(quit, syscall.SIGINT, syscall.SIGTERM)
 	<-quit
 	log.Print("apagando servidores...")
+	// Primero el worker: deja de tomar entregas y espera la que esté en
+	// curso (como máximo EVALUATION_REMINDER_SHUTDOWN_TIMEOUT).
+	stopReminders()
 	if grpcSrv != nil {
 		grpcSrv.GracefulStop()
 	}
@@ -277,4 +294,59 @@ func serviceUnavailable(c *gin.Context) {
 			"message": "Almacenamiento no disponible",
 		},
 	})
+}
+
+// startEvaluationReminders arranca el worker de recordatorios si está
+// habilitado y configurado; si no, registra el motivo y no hace nada.
+// Devuelve la función de apagado ordenado (no-op si no arrancó).
+func startEvaluationReminders(cfg *config.Config, pool *pgxpool.Pool) func() {
+	noop := func() {}
+	if blocker := cfg.EvaluationReminderBlocker(); blocker != "" {
+		log.Printf("recordatorios de evaluaciones %s", blocker)
+		return noop
+	}
+	if pool == nil {
+		log.Print("recordatorios de evaluaciones no iniciados: sin BD")
+		return noop
+	}
+	mailer := &mail.SMTPMailer{
+		Host: cfg.SMTPHost, Port: cfg.SMTPPort, Username: cfg.SMTPUsername, Password: cfg.SMTPPassword,
+		From: cfg.SMTPFrom, FromName: cfg.SMTPFromName, TLSMode: cfg.SMTPTLSMode,
+	}
+	if err := mailer.Validate(); err != nil {
+		// Nombra el campo, nunca su valor.
+		log.Printf("recordatorios de evaluaciones no iniciados: %v", err)
+		return noop
+	}
+	ident, err := identity.Dial(cfg.IdentityGRPCAddr, cfg.InternalAPIKey, 5*time.Second)
+	if err != nil {
+		log.Printf("recordatorios de evaluaciones no iniciados: %v", err)
+		return noop
+	}
+	svc := service.NewEvaluationReminderService(
+		repository.NewEvaluationReminderRepository(pool),
+		repository.NewNotificationSettingsRepository(pool),
+		ident, mailer,
+		service.EvaluationReminderConfig{
+			Location:    service.SantiagoLocation(),
+			SendHour:    cfg.EvaluationReminderSendHour,
+			SecondHour:  cfg.EvaluationReminderSecond,
+			CutoffHour:  cfg.EvaluationReminderCutoff,
+			Lease:       cfg.EvaluationReminderLease,
+			BaseBackoff: cfg.EvaluationReminderRetry,
+		},
+	)
+	worker := svc.Start(cfg.EvaluationReminderInterval)
+	log.Printf("recordatorios de evaluaciones: ENVÍO REAL ACTIVO vía SMTP %s:%s (EVALUATION_REMINDERS_ENABLED=true)", cfg.SMTPHost, cfg.SMTPPort)
+	log.Printf("recordatorios de evaluaciones activos: resumen %02d:00, adicional %02d:00, corte %02d:00 America/Santiago; pasada cada %s",
+		cfg.EvaluationReminderSendHour, cfg.EvaluationReminderSecond, cfg.EvaluationReminderCutoff, cfg.EvaluationReminderInterval)
+	return func() {
+		started := time.Now()
+		if worker.Stop(cfg.EvaluationReminderShutdown) {
+			log.Printf("recordatorios de evaluaciones: worker detenido en %s", time.Since(started).Round(time.Millisecond))
+		} else {
+			log.Printf("recordatorios de evaluaciones: el envío en curso no terminó en %s; se retomará al vencer el lease", cfg.EvaluationReminderShutdown)
+		}
+		_ = ident.Close()
+	}
 }

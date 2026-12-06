@@ -40,6 +40,9 @@ CREATE TABLE identity.users (
     public_id text NOT NULL
         CONSTRAINT users_public_id_key UNIQUE
         CONSTRAINT users_public_id_format CHECK (public_id ~ '^[0-9a-hj-km-np-tv-z]{12}$'),
+    -- Igual que el esquema real (init.sql / migración auth 007): NULL = correo
+    -- sin confirmar. LookupUsers lo informa como email_verified (5_4_4).
+    email_verified_at timestamptz,
     created_at timestamptz NOT NULL DEFAULT now()
 );
 CREATE TABLE identity.profiles (
@@ -143,7 +146,7 @@ func TestIdentityServerPG(t *testing.T) {
 		}
 	}
 	const adaPublicID, soloPublicID = "a8kp92mqwx7r", "b8kp92mqwx7r"
-	exec(`INSERT INTO identity.users (id, email, password_hash, public_id) VALUES ($1, 'ada@test.invalid', 'x', $2)`, ada, adaPublicID)
+	exec(`INSERT INTO identity.users (id, email, password_hash, public_id, email_verified_at) VALUES ($1, 'ada@test.invalid', 'x', $2, now())`, ada, adaPublicID)
 	exec(`INSERT INTO identity.users (id, email, password_hash, public_id) VALUES ($1, 'solo@test.invalid', 'x', $2)`, solo, soloPublicID)
 	exec(`INSERT INTO identity.profiles (user_id, display_name) VALUES ($1, 'Ada')`, ada)
 	fut := time.Now().Add(2 * time.Hour).Truncate(time.Second)
@@ -227,11 +230,16 @@ func TestIdentityServerPG(t *testing.T) {
 	if err != nil || len(r.GetUsers()) != 2 {
 		t.Fatalf("LookupUsers PG = %v, %v", r, err)
 	}
-	// Cada usuario trae su código público (incluido el que no tiene nombre).
+	// Cada usuario trae su código público (incluido el que no tiene nombre) y
+	// si su correo está confirmado (email_verified_at no nulo): Ada sí, Solo no.
 	wantPublic := map[string]string{ada: adaPublicID, solo: soloPublicID}
+	wantVerified := map[string]bool{ada: true, solo: false}
 	for _, lu := range r.GetUsers() {
 		if lu.GetPublicId() != wantPublic[lu.GetUserId()] {
 			t.Fatalf("LookupUsers PG public_id de %s = %q, se esperaba %q", lu.GetUserId(), lu.GetPublicId(), wantPublic[lu.GetUserId()])
+		}
+		if lu.GetEmailVerified() != wantVerified[lu.GetUserId()] {
+			t.Fatalf("LookupUsers PG email_verified de %s = %v, se esperaba %v", lu.GetUserId(), lu.GetEmailVerified(), wantVerified[lu.GetUserId()])
 		}
 	}
 

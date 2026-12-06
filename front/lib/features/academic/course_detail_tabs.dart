@@ -418,6 +418,10 @@ class _EvaluationsTabState extends State<EvaluationsTab> {
   List<AcademicGradeNode> _nodes = const [];
   double? _average;
   String? _averageStatus;
+  // Sube cuando el calendario cambia evaluaciones (crear/programar/quitar
+  // fecha) sin desmontar la calculadora, para que esta se recargue y
+  // muestre las mismas evaluaciones que el calendario.
+  int _gradesVersion = 0;
 
   @override
   void initState() {
@@ -487,6 +491,7 @@ class _EvaluationsTabState extends State<EvaluationsTab> {
     try {
       await action();
       await _load(silent: true);
+      if (mounted) setState(() => _gradesVersion++);
       _showSnack(success);
     } on AcademicApiException catch (e) {
       _showSnack('$failure: ${e.message}');
@@ -529,7 +534,9 @@ class _EvaluationsTabState extends State<EvaluationsTab> {
 
   Future<void> _editDate(AcademicGrade grade) async {
     final current = parseScheduledDate(grade.scheduledDate) ?? DateTime.now();
-    final picked = await showDatePicker(
+    // Selector con la identidad visual de Sigma Academy (mismo helper que
+    // el editor de sprints); solo cambia la fecha de esta misma evaluación.
+    final picked = await showNeobrutalistDatePicker(
       context: context,
       initialDate: current,
       firstDate: DateTime(current.year - 2),
@@ -743,6 +750,7 @@ class _EvaluationsTabState extends State<EvaluationsTab> {
                 ? null
                 : widget.subjectName,
             onSaved: () => _load(silent: true),
+            dataVersion: _gradesVersion,
           ),
         ],
       ),
