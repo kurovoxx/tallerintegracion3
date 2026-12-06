@@ -17,6 +17,7 @@ import '../../core/widgets/neobrutalism.dart';
 import 'academic_api.dart';
 import 'academic_mappers.dart';
 import 'academic_models.dart';
+import 'evaluation_dates.dart';
 
 enum _ViewMode { byDay, fullWeek, month }
 
@@ -230,7 +231,67 @@ List<_ClassSession> _buildMockSessions() => const [
 // Eventos del calendario mensual
 // ---------------------------------------------------------------------------
 
-enum _CalendarEventType { meeting, sprintEnd, personal, evaluation }
+// `evaluation` es una evaluación académica real (academic.grades con fecha,
+// la misma fuente que el calendario del curso y los recordatorios por
+// correo, 5_4_4); `personal` es un evento que el usuario agregó a mano (que
+// puede ser de tipo "exam", pero no es una evaluación del ramo).
+enum _CalendarEventType { evaluation, meeting, sprintEnd, personal }
+
+const List<_CalendarEventType> _kCalendarLegend = [
+  _CalendarEventType.evaluation,
+  _CalendarEventType.meeting,
+  _CalendarEventType.sprintEnd,
+  _CalendarEventType.personal,
+];
+
+// Colores saturados de la paleta (mismo token en Neobrutalist y UCT): rojo,
+// azul, verde y amarillo se distinguen entre sí y del fondo. Los tonos
+// pastel anteriores (coral/durazno) casi desaparecían sobre las celdas
+// blancas, sobre todo en la paleta UCT.
+Color _calendarTypeColor(_CalendarEventType type) => switch (type) {
+  _CalendarEventType.evaluation => AppColors.error,
+  _CalendarEventType.meeting => AppColors.accentBlue,
+  _CalendarEventType.sprintEnd => AppColors.success,
+  _CalendarEventType.personal => AppColors.accentYellow,
+};
+
+String _calendarTypeCount(_CalendarEventType type, int n) => switch (type) {
+  _CalendarEventType.evaluation => n == 1 ? '1 evaluación' : '$n evaluaciones',
+  _CalendarEventType.meeting => n == 1 ? '1 reunión' : '$n reuniones',
+  _CalendarEventType.sprintEnd =>
+    n == 1 ? '1 fin de sprint' : '$n fines de sprint',
+  _CalendarEventType.personal =>
+    n == 1 ? '1 evento personal' : '$n eventos personales',
+};
+
+/// Indicador de un tipo de evento: cuadrado de color con contorno oscuro
+/// (borde de la marca), visible sobre fondo blanco y sobre el amarillo del
+/// día seleccionado. Lo usan las celdas del mes y la leyenda.
+class _CalendarTypeMarker extends StatelessWidget {
+  const _CalendarTypeMarker({super.key, required this.type, this.size = 10});
+
+  final _CalendarEventType type;
+  final double size;
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      width: size,
+      height: size,
+      decoration: BoxDecoration(
+        color: _calendarTypeColor(type),
+        border: Border.all(color: AppColors.text, width: 1.5),
+      ),
+    );
+  }
+}
+
+String _calendarTypeName(_CalendarEventType type) => switch (type) {
+  _CalendarEventType.evaluation => 'Evaluación',
+  _CalendarEventType.meeting => 'Reunión',
+  _CalendarEventType.sprintEnd => 'Fin de sprint',
+  _CalendarEventType.personal => 'Personal',
+};
 
 class _CalendarEvent {
   const _CalendarEvent({
@@ -239,6 +300,7 @@ class _CalendarEvent {
     required this.groupName,
     required this.type,
     this.personalEvent,
+    this.evaluation,
     this.colorOverride,
   });
 
@@ -247,32 +309,80 @@ class _CalendarEvent {
   final String groupName;
   final _CalendarEventType type;
   final AcademicCalendarEvent? personalEvent;
+  final _AcademicEvaluation? evaluation;
+
+  /// Color del ramo (Development, PR #155): solo para la franja de la
+  /// tarjeta de una evaluación en el detalle del día.
   final Color? colorOverride;
 
-  Color get color =>
-      colorOverride ??
-      switch (type) {
-        _CalendarEventType.meeting => AppColors.accentBlue,
-        _CalendarEventType.sprintEnd => AppColors.subjectPeach,
-        _CalendarEventType.personal => AppColors.accentYellow,
-        _CalendarEventType.evaluation => AppColors.subjectCoral,
-      };
+  /// Color del tipo de evento: indicadores de cada día y leyenda. Es fijo
+  /// por tipo para que los cuatro tipos se distingan a simple vista.
+  Color get color => _calendarTypeColor(type);
+
+  /// Franja lateral de la tarjeta: color del ramo si lo hay, si no el tipo.
+  Color get stripeColor => colorOverride ?? color;
 
   String get typeLabel => switch (type) {
+    _CalendarEventType.evaluation =>
+      evaluation?.isFinalExam == true
+          ? 'Evaluación académica · Examen'
+          : 'Evaluación académica',
     _CalendarEventType.meeting => 'Reunión',
     _CalendarEventType.sprintEnd => 'Fin de sprint',
     _CalendarEventType.personal =>
       'Personal · ${_calendarEventTypeLabel(personalEvent?.type ?? 'other')}',
-    _CalendarEventType.evaluation => 'Evaluación',
   };
 }
 
 String _calendarEventTypeLabel(String type) => switch (type) {
   'delivery' => 'Entrega',
-  'exam' => 'Evaluación',
+  'exam' => 'Prueba (personal)',
   'reminder' => 'Recordatorio',
   _ => 'Otro',
 };
+
+/// Evaluación académica con fecha (nota o subnota) de una materia.
+class _AcademicEvaluation {
+  const _AcademicEvaluation({
+    required this.date,
+    required this.name,
+    required this.subjectId,
+    required this.subjectName,
+    this.parentName,
+    required this.isFinalExam,
+    required this.status,
+    this.score,
+  });
+
+  final DateTime date;
+  final String name;
+  final String subjectId;
+  final String subjectName;
+  final String? parentName;
+  final bool isFinalExam;
+  final String status;
+  final int? score;
+
+  /// Pendiente de rendir: sin nota y en estado pendiente (misma regla que
+  /// los recordatorios por correo).
+  bool get isPending => score == null && status == 'pending';
+
+  String get label => parentName == null || parentName!.trim().isEmpty
+      ? name
+      : '${parentName!.trim()} › $name';
+
+  String get statusLabel {
+    if (score != null) {
+      final grade = gradeRawToUi(score);
+      return grade == null ? 'Calificada' : 'Nota ${grade.toStringAsFixed(1)}';
+    }
+    return switch (status) {
+      'excused' => 'Justificada',
+      'missing' => 'No rendida',
+      _ => 'Pendiente',
+    };
+  }
+}
 
 class _CalendarGroupEvents {
   const _CalendarGroupEvents({
@@ -289,10 +399,19 @@ class _CalendarGroupEvents {
 }
 
 class ScheduleScreen extends StatefulWidget {
-  const ScheduleScreen({super.key, this.socialService, this.academicApi});
+  const ScheduleScreen({
+    super.key,
+    this.socialService,
+    this.academicApi,
+    @visibleForTesting this.clock,
+  });
 
   final SocialService? socialService;
   final AcademicApi? academicApi;
+
+  /// Reloj (solo pruebas): fija "hoy" y la semana visible. Por defecto,
+  /// DateTime.now.
+  final DateTime Function()? clock;
 
   @override
   State<ScheduleScreen> createState() => _ScheduleScreenState();
@@ -307,13 +426,32 @@ class _ScheduleScreenState extends State<ScheduleScreen> {
   _ViewMode _viewMode = _ViewMode.fullWeek;
   double _weekZoom = 1.0;
   double? _measuredGridWidth;
-  DateTime _now = DateTime.now();
+  late DateTime _now = _clockNow();
+
+  DateTime _clockNow() => (widget.clock ?? DateTime.now)();
   late DateTime _displayedMonth;
   late DateTime _selectedCalendarDate;
-  List<_CalendarEvent> _calendarEvents = const [];
+  // Fuente única de eventos de las tres vistas (mes, semana y día):
+  //  - evaluaciones académicas: _evaluations (todas las fechas);
+  //  - reuniones, fines de sprint y eventos personales: caché por mes
+  //    (clave = primer día del mes), cargado con _fetchMonthEvents.
+  // _eventsForCalendarDate combina ambas; ninguna vista tiene su propia
+  // copia, así que un cambio se ve igual en las tres.
+  final Map<DateTime, List<_CalendarEvent>> _monthEvents = {};
+  final Map<DateTime, String> _monthEventErrors = {};
+  final Set<DateTime> _monthsLoading = {};
+  // Token por mes: una respuesta vieja de un mes no pisa una más nueva.
+  final Map<DateTime, int> _monthRequests = {};
   bool _calendarLoading = false;
   bool _calendarLoaded = false;
   String? _calendarError;
+  // Cada carga del mes lleva un número: si el usuario cambia de mes antes de
+  // que termine, la respuesta vieja se descarta.
+  int _calendarRequest = 0;
+  // Evaluaciones académicas con fecha (todas las materias). Las usan la vista
+  // mensual y la advertencia de la vista semanal.
+  List<_AcademicEvaluation> _evaluations = const [];
+  String? _evaluationsError;
   Timer? _clock;
 
   // Backend Academic: con sesión agrega horarios por materia (GET por
@@ -329,7 +467,7 @@ class _ScheduleScreenState extends State<ScheduleScreen> {
     _displayedMonth = DateTime(_now.year, _now.month);
     _selectedCalendarDate = _dateOnly(_now);
     _clock = Timer.periodic(const Duration(minutes: 1), (_) {
-      if (mounted) setState(() => _now = DateTime.now());
+      if (mounted) setState(() => _now = _clockNow());
     });
     _loadSchedule();
   }
@@ -357,12 +495,13 @@ class _ScheduleScreenState extends State<ScheduleScreen> {
     setState(() {
       _isLoading = true;
       _hasError = false;
-      _now = DateTime.now();
+      _now = _clockNow();
     });
 
     try {
       await Future<void>.delayed(const Duration(milliseconds: 500));
       final sessions = await _loadFromBackend() ?? _buildMockSessions();
+      await _loadAcademicEvaluations();
       final displayed = _displayedDaysFor(sessions);
       final today = _todayPostgres;
       if (!mounted) return;
@@ -371,6 +510,8 @@ class _ScheduleScreenState extends State<ScheduleScreen> {
         _selectedDay = displayed.contains(today) ? today : displayed.first;
         _isLoading = false;
       });
+      // Eventos de la semana visible (vistas semanal y diaria).
+      unawaited(_ensureWeekEvents());
     } catch (_) {
       if (!mounted) return;
       setState(() {
@@ -415,27 +556,115 @@ class _ScheduleScreenState extends State<ScheduleScreen> {
     }
   }
 
-  Future<void> _loadCalendarEvents() async {
-    if (_calendarLoading) return;
-    setState(() {
-      _calendarLoading = true;
-      _calendarError = null;
-    });
+  /// Evaluaciones académicas reales: malla -> materias -> notas con fecha
+  /// (tops y subnotas). Sin sesión/backend queda vacío con un aviso.
+  Future<void> _loadAcademicEvaluations() async {
+    final out = <_AcademicEvaluation>[];
+    final errors = <String>[];
+    try {
+      // listCurricula (como en Development, PR #155): leer el horario no
+      // crea una malla como efecto secundario.
+      final curricula = await _academicApi.listCurricula();
+      if (curricula.isNotEmpty) {
+        final subjects = await _academicApi.listSubjects(curricula.first.id);
+        // Ramos en paralelo; si uno falla, los demás se muestran igual.
+        final results = await Future.wait(
+          subjects.map((subject) async {
+            try {
+              return (
+                subject: subject,
+                nodes: await _academicApi.listGrades(subject.id),
+                error: null as Object?,
+              );
+            } catch (error) {
+              return (
+                subject: subject,
+                nodes: const <AcademicGradeNode>[],
+                error: error as Object?,
+              );
+            }
+          }),
+        );
+        for (final result in results) {
+          final subject = result.subject;
+          if (result.error != null) {
+            final error = result.error;
+            errors.add(
+              '${subject.name}: no se pudieron cargar las evaluaciones '
+              '(${error is AcademicApiException ? error.message : error}).',
+            );
+            continue;
+          }
+          void add(AcademicGrade grade, String? parentName) {
+            final date = parseScheduledDate(grade.scheduledDate);
+            if (date == null) return;
+            out.add(
+              _AcademicEvaluation(
+                date: date,
+                name: grade.name,
+                subjectId: subject.id,
+                subjectName: subject.name,
+                parentName: parentName,
+                isFinalExam: grade.isFinalExam,
+                status: grade.status,
+                score: grade.score,
+              ),
+            );
+          }
 
-    final today = _dateOnly(DateTime.now());
-    final from = _dateOnly(DateTime.now());
+          for (final node in result.nodes) {
+            add(node.grade, null);
+            for (final child in node.children) {
+              add(child, node.grade.name);
+            }
+          }
+        }
+      }
+    } on AcademicApiException catch (e) {
+      errors.add('No se pudieron cargar tus evaluaciones: ${e.message}');
+    } catch (e) {
+      errors.add('No se pudieron cargar tus evaluaciones: $e');
+    }
+    out.sort((a, b) => a.date.compareTo(b.date));
+    if (!mounted) return;
+    setState(() {
+      _evaluations = out;
+      _evaluationsError = errors.isEmpty ? null : errors.join('\n');
+    });
+  }
+
+  DateTime _monthKey(DateTime date) => DateTime(date.year, date.month);
+
+  /// Carga reuniones (también las pasadas, con from/to), fines de sprint y
+  /// eventos personales de un mes en el caché compartido. Las evaluaciones
+  /// no van aquí: salen de _evaluations. Devuelve false si la respuesta
+  /// quedó obsoleta (hubo otra carga más nueva del mismo mes).
+  Future<bool> _fetchMonthEvents(DateTime month) async {
+    final key = _monthKey(month);
+    final request = (_monthRequests[key] ?? 0) + 1;
+    _monthRequests[key] = request;
+    _monthsLoading.add(key);
+    final monthStart = key;
+    final monthEnd = DateTime(key.year, key.month + 1);
+    bool inMonth(DateTime date) {
+      final day = _dateOnly(date);
+      return !day.isBefore(monthStart) && day.isBefore(monthEnd);
+    }
+
     final events = <_CalendarEvent>[];
     final errors = <String>[];
 
     try {
-      final personalEvents = await _academicApi.listCalendarEvents(from: from);
+      final personalEvents = await _academicApi.listCalendarEvents(
+        from: monthStart,
+      );
       for (final event in personalEvents) {
         final date = _parseCalendarDate(event.eventDate);
         if (date == null) {
           errors.add('Fecha inválida en el evento personal "${event.title}".');
           continue;
         }
-        if (date.isBefore(today)) continue;
+        if (!inMonth(date)) continue;
         events.add(
           _CalendarEvent(
             dateTime: date,
@@ -451,67 +680,6 @@ class _ScheduleScreenState extends State<ScheduleScreen> {
     }
 
     try {
-      final curricula = await _academicApi.listCurricula();
-      if (curricula.isNotEmpty) {
-        final subjects = await _academicApi.listSubjects(curricula.first.id);
-        final gradeResults = await Future.wait(
-          subjects.map((subject) async {
-            try {
-              return (
-                subject: subject,
-                grades: await _academicApi.listGrades(subject.id),
-                error: null,
-              );
-            } catch (error) {
-              return (subject: subject, grades: null, error: error);
-            }
-          }),
-        );
-
-        for (final result in gradeResults) {
-          final error = result.error;
-          if (error != null) {
-            errors.add(
-              '${result.subject.name}: no se pudieron cargar las evaluaciones ($error).',
-            );
-            continue;
-          }
-
-          final nodes = result.grades ?? const <AcademicGradeNode>[];
-          final grades = [
-            for (final node in nodes) node.grade,
-            for (final node in nodes) ...node.children,
-          ];
-          for (final grade in grades) {
-            final rawDate = grade.scheduledDate;
-            if (rawDate == null || rawDate.trim().isEmpty) continue;
-            final date = _parseCalendarDate(rawDate);
-            if (date == null) {
-              errors.add(
-                '${result.subject.name}: fecha inválida en "${grade.name}".',
-              );
-              continue;
-            }
-            if (date.isBefore(today)) continue;
-            events.add(
-              _CalendarEvent(
-                dateTime: date,
-                title: grade.name,
-                groupName: result.subject.name,
-                type: _CalendarEventType.evaluation,
-                colorOverride: _colorForSubject(result.subject.id),
-              ),
-            );
-          }
-        }
-      }
-    } catch (error) {
-      errors.add(
-        'No se pudieron cargar las evaluaciones de los cursos: $error',
-      );
-    }
-
-    try {
       final groups = await _socialService.listMyGroups();
       final groupEvents = await Future.wait(
         groups.map((group) async {
@@ -521,7 +689,8 @@ class _ScheduleScreenState extends State<ScheduleScreen> {
           try {
             meetings = await _socialService.listMeetings(
               group.groupId,
-              from: from,
+              from: monthStart,
+              to: monthEnd,
             );
           } catch (error) {
             errors.add(
@@ -548,7 +717,7 @@ class _ScheduleScreenState extends State<ScheduleScreen> {
         errors.addAll(result.errors);
         for (final meeting in result.meetings) {
           final scheduledAt = meeting.scheduledAt.toLocal();
-          if (_dateOnly(scheduledAt).isBefore(today)) continue;
+          if (!inMonth(scheduledAt)) continue;
           events.add(
             _CalendarEvent(
               dateTime: scheduledAt,
@@ -568,7 +737,7 @@ class _ScheduleScreenState extends State<ScheduleScreen> {
             );
             continue;
           }
-          if (periodEnd.isBefore(today)) continue;
+          if (!inMonth(periodEnd)) continue;
           events.add(
             _CalendarEvent(
               dateTime: periodEnd,
@@ -584,9 +753,55 @@ class _ScheduleScreenState extends State<ScheduleScreen> {
     }
 
     events.sort((a, b) => a.dateTime.compareTo(b.dateTime));
-    if (!mounted) return;
+    if (!mounted || _monthRequests[key] != request) return false;
     setState(() {
-      _calendarEvents = events;
+      _monthEvents[key] = events;
+      if (errors.isEmpty) {
+        _monthEventErrors.remove(key);
+      } else {
+        _monthEventErrors[key] = errors.join('\n');
+      }
+      _monthsLoading.remove(key);
+    });
+    return true;
+  }
+
+  /// Meses que cubre la semana visible (una semana puede cruzar dos).
+  List<DateTime> get _weekMonths {
+    final first = _monthKey(_weekStart);
+    final last = _monthKey(_weekEnd);
+    return first == last ? [first] : [first, last];
+  }
+
+  /// Carga (solo si falta) los eventos de la semana visible. Cambiar entre
+  /// semana, día y mes no repite solicitudes de meses ya cargados.
+  Future<void> _ensureWeekEvents() async {
+    for (final month in _weekMonths) {
+      if (_monthEvents.containsKey(month) || _monthsLoading.contains(month)) {
+        continue;
+      }
+      unawaited(_fetchMonthEvents(month));
+    }
+  }
+
+  /// Recarga el mes mostrado en la vista mensual (al abrirla, al cambiar de
+  /// mes y tras crear o borrar un evento personal) y las evaluaciones.
+  Future<void> _loadCalendarEvents() async {
+    final request = ++_calendarRequest;
+    setState(() {
+      _calendarLoading = true;
+      _calendarError = null;
+    });
+    await Future.wait([
+      _loadAcademicEvaluations(),
+      _fetchMonthEvents(_displayedMonth),
+    ]);
+    if (!mounted || request != _calendarRequest) return;
+    final errors = [
+      ?_evaluationsError,
+      ?_monthEventErrors[_monthKey(_displayedMonth)],
+    ];
+    setState(() {
       _calendarError = errors.isEmpty ? null : errors.join('\n');
       _calendarLoading = false;
       _calendarLoaded = true;
@@ -742,20 +957,132 @@ class _ScheduleScreenState extends State<ScheduleScreen> {
   DateTime _dateOnly(DateTime value) =>
       DateTime(value.year, value.month, value.day);
 
+  /// yyyy-MM-dd (claves de prueba y de widgets por día).
+  String _isoDate(DateTime d) =>
+      '${d.year.toString().padLeft(4, '0')}-${d.month.toString().padLeft(2, '0')}-${d.day.toString().padLeft(2, '0')}';
+
   bool _isSameDate(DateTime a, DateTime b) =>
       a.year == b.year && a.month == b.month && a.day == b.day;
 
+  /// Evento de calendario de una evaluación académica (misma identidad en
+  /// las tres vistas: tipo evaluación, título, ramo y color del ramo).
+  _CalendarEvent _evaluationEvent(_AcademicEvaluation evaluation) =>
+      _CalendarEvent(
+        dateTime: evaluation.date,
+        title: evaluation.label,
+        groupName: evaluation.subjectName,
+        type: _CalendarEventType.evaluation,
+        evaluation: evaluation,
+        colorOverride: _colorForSubject(evaluation.subjectId),
+      );
+
+  /// Eventos de un día, de la fuente compartida: evaluaciones (todas, también
+  /// las calificadas) + reuniones, sprints y eventos personales del caché del
+  /// mes. Orden: el de la leyenda y, dentro de cada tipo, la hora.
+  List<_CalendarEvent> _eventsForCalendarDate(DateTime date) {
+    final day = _dateOnly(date);
+    final events = <_CalendarEvent>[
+      for (final evaluation in _evaluations)
+        if (_isSameDate(evaluation.date, day)) _evaluationEvent(evaluation),
+      for (final event
+          in _monthEvents[_monthKey(day)] ?? const <_CalendarEvent>[])
+        if (_isSameDate(event.dateTime, day)) event,
+    ];
+    events.sort((a, b) {
+      final byType = _kCalendarLegend
+          .indexOf(a.type)
+          .compareTo(_kCalendarLegend.indexOf(b.type));
+      return byType != 0 ? byType : a.dateTime.compareTo(b.dateTime);
+    });
+    return events;
+  }
+
+  /// Índice (0 = domingo) del día de la semana visible que corresponde a
+  /// `date`, o null si la fecha está fuera de esa semana.
+  int? _weekDayOf(DateTime date) {
+    for (var day = 0; day < 7; day++) {
+      if (_isSameDate(_dateForDay(day), date)) return day;
+    }
+    return null;
+  }
+
+  /// Eventos del día `day` (0 = domingo) de la semana visible.
+  List<_CalendarEvent> _eventsOnDay(int day) =>
+      _eventsForCalendarDate(_dateForDay(day));
+
+  /// Tipos presentes en una lista de eventos, en el orden de la leyenda.
+  List<_CalendarEventType> _typesIn(List<_CalendarEvent> events) => [
+    for (final type in _kCalendarLegend)
+      if (events.any((e) => e.type == type)) type,
+  ];
+
+  /// Eventos con hora real: solo las reuniones (scheduled_at). Evaluaciones,
+  /// fines de sprint y eventos personales son de día completo: no se les
+  /// inventa hora.
+  List<_CalendarEvent> _timedEvents(List<_CalendarEvent> events) =>
+      events.where((e) => e.type == _CalendarEventType.meeting).toList();
+
+  // Eventos del mes mostrado (incluidos los días pasados: la vista mensual
+  // sirve también para revisar reuniones y evaluaciones anteriores).
   List<_CalendarEvent> get _visibleCalendarEvents {
+    final month = _monthKey(_displayedMonth);
+    return [
+      for (final evaluation in _evaluations)
+        if (_monthKey(evaluation.date) == month) _evaluationEvent(evaluation),
+      ...?_monthEvents[month],
+    ]..sort((a, b) => a.dateTime.compareTo(b.dateTime));
+  }
+
+  /// Primer y último día (domingo a sábado) de la semana que muestra la
+  /// vista semanal, en la misma convención que _dateForDay.
+  DateTime get _weekStart => _dateForDay(0);
+  DateTime get _weekEnd => _dateForDay(6);
+
+  /// Evaluaciones académicas pendientes de la semana mostrada.
+  List<_AcademicEvaluation> get _weekPendingEvaluations => _evaluations
+      .where(
+        (e) =>
+            e.isPending &&
+            !e.date.isBefore(_weekStart) &&
+            !e.date.isAfter(_weekEnd),
+      )
+      .toList();
+
+  /// Advertencia semanal, caso A: pendientes (sin nota) cuya fecha todavía
+  /// no pasó (desde hoy hasta el fin de la semana visible). Hoy cuenta como
+  /// pendiente, no como atrasada.
+  List<_AcademicEvaluation> get _weekUpcomingEvaluations {
     final today = _dateOnly(_now);
-    return _calendarEvents
-        .where((event) => !_dateOnly(event.dateTime).isBefore(today))
+    return _evaluations
+        .where(
+          (e) =>
+              e.isPending &&
+              !e.date.isBefore(today) &&
+              !e.date.isAfter(_weekEnd),
+        )
         .toList();
   }
 
-  List<_CalendarEvent> _eventsForCalendarDate(DateTime date) =>
-      _visibleCalendarEvents
-          .where((event) => _isSameDate(event.dateTime, date))
-          .toList();
+  /// Advertencia semanal, caso B: pendientes (sin nota) cuya fecha ya pasó,
+  /// de esta semana o de semanas anteriores. Antes desaparecían en silencio
+  /// al empezar una semana nueva. Una evaluación nunca está en ambos casos.
+  List<_AcademicEvaluation> get _overdueEvaluations {
+    final today = _dateOnly(_now);
+    return _evaluations
+        .where((e) => e.isPending && e.date.isBefore(today))
+        .toList()
+      ..sort((a, b) => a.date.compareTo(b.date));
+  }
+
+  bool get _hasEvaluationWarnings =>
+      _weekUpcomingEvaluations.isNotEmpty || _overdueEvaluations.isNotEmpty;
+
+  int _pendingEvaluationsOn(int day) {
+    final date = _dateForDay(day);
+    return _weekPendingEvaluations
+        .where((e) => _isSameDate(e.date, date))
+        .length;
+  }
 
   String _monthLabel(DateTime date) =>
       '${_kMonthNames[date.month - 1]} ${date.year}';
@@ -841,8 +1168,14 @@ class _ScheduleScreenState extends State<ScheduleScreen> {
 
   void _setViewMode(_ViewMode mode) {
     setState(() => _viewMode = mode);
-    if (mode == _ViewMode.month && !_calendarLoaded && !_calendarLoading) {
-      unawaited(_loadCalendarEvents());
+    if (mode == _ViewMode.month) {
+      // Solo si el mes no está en el caché (p. ej. ya lo cargó la semana).
+      final cached = _monthEvents.containsKey(_monthKey(_displayedMonth));
+      if (!_calendarLoading && (!_calendarLoaded || !cached)) {
+        unawaited(_loadCalendarEvents());
+      }
+    } else {
+      unawaited(_ensureWeekEvents());
     }
   }
 
@@ -855,15 +1188,25 @@ class _ScheduleScreenState extends State<ScheduleScreen> {
         _displayedMonth.year,
         _displayedMonth.month + amount,
       );
+      // El día seleccionado pasa al mismo mes que se muestra.
+      _selectedCalendarDate = DateTime(
+        _displayedMonth.year,
+        _displayedMonth.month,
+      );
     });
+    unawaited(_loadCalendarEvents());
   }
 
   void _showCalendarToday() {
     final today = _dateOnly(_now);
+    final monthChanged =
+        _displayedMonth.year != today.year ||
+        _displayedMonth.month != today.month;
     setState(() {
       _displayedMonth = DateTime(today.year, today.month);
       _selectedCalendarDate = today;
     });
+    if (monthChanged) unawaited(_loadCalendarEvents());
   }
 
   Future<void> _openClassDetail(_ClassSession session) {
@@ -1270,6 +1613,16 @@ class _ScheduleScreenState extends State<ScheduleScreen> {
                   : '${days.length} columnas',
             ),
           ),
+          if (_hasEvaluationWarnings)
+            Padding(
+              padding: EdgeInsets.fromLTRB(
+                expanded ? AppDimens.spaceLg : AppDimens.spaceMd,
+                expanded ? AppDimens.spaceLg : AppDimens.spaceMd,
+                expanded ? AppDimens.spaceLg : AppDimens.spaceMd,
+                0,
+              ),
+              child: _buildWeekEvaluationWarning(),
+            ),
           Padding(
             padding: EdgeInsets.all(
               expanded ? AppDimens.spaceLg : AppDimens.spaceMd,
@@ -1303,6 +1656,7 @@ class _ScheduleScreenState extends State<ScheduleScreen> {
     final sessions = _sessionsForDay(_selectedDay);
     final isToday = _selectedDay == _todayPostgres;
     final showNow = nowOffset != null && isToday;
+    final dayEvents = _eventsOnDay(_selectedDay);
 
     return GestureDetector(
       onHorizontalDragEnd: _handleDaySwipe,
@@ -1322,6 +1676,16 @@ class _ScheduleScreenState extends State<ScheduleScreen> {
                     : '${sessions.length} bloques',
               ),
             ),
+            if (_hasEvaluationWarnings)
+              Padding(
+                padding: EdgeInsets.fromLTRB(
+                  context.isCompact ? AppDimens.spaceMd : AppDimens.spaceLg,
+                  context.isCompact ? AppDimens.spaceMd : AppDimens.spaceLg,
+                  context.isCompact ? AppDimens.spaceMd : AppDimens.spaceLg,
+                  0,
+                ),
+                child: _buildWeekEvaluationWarning(),
+              ),
             Padding(
               padding: EdgeInsets.all(
                 context.isCompact ? AppDimens.spaceMd : AppDimens.spaceLg,
@@ -1356,6 +1720,11 @@ class _ScheduleScreenState extends State<ScheduleScreen> {
                                   dateLabel: _dateLabelFor(_selectedDay),
                                   isToday: isToday,
                                   active: true,
+                                  evaluationCount: _pendingEvaluationsOn(
+                                    _selectedDay,
+                                  ),
+                                  eventTypes: _typesIn(dayEvents),
+                                  dateKey: _isoDate(_dateForDay(_selectedDay)),
                                 ),
                                 _DayGrid(
                                   sessions: sessions,
@@ -1364,6 +1733,8 @@ class _ScheduleScreenState extends State<ScheduleScreen> {
                                   detailed: true,
                                   colorResolver: _colorForSubject,
                                   onBlockTap: _openClassDetail,
+                                  timedEvents: _timedEvents(dayEvents),
+                                  dateKey: _isoDate(_dateForDay(_selectedDay)),
                                 ),
                               ],
                             ),
@@ -1383,7 +1754,8 @@ class _ScheduleScreenState extends State<ScheduleScreen> {
                                 child: _NowBadge(time: _formatClock(_now)),
                               ),
                             ],
-                            if (sessions.isEmpty)
+                            if (sessions.isEmpty &&
+                                _timedEvents(dayEvents).isEmpty)
                               Positioned(
                                 top: _kDayHeaderHeight,
                                 left: 0,
@@ -1399,8 +1771,121 @@ class _ScheduleScreenState extends State<ScheduleScreen> {
                 ),
               ),
             ),
+            _buildDayActivities(dayEvents),
           ],
         ),
+      ),
+    );
+  }
+
+  /// Actividades del día seleccionado (vista diaria), de la misma fuente que
+  /// la vista mensual: primero las que tienen hora real (reuniones, que
+  /// además se marcan en la grilla) y luego "Actividades sin horario"
+  /// (evaluaciones, fines de sprint y eventos personales). Usa las mismas
+  /// tarjetas que la lista del día en la vista mensual.
+  Widget _buildDayActivities(List<_CalendarEvent> events) {
+    final date = _dateForDay(_selectedDay);
+    final timed = _timedEvents(events);
+    final untimed = events
+        .where((e) => e.type != _CalendarEventType.meeting)
+        .toList();
+    final loading = _weekMonths.any(_monthsLoading.contains);
+    final errors = [
+      for (final month in _weekMonths) ?_monthEventErrors[month],
+      ?_evaluationsError,
+    ];
+    final padding = context.isCompact ? AppDimens.spaceMd : AppDimens.spaceLg;
+    Widget subtitle(String text) => Padding(
+      padding: const EdgeInsets.only(
+        top: AppDimens.spaceSm,
+        bottom: AppDimens.spaceXs,
+      ),
+      child: Text(
+        text.toUpperCase(),
+        style: TextStyle(
+          color: AppColors.mutedStrong,
+          fontSize: 11,
+          fontWeight: FontWeight.w900,
+          letterSpacing: 0.6,
+        ),
+      ),
+    );
+    return Padding(
+      key: const ValueKey('day-activities'),
+      padding: EdgeInsets.fromLTRB(padding, 0, padding, padding),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Row(
+            children: [
+              Expanded(
+                child: Text(
+                  'ACTIVIDADES DEL DÍA · ${_fullDateLabel(date).toUpperCase()}',
+                  style: TextStyle(
+                    color: AppColors.text,
+                    fontSize: 13,
+                    fontWeight: FontWeight.w900,
+                    letterSpacing: 0.6,
+                  ),
+                ),
+              ),
+              for (final type in _typesIn(events)) ...[
+                const SizedBox(width: 4),
+                _CalendarTypeMarker(type: type),
+              ],
+            ],
+          ),
+          if (errors.isNotEmpty)
+            Padding(
+              padding: const EdgeInsets.only(top: AppDimens.spaceSm),
+              child: Text(
+                errors.join('\n'),
+                style: TextStyle(
+                  color: AppColors.errorDeep,
+                  fontSize: 12,
+                  fontWeight: FontWeight.w700,
+                ),
+              ),
+            ),
+          if (loading && events.isEmpty)
+            Padding(
+              padding: const EdgeInsets.only(top: AppDimens.spaceSm),
+              child: Text(
+                'Cargando actividades...',
+                style: TextStyle(
+                  color: AppColors.text,
+                  fontSize: 12,
+                  fontWeight: FontWeight.w700,
+                ),
+              ),
+            )
+          else if (events.isEmpty)
+            Padding(
+              padding: const EdgeInsets.only(top: AppDimens.spaceSm),
+              child: Text(
+                'Sin evaluaciones, reuniones ni otras actividades este día.',
+                style: TextStyle(
+                  color: AppColors.mutedStrong,
+                  fontSize: 12,
+                  fontWeight: FontWeight.w700,
+                ),
+              ),
+            ),
+          if (timed.isNotEmpty) ...[
+            subtitle('Con horario'),
+            for (final event in timed) ...[
+              _buildCalendarEventTile(event),
+              const SizedBox(height: AppDimens.spaceSm),
+            ],
+          ],
+          if (untimed.isNotEmpty) ...[
+            subtitle('Actividades sin horario'),
+            for (final event in untimed) ...[
+              _buildCalendarEventTile(event),
+              const SizedBox(height: AppDimens.spaceSm),
+            ],
+          ],
+        ],
       ),
     );
   }
@@ -1549,6 +2034,8 @@ class _ScheduleScreenState extends State<ScheduleScreen> {
                     );
                   },
                 ),
+                const SizedBox(height: AppDimens.spaceMd),
+                _buildCalendarLegend(),
                 const SizedBox(height: AppDimens.spaceLg),
                 Divider(
                   color: AppColors.outline,
@@ -1572,6 +2059,23 @@ class _ScheduleScreenState extends State<ScheduleScreen> {
                     _SheetStamp(label: '${selectedEvents.length} eventos'),
                   ],
                 ),
+                // La vista diaria muestra la semana visible: el atajo solo
+                // aparece si el día seleccionado está en ella.
+                if (_weekDayOf(_selectedCalendarDate) case final day?) ...[
+                  const SizedBox(height: AppDimens.spaceSm),
+                  Align(
+                    alignment: Alignment.centerLeft,
+                    child: NeobrutalistButton(
+                      key: const ValueKey('month-open-day-view'),
+                      label: 'Ver en vista día',
+                      icon: Icons.today_rounded,
+                      onPressed: () {
+                        _selectDay(day);
+                        _setViewMode(_ViewMode.byDay);
+                      },
+                    ),
+                  ),
+                ],
                 const SizedBox(height: AppDimens.spaceMd),
                 if (_calendarError != null) ...[
                   Container(
@@ -1653,6 +2157,140 @@ class _ScheduleScreenState extends State<ScheduleScreen> {
     );
   }
 
+  Widget _buildCalendarLegend() {
+    return Wrap(
+      spacing: AppDimens.spaceMd,
+      runSpacing: AppDimens.spaceXs,
+      children: [
+        for (final type in _kCalendarLegend)
+          Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              _CalendarTypeMarker(
+                key: ValueKey('calendar-legend-marker-${type.name}'),
+                type: type,
+              ),
+              const SizedBox(width: 5),
+              Text(
+                _calendarTypeName(type),
+                style: TextStyle(
+                  color: AppColors.text,
+                  fontSize: 11,
+                  fontWeight: FontWeight.w800,
+                ),
+              ),
+            ],
+          ),
+      ],
+    );
+  }
+
+  /// Advertencia de la vista semanal (misma fuente que la vista mensual y
+  /// que los recordatorios por correo), con dos casos que no se mezclan:
+  ///  - pendientes de esta semana cuya fecha todavía no pasó;
+  ///  - atrasadas: su fecha ya pasó y siguen sin nota (de cualquier semana).
+  /// No se muestra si no hay ninguna.
+  Widget _buildWeekEvaluationWarning() {
+    final upcoming = _weekUpcomingEvaluations;
+    final overdue = _overdueEvaluations;
+    if (upcoming.isEmpty && overdue.isEmpty) return const SizedBox.shrink();
+    const maxShown = 4;
+    final today = _dateOnly(_now);
+    TextStyle itemStyle(Color color) =>
+        TextStyle(color: color, fontSize: 12, fontWeight: FontWeight.w700);
+    Widget title(String text, Key key) => Text(
+      text,
+      key: key,
+      style: TextStyle(
+        color: AppColors.text,
+        fontSize: 13,
+        fontWeight: FontWeight.w900,
+      ),
+    );
+    List<Widget> items(
+      List<_AcademicEvaluation> list,
+      String Function(_AcademicEvaluation) when,
+    ) => [
+      for (final e in list.take(maxShown))
+        Padding(
+          padding: const EdgeInsets.only(top: 2),
+          child: Text(
+            '${when(e)} · ${e.subjectName}: ${e.label}',
+            style: itemStyle(AppColors.text),
+          ),
+        ),
+      if (list.length > maxShown)
+        Padding(
+          padding: const EdgeInsets.only(top: 2),
+          child: Text(
+            'y ${list.length - maxShown} más (ver vista Mes)',
+            style: itemStyle(AppColors.mutedStrong),
+          ),
+        ),
+    ];
+    final upcomingTitle = upcoming.length == 1
+        ? 'Tienes 1 evaluación pendiente esta semana.'
+        : 'Tienes ${upcoming.length} evaluaciones pendientes esta semana.';
+    final overdueTitle = overdue.length == 1
+        ? 'Tienes 1 evaluación atrasada sin calificar.'
+        : 'Tienes ${overdue.length} evaluaciones atrasadas sin calificar.';
+    return Semantics(
+      container: true,
+      label: [
+        if (upcoming.isNotEmpty) upcomingTitle,
+        if (overdue.isNotEmpty) overdueTitle,
+      ].join(' '),
+      child: Container(
+        key: const ValueKey('week-evaluation-warning'),
+        width: double.infinity,
+        margin: const EdgeInsets.only(bottom: AppDimens.spaceMd),
+        padding: const EdgeInsets.all(AppDimens.spaceMd),
+        decoration: BoxDecoration(
+          color: AppColors.warningTint,
+          border: Border.all(
+            color: AppColors.border,
+            width: AppDimens.borderWidth,
+          ),
+        ),
+        child: Row(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Icon(Icons.warning_amber_rounded, color: AppColors.text, size: 22),
+            const SizedBox(width: AppDimens.spaceSm),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  if (upcoming.isNotEmpty) ...[
+                    title(upcomingTitle, const ValueKey('week-upcoming-title')),
+                    const SizedBox(height: AppDimens.spaceXs),
+                    ...items(
+                      upcoming,
+                      (e) =>
+                          '${_kWeekDayFullLabels[e.date.weekday % 7]} ${e.date.day}'
+                          '${_isSameDate(e.date, today) ? ' (hoy)' : ''}',
+                    ),
+                  ],
+                  if (upcoming.isNotEmpty && overdue.isNotEmpty)
+                    const SizedBox(height: AppDimens.spaceSm),
+                  if (overdue.isNotEmpty) ...[
+                    title(overdueTitle, const ValueKey('week-overdue-title')),
+                    const SizedBox(height: AppDimens.spaceXs),
+                    ...items(
+                      overdue,
+                      (e) =>
+                          '${_kWeekDayFullLabels[e.date.weekday % 7]} ${e.date.day} de ${_kMonthNames[e.date.month - 1]}',
+                    ),
+                  ],
+                ],
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
   Widget _buildCalendarDayCell(DateTime date) {
     final events = _eventsForCalendarDate(date);
     final isSelected = _isSameDate(date, _selectedCalendarDate);
@@ -1663,11 +2301,25 @@ class _ScheduleScreenState extends State<ScheduleScreen> {
         : isToday
         ? AppColors.surfaceLow
         : AppColors.surface;
+    // Un indicador por tipo presente, en el orden de la leyenda: ningún
+    // tipo queda oculto y como máximo hay cuatro (no desborda la celda).
+    final counts = <_CalendarEventType, int>{
+      for (final type in _kCalendarLegend)
+        type: events.where((e) => e.type == type).length,
+    };
+    final presentTypes = [
+      for (final type in _kCalendarLegend)
+        if (counts[type]! > 0) type,
+    ];
+    final markerSize = context.isCompact ? 8.0 : 10.0;
+    final eventsLabel = presentTypes.isEmpty
+        ? 'sin eventos'
+        : presentTypes.map((t) => _calendarTypeCount(t, counts[t]!)).join(', ');
 
     return Semantics(
       button: true,
       selected: isSelected,
-      label: '${_fullDateLabel(date)}, ${events.length} eventos',
+      label: '${_fullDateLabel(date)}, $eventsLabel',
       child: MouseRegion(
         cursor: SystemMouseCursors.click,
         child: GestureDetector(
@@ -1693,16 +2345,13 @@ class _ScheduleScreenState extends State<ScheduleScreen> {
                   spacing: 3,
                   runSpacing: 3,
                   children: [
-                    for (final event in events.take(2))
-                      Container(width: 6, height: 6, color: event.color),
-                    if (events.length > 2)
-                      Text(
-                        '+${events.length - 2}',
-                        style: TextStyle(
-                          color: AppColors.text,
-                          fontSize: 8,
-                          fontWeight: FontWeight.w900,
+                    for (final type in presentTypes)
+                      _CalendarTypeMarker(
+                        key: ValueKey(
+                          'calendar-day-marker-${_dateOnly(date).toIso8601String().substring(0, 10)}-${type.name}',
                         ),
+                        type: type,
+                        size: markerSize,
                       ),
                   ],
                 ),
@@ -1715,9 +2364,13 @@ class _ScheduleScreenState extends State<ScheduleScreen> {
   }
 
   Widget _buildCalendarEventTile(_CalendarEvent event) {
-    final detail = event.type == _CalendarEventType.meeting
-        ? '${_formatClock(event.dateTime)} · ${event.groupName}'
-        : event.personalEvent?.description ?? event.groupName;
+    final detail = switch (event.type) {
+      _CalendarEventType.meeting =>
+        '${_formatClock(event.dateTime)} · ${event.groupName}',
+      _CalendarEventType.evaluation =>
+        '${event.groupName} · ${event.evaluation?.statusLabel ?? 'Pendiente'}',
+      _ => event.personalEvent?.description ?? event.groupName,
+    };
     return Container(
       width: double.infinity,
       padding: const EdgeInsets.all(AppDimens.spaceMd),
@@ -1737,7 +2390,7 @@ class _ScheduleScreenState extends State<ScheduleScreen> {
             ),
             width: 8,
             height: 36,
-            color: event.color,
+            color: event.stripeColor,
           ),
           const SizedBox(width: AppDimens.spaceMd),
           Expanded(
@@ -1936,6 +2589,9 @@ class _ScheduleScreenState extends State<ScheduleScreen> {
             dateLabel: _dateLabelFor(day),
             isToday: day == _todayPostgres,
             active: _selectedDay == day,
+            evaluationCount: _pendingEvaluationsOn(day),
+            eventTypes: _typesIn(_eventsOnDay(day)),
+            dateKey: _isoDate(_dateForDay(day)),
             onTap: () {
               _selectDay(day);
               _setViewMode(_ViewMode.byDay);
@@ -1948,6 +2604,8 @@ class _ScheduleScreenState extends State<ScheduleScreen> {
             detailed: false,
             colorResolver: _colorForSubject,
             onBlockTap: _openClassDetail,
+            timedEvents: _timedEvents(_eventsOnDay(day)),
+            dateKey: _isoDate(_dateForDay(day)),
           ),
         ],
       ),
@@ -2002,6 +2660,13 @@ class _ScheduleScreenState extends State<ScheduleScreen> {
                                       dateLabel: _dateLabelFor(days[i]),
                                       isToday: days[i] == _todayPostgres,
                                       active: _selectedDay == days[i],
+                                      evaluationCount: _pendingEvaluationsOn(
+                                        days[i],
+                                      ),
+                                      eventTypes: _typesIn(
+                                        _eventsOnDay(days[i]),
+                                      ),
+                                      dateKey: _isoDate(_dateForDay(days[i])),
                                       onTap: () {
                                         _selectDay(days[i]);
                                         _setViewMode(_ViewMode.byDay);
@@ -2014,6 +2679,10 @@ class _ScheduleScreenState extends State<ScheduleScreen> {
                                       detailed: dayWidth >= 170,
                                       colorResolver: _colorForSubject,
                                       onBlockTap: _openClassDetail,
+                                      timedEvents: _timedEvents(
+                                        _eventsOnDay(days[i]),
+                                      ),
+                                      dateKey: _isoDate(_dateForDay(days[i])),
                                     ),
                                   ],
                                 ),
@@ -2235,9 +2904,16 @@ class _DayGrid extends StatelessWidget {
     required this.detailed,
     required this.colorResolver,
     required this.onBlockTap,
+    this.timedEvents = const [],
+    this.dateKey = '',
   });
 
   final List<_ClassSession> sessions;
+  // Eventos con hora real (reuniones): marca fina en su hora de inicio, sin
+  // duración inventada. Fuera del rango visible no se dibujan (siguen en la
+  // lista del día).
+  final List<_CalendarEvent> timedEvents;
+  final String dateKey;
   final double hourHeight;
   final double gridHeight;
   final bool detailed;
@@ -2276,10 +2952,50 @@ class _DayGrid extends StatelessWidget {
                   child: ColoredBox(color: _kSoftInk),
                 ),
               for (final lane in positioned) _buildBlock(lane, columnWidth),
+              for (final event in timedEvents) ?_buildTimedPin(event),
             ],
           ),
         );
       },
+    );
+  }
+
+  Widget? _buildTimedPin(_CalendarEvent event) {
+    final minutes = event.dateTime.hour * 60 + event.dateTime.minute;
+    if (minutes < _kStartHour * 60 || minutes >= _kEndHour * 60) return null;
+    final top = ((minutes - _kStartHour * 60) / 60) * hourHeight;
+    final clock =
+        '${event.dateTime.hour.toString().padLeft(2, '0')}:${event.dateTime.minute.toString().padLeft(2, '0')}';
+    return Positioned(
+      key: ValueKey('timed-event-$dateKey-$clock-${event.title}'),
+      top: (top - 1).clamp(0.0, math.max(0.0, gridHeight - 16)),
+      left: 0,
+      right: 0,
+      child: Tooltip(
+        message: '${event.typeLabel} · ${event.groupName} · $clock',
+        child: Row(
+          children: [
+            Container(
+              padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 1),
+              decoration: BoxDecoration(
+                color: event.color,
+                border: Border.all(color: AppColors.text, width: 1),
+              ),
+              child: Text(
+                detailed ? '$clock ${event.title}' : clock,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(
+                  color: AppColors.surface,
+                  fontSize: 9.5,
+                  fontWeight: FontWeight.w900,
+                ),
+              ),
+            ),
+            Expanded(child: Container(height: 2, color: event.color)),
+          ],
+        ),
+      ),
     );
   }
 
@@ -2655,6 +3371,9 @@ class _DayHeaderCell extends StatelessWidget {
     required this.dateLabel,
     required this.isToday,
     required this.active,
+    this.evaluationCount = 0,
+    this.eventTypes = const [],
+    this.dateKey = '',
     this.onTap,
   });
 
@@ -2662,6 +3381,11 @@ class _DayHeaderCell extends StatelessWidget {
   final String dateLabel;
   final bool isToday;
   final bool active;
+  // Evaluaciones académicas pendientes ese día (advertencia semanal).
+  final int evaluationCount;
+  // Tipos de evento del día (mismos marcadores y orden que la vista mensual).
+  final List<_CalendarEventType> eventTypes;
+  final String dateKey;
   final VoidCallback? onTap;
 
   @override
@@ -2710,6 +3434,49 @@ class _DayHeaderCell extends StatelessWidget {
               ),
             ),
           ),
+          if (eventTypes.isNotEmpty) ...[
+            const SizedBox(width: 4),
+            // FittedBox: en columnas angostas los marcadores se achican en
+            // vez de desbordar el alto fijo del encabezado.
+            Flexible(
+              child: FittedBox(
+                fit: BoxFit.scaleDown,
+                child: Semantics(
+                  label: eventTypes.map(_calendarTypeName).join(', '),
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      for (final type in eventTypes)
+                        Padding(
+                          padding: const EdgeInsets.only(right: 2),
+                          child: _CalendarTypeMarker(
+                            key: ValueKey(
+                              'week-day-marker-$dateKey-${type.name}',
+                            ),
+                            type: type,
+                            size: 8,
+                          ),
+                        ),
+                    ],
+                  ),
+                ),
+              ),
+            ),
+          ],
+          if (evaluationCount > 0) ...[
+            const SizedBox(width: 4),
+            Tooltip(
+              message: evaluationCount == 1
+                  ? '1 evaluación pendiente'
+                  : '$evaluationCount evaluaciones pendientes',
+              child: Icon(
+                Icons.warning_amber_rounded,
+                key: const ValueKey('day-evaluation-marker'),
+                size: 14,
+                color: AppColors.errorDeep,
+              ),
+            ),
+          ],
           if (isToday) ...[
             const SizedBox(width: 4),
             Container(
@@ -3373,11 +4140,14 @@ class _CalendarEventEditorState extends State<_CalendarEventEditor> {
   Future<void> _pickDate() async {
     final now = DateTime.now();
     final today = DateTime(now.year, now.month, now.day);
-    final picked = await showDatePicker(
+    final picked = await showNeobrutalistDatePicker(
       context: context,
       initialDate: _date.isBefore(today) ? today : _date,
       firstDate: today,
       lastDate: DateTime(2100),
+      helpText: 'FECHA DEL EVENTO',
+      confirmText: 'CONFIRMAR',
+      cancelText: 'CANCELAR',
     );
     if (picked != null && mounted) {
       setState(() => _date = DateTime(picked.year, picked.month, picked.day));
