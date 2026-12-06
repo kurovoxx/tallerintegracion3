@@ -46,12 +46,13 @@ void main() {
     required http.Client client,
     Future<bool> Function(Uint8List, String, String)? openAttachment,
     Future<String?> Function(Uint8List, String, String)? saveAttachment,
+    Map<String, dynamic>? resource,
   }) async {
     await tester.pumpWidget(
       MaterialApp(
         home: Scaffold(
           body: debugBuildResourceViewer(
-            pdfResource,
+            resource ?? pdfResource,
             client: client,
             openAttachment: openAttachment,
             saveAttachment: saveAttachment,
@@ -103,6 +104,37 @@ void main() {
     expect(openedName, 'guia.pdf');
     expect(openedMime, 'application/pdf');
     expect(find.textContaining('Abriendo guia.pdf'), findsOneWidget);
+  });
+
+  testWidgets('PDF con bytes locales no llama al endpoint', (tester) async {
+    var requests = 0;
+    final client = MockClient((_) async {
+      requests++;
+      return http.Response('', 500);
+    });
+    addTearDown(client.close);
+    Uint8List? openedBytes;
+    final localResource = <String, dynamic>{
+      ...pdfResource,
+      'local_bytes': pdfBytes,
+      'mime': 'application/pdf',
+    };
+
+    await pumpViewer(
+      tester,
+      client: client,
+      resource: localResource,
+      openAttachment: (bytes, _, _) async {
+        openedBytes = bytes;
+        return true;
+      },
+    );
+
+    await tester.tap(find.text('ABRIR PDF'));
+    await tester.pumpAndSettle();
+
+    expect(requests, 0);
+    expect(openedBytes, pdfBytes);
   });
 
   testWidgets('DESCARGAR entrega los mismos bytes y reporta la ruta', (

@@ -46,7 +46,7 @@ func (m *MockClient) DownloadAttachment(ctx context.Context, ownerID, fileID str
 		return nil, "", err
 	}
 	file := m.files[fileID]
-	if file == nil {
+	if file == nil || !m.matchesActiveAccountLocked(ownerID, file) {
 		return nil, "", &DriveError{Code: 404, Message: "adjunto no disponible"}
 	}
 	if file.OwnerID != ownerID {

@@ -73,12 +73,16 @@ func (s *NoteService) reconcileOneNote(ctx context.Context, userID string, n *mo
 	if mdID == "" {
 		return nil // Nunca sincronizada: la crea el pipeline, no este run.
 	}
+	activeEmail := ""
 	if s.driveAccount != nil && s.driveLocations != nil {
-		if activeEmail, e := s.driveAccount.ConnectedDriveEmail(ctx, userID); e == nil && activeEmail != "" {
-			loc, e := s.driveLocations.GetCurrent(ctx, model.DriveEntityNote, n.ID)
-			if e != nil || loc == nil || !strings.EqualFold(loc.DriveAccountEmail, activeEmail) {
-				return nil // no interpretar el ID de otra cuenta como borrado
-			}
+		if email, e := s.driveAccount.ConnectedDriveEmail(ctx, userID); e == nil {
+			activeEmail = strings.TrimSpace(email)
+		}
+	}
+	if activeEmail != "" && s.driveLocations != nil {
+		loc, e := s.driveLocations.GetCurrent(ctx, model.DriveEntityNote, n.ID)
+		if e != nil || loc == nil || !strings.EqualFold(loc.DriveAccountEmail, activeEmail) {
+			return nil // no interpretar el ID de otra cuenta como borrado
 		}
 	}
 	if _, ok := active[mdID]; !ok {
@@ -117,6 +121,12 @@ func (s *NoteService) reconcileOneNote(ctx context.Context, userID string, n *mo
 	for _, att := range atts {
 		if att.ExternalFileID == "" {
 			continue
+		}
+		if activeEmail != "" && s.driveLocations != nil {
+			attLoc, e := s.driveLocations.GetCurrent(ctx, model.DriveEntityAttachment, att.ID)
+			if e != nil || attLoc == nil || !strings.EqualFold(attLoc.DriveAccountEmail, activeEmail) {
+				continue // el adjunto aún vive en otra cuenta Drive; no borrarlo
+			}
 		}
 		if _, ok := active[att.ExternalFileID]; ok {
 			continue

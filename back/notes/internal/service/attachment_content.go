@@ -56,5 +56,12 @@ func (s *NoteService) GetAttachmentContent(ctx context.Context, requesterID, not
 	if len(data) > drive.MaxAttachmentBytes {
 		return nil, "", nil, newServiceError(utils.ErrFileTooLarge)
 	}
+	if s.driveAccount != nil && s.driveLocations != nil {
+		if email, e := s.driveAccount.ConnectedDriveEmail(ctx, note.UserID); e == nil && email != "" {
+			if cur, cErr := s.driveLocations.GetCurrent(ctx, model.DriveEntityAttachment, att.ID); cErr == nil && cur == nil {
+				_ = s.driveLocations.SetCurrent(ctx, note.UserID, model.DriveEntityAttachment, att.ID, email, att.ExternalFileID, nil)
+			}
+		}
+	}
 	return data, contentType, att, nil
 }
