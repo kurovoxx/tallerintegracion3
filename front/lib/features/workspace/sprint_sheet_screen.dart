@@ -105,7 +105,7 @@ class _SprintSheetScreenState extends State<SprintSheetScreen> {
   List<SprintSheetInfo> _realSheets = const [];
   bool _creatingReal = false;
 
-  /// Índice de la hoja real seleccionada en los chips.
+  /// Índice de la hoja real seleccionada en el selector.
   int _realSheetIndex = 0;
 
   /// Miembros por user_id (nombres) y horas por tarea y fecha ISO.
@@ -1555,34 +1555,73 @@ class _SprintSheetScreenState extends State<SprintSheetScreen> {
     );
     final currentCard = sheets.isEmpty
         ? emptyCard
-        : Container(
-            padding: const EdgeInsets.symmetric(vertical: 10, horizontal: 12),
-            decoration: BoxDecoration(
-              color: AppColors.accentYellow,
-              border: Border.all(color: AppColors.outline, width: 2),
-              borderRadius: BorderRadius.circular(AppDimens.radius),
-              boxShadow: AppShadows.button,
-            ),
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.center,
-              children: [
-                Text(
-                  'SPRINT ${_realSheetIndex + 1} DE ${sheets.length}',
-                  style: TextStyle(
-                    fontWeight: FontWeight.w900,
-                    fontSize: 11,
-                    color: AppColors.text,
-                    letterSpacing: 0.6,
+        : PopupMenuButton<int>(
+            key: const ValueKey('real-sprint-selector'),
+            initialValue: _realSheetIndex,
+            tooltip: 'Seleccionar sprint',
+            onSelected: (index) => setState(() => _realSheetIndex = index),
+            itemBuilder: (context) => [
+              for (var index = 0; index < sheets.length; index++)
+                PopupMenuItem<int>(
+                  value: index,
+                  child: Text(
+                    sheets[index].name.toUpperCase(),
+                    style: TextStyle(
+                      fontWeight: FontWeight.w900,
+                      color: AppColors.text,
+                    ),
                   ),
                 ),
-                const SizedBox(height: 4),
-                Text(
-                  '${_fmtDateLabel(sheets[_realSheetIndex].periodStart)} → ${_fmtDateLabel(sheets[_realSheetIndex].periodEnd)}',
-                  style: TextStyle(fontSize: 9, color: AppColors.muted),
-                  textAlign: TextAlign.center,
-                ),
-              ],
+            ],
+            child: Container(
+              padding: const EdgeInsets.symmetric(vertical: 10, horizontal: 12),
+              decoration: BoxDecoration(
+                color: AppColors.accentYellow,
+                border: Border.all(color: AppColors.outline, width: 2),
+                borderRadius: BorderRadius.circular(AppDimens.radius),
+                boxShadow: AppShadows.button,
+              ),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.center,
+                children: [
+                  Text(
+                    'SPRINT ${_realSheetIndex + 1} DE ${sheets.length}',
+                    style: TextStyle(
+                      fontWeight: FontWeight.w900,
+                      fontSize: 11,
+                      color: AppColors.text,
+                      letterSpacing: 0.6,
+                    ),
+                  ),
+                  const SizedBox(height: 4),
+                  Row(
+                    mainAxisAlignment: MainAxisAlignment.center,
+                    children: [
+                      Flexible(
+                        child: Text(
+                          sheets[_realSheetIndex].name.toUpperCase(),
+                          style: TextStyle(
+                            fontWeight: FontWeight.w900,
+                            fontSize: 12,
+                            color: AppColors.text,
+                          ),
+                          textAlign: TextAlign.center,
+                          overflow: TextOverflow.ellipsis,
+                        ),
+                      ),
+                      const SizedBox(width: 4),
+                      const Icon(Icons.arrow_drop_down_rounded, size: 18),
+                    ],
+                  ),
+                  const SizedBox(height: 2),
+                  Text(
+                    '${_fmtDateLabel(sheets[_realSheetIndex].periodStart)} → ${_fmtDateLabel(sheets[_realSheetIndex].periodEnd)}',
+                    style: TextStyle(fontSize: 9, color: AppColors.muted),
+                    textAlign: TextAlign.center,
+                  ),
+                ],
+              ),
             ),
           );
     final previous = NeobrutalistButton(
@@ -1602,6 +1641,16 @@ class _SprintSheetScreenState extends State<SprintSheetScreen> {
           : null,
     );
     final actions = <Widget>[
+      if (_activeSheet != null && sheets.length > 1)
+        NeobrutalistIconButton(
+          key: ValueKey('delete-sheet-${_activeSheet!.id}'),
+          icon: Icons.delete_outline_rounded,
+          tooltip: 'Eliminar ${_activeSheet!.name}',
+          variant: NeobrutalistButtonVariant.danger,
+          onPressed: _loadingReal
+              ? null
+              : () => _deleteRealSheet(_activeSheet!),
+        ),
       NeobrutalistButton(
         label: '+ NUEVO SPRINT',
         icon: Icons.add_circle_outline_rounded,
@@ -1620,41 +1669,6 @@ class _SprintSheetScreenState extends State<SprintSheetScreen> {
         onPressed: _showBurndownDialog,
       ),
     ];
-    final sheetTabs = Wrap(
-      spacing: 8,
-      runSpacing: 8,
-      children: [
-        for (var index = 0; index < sheets.length; index++)
-          Row(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              NeobrutalistButton(
-                label: sheets[index].name,
-                variant: index == _realSheetIndex
-                    ? NeobrutalistButtonVariant.accent
-                    : NeobrutalistButtonVariant.secondary,
-                padding: const EdgeInsets.symmetric(
-                  horizontal: 12,
-                  vertical: 8,
-                ),
-                onPressed: _loadingReal
-                    ? null
-                    : () => setState(() => _realSheetIndex = index),
-              ),
-              if (sheets.length > 1)
-                NeobrutalistIconButton(
-                  key: ValueKey('delete-sheet-${sheets[index].id}'),
-                  icon: Icons.close_rounded,
-                  tooltip: 'Eliminar ${sheets[index].name}',
-                  variant: NeobrutalistButtonVariant.danger,
-                  onPressed: _loadingReal
-                      ? null
-                      : () => _deleteRealSheet(sheets[index]),
-                ),
-            ],
-          ),
-      ],
-    );
 
     if (context.isCompact) {
       return Column(
@@ -1674,7 +1688,6 @@ class _SprintSheetScreenState extends State<SprintSheetScreen> {
             ),
           const SizedBox(height: 8),
           Wrap(spacing: 8, runSpacing: 8, children: actions),
-          if (sheets.isNotEmpty) ...[const SizedBox(height: 8), sheetTabs],
         ],
       );
     }
@@ -1700,7 +1713,6 @@ class _SprintSheetScreenState extends State<SprintSheetScreen> {
             ],
           ],
         ),
-        if (sheets.isNotEmpty) ...[const SizedBox(height: 8), sheetTabs],
       ],
     );
   }

@@ -182,6 +182,99 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
+  testWidgets(
+    'el calendario mensual muestra evaluaciones por curso con color',
+    (tester) async {
+      SharedPreferences.setMockInitialValues({});
+      await SessionManager.saveSession('jwt-test', {'id': 'u'});
+      addTearDown(SessionManager.clear);
+      final today = DateUtils.dateOnly(DateTime.now());
+      final academicApi = AcademicApi(
+        client: MockClient((request) async {
+          Object body = {'items': []};
+          if (request.url.path == '/curricula') {
+            body = {
+              'items': [
+                {'id': 'curriculum-1', 'name': 'Malla'},
+              ],
+            };
+          } else if (request.url.path == '/curricula/curriculum-1/subjects') {
+            body = {
+              'items': [
+                {
+                  'id': 'subject-1',
+                  'curriculum_id': 'curriculum-1',
+                  'name': 'Cálculo III',
+                  'status': 'in_progress',
+                },
+              ],
+            };
+          } else if (request.url.path == '/subjects/subject-1/grades') {
+            body = {
+              'items': [
+                {
+                  'grade': {
+                    'id': 'grade-1',
+                    'subject_id': 'subject-1',
+                    'name': 'Certamen 1',
+                    'scheduled_date': _dateString(today),
+                    'weight': 0.5,
+                  },
+                  'children': [
+                    {
+                      'id': 'grade-1-part-a',
+                      'subject_id': 'subject-1',
+                      'parent_grade_id': 'grade-1',
+                      'name': 'Parte A',
+                      'scheduled_date': _dateString(today),
+                      'weight': 1,
+                    },
+                  ],
+                },
+              ],
+            };
+          }
+          return http.Response(
+            jsonEncode(body),
+            200,
+            headers: {'content-type': 'application/json'},
+          );
+        }),
+        baseUrl: 'http://academic',
+      );
+      final socialService = _CalendarSocialService(
+        groups: const [],
+        meetings: const {},
+        sprintSheets: const {},
+      );
+      addTearDown(academicApi.dispose);
+      addTearDown(socialService.dispose);
+
+      await pumpSchedule(
+        tester,
+        const Size(1440, 1000),
+        socialService: socialService,
+        academicApi: academicApi,
+      );
+      await tester.tap(find.text('MES'));
+      await tester.pumpAndSettle();
+
+      expect(find.text('Certamen 1'), findsOneWidget);
+      expect(find.text('Parte A'), findsOneWidget);
+      expect(find.text('EVALUACIÓN'), findsNWidgets(2));
+      expect(find.text('Cálculo III'), findsNWidgets(2));
+      for (final title in ['Certamen 1', 'Parte A']) {
+        final stripe = tester.widget<Container>(
+          find.byKey(
+            ValueKey('calendar-event-color-evaluation-Cálculo III-$title'),
+          ),
+        );
+        expect(stripe.color, isNotNull);
+      }
+      expect(tester.takeException(), isNull);
+    },
+  );
+
   testWidgets('telefono angosto soporta la ficha de detalle sin desbordes', (
     tester,
   ) async {

@@ -230,7 +230,7 @@ List<_ClassSession> _buildMockSessions() => const [
 // Eventos del calendario mensual
 // ---------------------------------------------------------------------------
 
-enum _CalendarEventType { meeting, sprintEnd, personal }
+enum _CalendarEventType { meeting, sprintEnd, personal, evaluation }
 
 class _CalendarEvent {
   const _CalendarEvent({
@@ -239,6 +239,7 @@ class _CalendarEvent {
     required this.groupName,
     required this.type,
     this.personalEvent,
+    this.colorOverride,
   });
 
   final DateTime dateTime;
@@ -246,18 +247,23 @@ class _CalendarEvent {
   final String groupName;
   final _CalendarEventType type;
   final AcademicCalendarEvent? personalEvent;
+  final Color? colorOverride;
 
-  Color get color => switch (type) {
-    _CalendarEventType.meeting => AppColors.accentBlue,
-    _CalendarEventType.sprintEnd => AppColors.subjectPeach,
-    _CalendarEventType.personal => AppColors.accentYellow,
-  };
+  Color get color =>
+      colorOverride ??
+      switch (type) {
+        _CalendarEventType.meeting => AppColors.accentBlue,
+        _CalendarEventType.sprintEnd => AppColors.subjectPeach,
+        _CalendarEventType.personal => AppColors.accentYellow,
+        _CalendarEventType.evaluation => AppColors.subjectCoral,
+      };
 
   String get typeLabel => switch (type) {
     _CalendarEventType.meeting => 'Reunión',
     _CalendarEventType.sprintEnd => 'Fin de sprint',
     _CalendarEventType.personal =>
       'Personal · ${_calendarEventTypeLabel(personalEvent?.type ?? 'other')}',
+    _CalendarEventType.evaluation => 'Evaluación',
   };
 }
 
@@ -442,6 +448,67 @@ class _ScheduleScreenState extends State<ScheduleScreen> {
       }
     } catch (error) {
       errors.add('No se pudieron cargar tus eventos personales: $error');
+    }
+
+    try {
+      final curricula = await _academicApi.listCurricula();
+      if (curricula.isNotEmpty) {
+        final subjects = await _academicApi.listSubjects(curricula.first.id);
+        final gradeResults = await Future.wait(
+          subjects.map((subject) async {
+            try {
+              return (
+                subject: subject,
+                grades: await _academicApi.listGrades(subject.id),
+                error: null,
+              );
+            } catch (error) {
+              return (subject: subject, grades: null, error: error);
+            }
+          }),
+        );
+
+        for (final result in gradeResults) {
+          final error = result.error;
+          if (error != null) {
+            errors.add(
+              '${result.subject.name}: no se pudieron cargar las evaluaciones ($error).',
+            );
+            continue;
+          }
+
+          final nodes = result.grades ?? const <AcademicGradeNode>[];
+          final grades = [
+            for (final node in nodes) node.grade,
+            for (final node in nodes) ...node.children,
+          ];
+          for (final grade in grades) {
+            final rawDate = grade.scheduledDate;
+            if (rawDate == null || rawDate.trim().isEmpty) continue;
+            final date = _parseCalendarDate(rawDate);
+            if (date == null) {
+              errors.add(
+                '${result.subject.name}: fecha inválida en "${grade.name}".',
+              );
+              continue;
+            }
+            if (date.isBefore(today)) continue;
+            events.add(
+              _CalendarEvent(
+                dateTime: date,
+                title: grade.name,
+                groupName: result.subject.name,
+                type: _CalendarEventType.evaluation,
+                colorOverride: _colorForSubject(result.subject.id),
+              ),
+            );
+          }
+        }
+      }
+    } catch (error) {
+      errors.add(
+        'No se pudieron cargar las evaluaciones de los cursos: $error',
+      );
     }
 
     try {
@@ -1664,7 +1731,14 @@ class _ScheduleScreenState extends State<ScheduleScreen> {
       child: Row(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Container(width: 8, height: 36, color: event.color),
+          Container(
+            key: ValueKey(
+              'calendar-event-color-${event.type.name}-${event.groupName}-${event.title}',
+            ),
+            width: 8,
+            height: 36,
+            color: event.color,
+          ),
           const SizedBox(width: AppDimens.spaceMd),
           Expanded(
             child: Column(

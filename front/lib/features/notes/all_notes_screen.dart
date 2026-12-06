@@ -710,15 +710,19 @@ class AllNotesScreenState extends State<AllNotesScreen> {
             final remoteId = n['id'] as String?;
             if (remoteId == null || remoteId.isEmpty) continue;
             remoteIds.add(remoteId);
+            final remoteVersion = (n['version'] as num?)?.toInt() ?? 0;
             // Copia de otro apunte que nunca llegó a Drive (p. ej. intentada
             // sin Drive conectado): no se muestra como apunte copiado. Si ya
             // estaba en la caché local se retira solo esa fila (sin tombstone
             // ni cambios en el servidor), salvo que tenga ediciones locales.
             if (isIncompleteNoteCopy(n)) {
-              final ghost = cached[remoteId];
-              if (ghost != null && !ghost.needsSync) {
-                await _repo!.deleteNote(remoteId);
-              }
+              await _db!.transaction(() async {
+                final latest =
+                    await _repo!.getNoteById(remoteId) ?? cached[remoteId];
+                if (latest != null && !latest.needsSync) {
+                  await _repo!.deleteNote(remoteId);
+                }
+              });
               _ownedNoteIds.remove(remoteId);
               continue;
             }
@@ -736,35 +740,40 @@ class AllNotesScreenState extends State<AllNotesScreen> {
             if (n.containsKey('is_liked')) {
               _isLiked[remoteId] = n['is_liked'] == true;
             }
-            // El listado se pidió antes de resolver creaciones/ediciones. Una
-            // respuesta antigua no puede rebajar una versión ya confirmada.
-            final remoteVersion = (n['version'] as num?)?.toInt();
-            if (cached[remoteId]?.needsSync == true ||
-                (cached[remoteId]?.version ?? 0) > (remoteVersion ?? 0)) {
-              continue;
-            }
             if (!_sessionStillOwner()) return;
-            _ownedNoteIds.add(remoteId);
-            await _repo!.upsertNote(
-              _stampOwner(
-                LocalNote(
-                  needsSync: false,
-                  id: remoteId,
-                  version: (n['version'] as num?)?.toInt(),
-                  title: n['title'] as String? ?? 'Sin título',
-                  content:
-                      n['content'] as String? ??
-                      cached[remoteId]?.content ??
-                      '',
-                  visibility: n['visibility'] as String? ?? 'private',
-                  updatedAt: n['updated_at'] != null
-                      ? DateTime.tryParse(n['updated_at'].toString()) ??
-                            DateTime.now()
-                      : DateTime.now(),
-                  ownerUserId: _ownerId(),
+            // El listado y la caché inicial pueden quedar obsoletos mientras
+            // se descarga el contenido. Releer dentro de la misma transacción
+            // que hace el upsert evita que esa respuesta antigua borre
+            // needsSync=true y el borrador local recién guardado.
+            var adoptedRemote = false;
+            await _db!.transaction(() async {
+              final latest =
+                  await _repo!.getNoteById(remoteId) ?? cached[remoteId];
+              if (latest?.needsSync == true ||
+                  (latest?.version ?? 0) > remoteVersion) {
+                return;
+              }
+              await _repo!.upsertNote(
+                _stampOwner(
+                  LocalNote(
+                    needsSync: false,
+                    id: remoteId,
+                    version: remoteVersion,
+                    title: n['title'] as String? ?? 'Sin título',
+                    content: n['content'] as String? ?? latest?.content ?? '',
+                    visibility: n['visibility'] as String? ?? 'private',
+                    updatedAt: n['updated_at'] != null
+                        ? DateTime.tryParse(n['updated_at'].toString()) ??
+                              DateTime.now()
+                        : DateTime.now(),
+                    ownerUserId: _ownerId(),
+                  ),
                 ),
-              ),
-            );
+              );
+              adoptedRemote = true;
+            });
+            if (!adoptedRemote) continue;
+            _ownedNoteIds.add(remoteId);
           } catch (_) {}
         }
         // Repintar con los likes recién adoptados del servidor.
@@ -1853,12 +1862,21 @@ class AllNotesScreenState extends State<AllNotesScreen> {
         return _RemoteResult(ok: true, status: 200, data: data);
       }
       final parsed = _parseBackendError(utf8.decode(res.bodyBytes));
-      return _RemoteResult(
+      final result = _RemoteResult(
         ok: false,
         status: res.statusCode,
         code: parsed['code'],
         message: parsed['message'],
       );
+      // Una nota cuyo archivo ya no es accesible en Drive sigue teniendo una
+      // copia local editable. Marcarla pendiente aquí evita que el siguiente
+      // guardado vuelva a tratarla como una nota remota sincronizada.
+      if (_isDriveUnavailable(result)) {
+        await _applyLocalUpsert(note.copyWith(needsSync: true));
+        _noteSyncState[note.id] = _NoteSyncState.error;
+        if (mounted) setState(() {});
+      }
+      return result;
     } catch (e) {
       return _RemoteResult(ok: false, status: -1, message: e.toString());
     }
@@ -2027,8 +2045,14 @@ class AllNotesScreenState extends State<AllNotesScreen> {
   /// code note_unavailable o mensaje "no disponible").
   bool _isDriveUnavailable(_RemoteResult r) {
     if (r.code == 'note_unavailable') return true;
-    if ((r.message ?? '').contains('no disponible')) return true;
-    return r.status == 404;
+    final message = (r.message ?? '').toLowerCase();
+    if (message.contains('no disponible')) return true;
+    if (r.status == 403 &&
+        message.contains('google drive') &&
+        (message.contains('conecte') || message.contains('renueve'))) {
+      return true;
+    }
+    return r.status == 404 && r.code != 'note_deleted';
   }
 
   /// Persiste [note] localmente. La escritura en SQLite ocurre aunque la
@@ -2187,7 +2211,7 @@ class AllNotesScreenState extends State<AllNotesScreen> {
     if (remote.code == 'missing_version') {
       return _EditSaveOutcome.missingVersion;
     }
-    if (remote.code == 'note_unavailable' || remote.status == 404) {
+    if (_isDriveUnavailable(remote)) {
       await _applyLocalUpsert(
         note.copyWith(
           title: title,
@@ -2197,6 +2221,7 @@ class AllNotesScreenState extends State<AllNotesScreen> {
           needsSync: true,
         ),
       );
+      _noteSyncState[note.id] = _NoteSyncState.error;
       return _EditSaveOutcome.synced;
     }
     if (remote.status == -1) return _EditSaveOutcome.offline;

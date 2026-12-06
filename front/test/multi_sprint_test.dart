@@ -112,6 +112,8 @@ void main() {
       await tester.pumpAndSettle();
       expect(patched!['name'], 'Sprint renombrado');
       expect(find.text('Solo Sprint 1'), findsNothing);
+      await tester.tap(find.byKey(const ValueKey('real-sprint-selector')));
+      await tester.pumpAndSettle();
       await tester.tap(find.text('SPRINT 1'));
       await tester.pumpAndSettle();
       expect(find.text('Solo Sprint 1'), findsOneWidget);
@@ -120,6 +122,68 @@ void main() {
       await SessionManager.clear();
     },
   );
+
+  testWidgets('los sprints se seleccionan desde el menú amarillo', (
+    tester,
+  ) async {
+    SharedPreferences.setMockInitialValues({});
+    await SessionManager.saveSession('jwt', {'id': 'u'});
+    const gid = '11111111-1111-1111-1111-111111111111';
+    final sheets = [
+      for (var index = 1; index <= 13; index++)
+        {
+          'id': 'sheet-$index',
+          'name': 'Sprint $index',
+          'period_start': '2026-09-30',
+          'period_end': '2026-10-15',
+        },
+    ];
+    final svc = SocialService(
+      client: MockClient((request) async {
+        Object body = {};
+        if (request.url.servicePath.endsWith('/workspace')) {
+          body = {
+            'group': {'id': gid},
+            'sprint_sheet': {'sheets': sheets, 'tasks': []},
+          };
+        } else if (request.url.servicePath.endsWith('/members')) {
+          body = [];
+        }
+        return http.Response(
+          jsonEncode(body),
+          200,
+          headers: {'content-type': 'application/json; charset=utf-8'},
+        );
+      }),
+    );
+    tester.view.physicalSize = const Size(1600, 500);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+
+    await tester.pumpWidget(
+      MaterialApp(
+        home: SprintSheetScreen(groupId: gid, service: svc),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    final selector = find.byKey(const ValueKey('real-sprint-selector'));
+    expect(selector, findsOneWidget);
+    await tester.tap(selector);
+    await tester.pumpAndSettle();
+    await tester.ensureVisible(find.text('SPRINT 13'));
+    await tester.tap(find.text('SPRINT 13'));
+    await tester.pumpAndSettle();
+    expect(find.text('SPRINT 13 DE 13'), findsOneWidget);
+    expect(find.byKey(const ValueKey('real-sprint-tabs-scroll')), findsNothing);
+    expect(tester.takeException(), isNull);
+
+    await tester.pumpWidget(const SizedBox());
+    svc.dispose();
+    await SessionManager.clear();
+  });
+
   test('createSprintTask envía sheet_id explícito', () async {
     SharedPreferences.setMockInitialValues({});
     await SessionManager.saveSession('jwt', null);
