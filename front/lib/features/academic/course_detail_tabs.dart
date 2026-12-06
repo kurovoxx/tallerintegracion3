@@ -745,6 +745,9 @@ class _EvaluationsTabState extends State<EvaluationsTab> {
           _sectionHeader('CALCULADORA · SIMULADOR'),
           const SizedBox(height: AppDimens.spaceMd),
           GradeCalculatorScreen(
+            // Un estado por ramo: la escala detectada (1.0–7.0 / 10–70) y
+            // las ediciones no pasan de un ramo a otro.
+            key: ValueKey('grade-calculator-${widget.subjectName}'),
             embedded: true,
             initialCourse: widget.subjectName.isEmpty
                 ? null

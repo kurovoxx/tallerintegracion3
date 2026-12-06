@@ -9,6 +9,7 @@ import '../../core/widgets/neobrutalism.dart';
 import 'academic_api.dart';
 import 'academic_mappers.dart';
 import 'academic_models.dart';
+import 'grade_scale.dart';
 
 enum _ResultState { none, success, reached, invalid }
 
@@ -27,6 +28,14 @@ int toRawScore(double uiScore) {
 
 double fromRawScore(int rawScore) => rawScore / 10;
 
+/// Nota de un campo en escala 1–7 (la que usa el cálculo), a partir del
+/// canónico 10–70: "40", "4", "4.0" y "4,0" dan exactamente 4.0. null si el
+/// campo está vacío, a medias o es inválido (nunca se convierte en cero).
+double? _scoreOf(TextEditingController c) => parseGradeInput(c.text).ui;
+
+/// Canónico 10–70 de un campo (lo que se guarda en Academic) o null.
+int? _rawOf(TextEditingController c) => parseGradeInput(c.text).raw;
+
 double? _parseNumber(String raw) {
   final normalized = raw.trim().replaceAll(',', '.');
   if (normalized.isEmpty) return null;
@@ -39,7 +48,7 @@ double? _computedParentNote(_GradeItem parent) {
   var sumScore = 0.0;
   var sumWeight = 0.0;
   for (final child in parent.children) {
-    final score = _parseNumber(child.scoreController.text);
+    final score = _scoreOf(child.scoreController);
     final weight = (_parseNumber(child.weightController.text) ?? 0)
         .clamp(0.0, 100.0)
         .toDouble();
@@ -53,6 +62,34 @@ double? _computedParentNote(_GradeItem parent) {
 }
 
 final RegExp _numberRegex = RegExp(r'^\d{0,3}([.,]\d{0,2})?$');
+
+/// Campos de nota: solo dígitos y separadores; el formato y el rango los
+/// valida [parseGradeInput] con un mensaje (no se bloquea en silencio).
+final RegExp _gradeCharsRegex = RegExp(r'^[0-9.,]{0,6}$');
+
+/// Comunica a los campos de nota con la calculadora sin pasar callbacks por
+/// cada tarjeta: al confirmar un campo (pierde el foco o Enter) se detecta
+/// o aplica la escala; al escribir, se recuerda el campo pendiente.
+class _GradeFieldScope extends InheritedWidget {
+  const _GradeFieldScope({
+    required this.onCommit,
+    required this.onEdit,
+    required this.register,
+    required this.unregister,
+    required super.child,
+  });
+
+  final ValueChanged<TextEditingController> onCommit;
+  final ValueChanged<TextEditingController> onEdit;
+  final void Function(TextEditingController, FocusNode) register;
+  final void Function(TextEditingController, FocusNode) unregister;
+
+  static _GradeFieldScope? maybeOf(BuildContext context) =>
+      context.getInheritedWidgetOfExactType<_GradeFieldScope>();
+
+  @override
+  bool updateShouldNotify(_GradeFieldScope oldWidget) => false;
+}
 
 class _GradeItem {
   _GradeItem({required this.id})
@@ -193,6 +230,19 @@ class _GradeCalculatorScreenState extends State<GradeCalculatorScreen> {
   /// sin guardar antes de recargar por un cambio externo.
   String? _loadedSignature;
 
+  /// 5_4_2: escala de visualización (null = aún no detectada; se muestra en
+  /// 1.0–7.0). La fija la primera nota válida confirmada y se reinicia si no
+  /// queda ninguna nota válida. Es por instancia: cada ramo abre su propia
+  /// calculadora y no arrastra la escala de otro.
+  GradeScale? _scale;
+
+  /// El usuario eligió la escala a mano (indicador): no se reinicia sola.
+  bool _scalePinned = false;
+
+  /// Último campo de nota editado y aún no confirmado (Calcular/Guardar lo
+  /// confirman antes de leer las notas).
+  TextEditingController? _pendingCommit;
+
   @override
   void initState() {
     super.initState();
@@ -218,13 +268,19 @@ class _GradeCalculatorScreenState extends State<GradeCalculatorScreen> {
   /// Firma compacta de lo que se guardaría (IDs, notas y pesos).
   String _signature() {
     if (_finalExamMode) return 'final-exam-mode';
-    return _normalDrafts()
+    // Las notas inválidas no se guardan, pero sí son ediciones pendientes.
+    final invalid = _visibleScores()
+        .where((f) => parseGradeInput(f.controller.text).blocks)
+        .map((f) => f.controller.text)
+        .join(',');
+    final drafts = _normalDrafts()
         .map(
           (d) =>
               '${d.id}:${d.score}:${d.weight}:${d.status}'
               '[${d.children.map((c) => '${c.id}:${c.score}:${c.weight}:${c.status}').join(',')}]',
         )
         .join('|');
+    return '$invalid#$drafts';
   }
 
   /// Reemplaza las filas por las notas de Academic y recuerda sus IDs.
@@ -251,6 +307,10 @@ class _GradeCalculatorScreenState extends State<GradeCalculatorScreen> {
     _backendAverage = average?.average;
     _backendAverageStatus = average?.status;
     _backendError = null;
+    _pendingCommit = null;
+    // Se conserva la escala vigente (recarga tras guardar); si ya no hay
+    // notas válidas, la detección vuelve a empezar.
+    _applyScale();
     _loadedSignature = _signature();
   }
 
@@ -278,6 +338,7 @@ class _GradeCalculatorScreenState extends State<GradeCalculatorScreen> {
   }
 
   void _disposeNormalGrades() {
+    _pendingCommit = null;
     for (final item in _normalGrades) {
       item.dispose();
     }
@@ -308,13 +369,12 @@ class _GradeCalculatorScreenState extends State<GradeCalculatorScreen> {
     return _calcReached ? AppColors.successDeep : AppColors.error;
   }
 
-  String _formatCalc(double v) {
-    return roundHalfUp(v, 1).toStringAsFixed(1);
-  }
-
   void _resetCalculator() {
     setState(() {
       _resetResult();
+      _scale = null;
+      _scalePinned = false;
+      _pendingCommit = null;
 
       if (_finalExamMode) {
         _finalGrade?.dispose();
@@ -355,18 +415,17 @@ class _GradeCalculatorScreenState extends State<GradeCalculatorScreen> {
     return null;
   }
 
-  String _formatScore(double v) {
-    if (v == v.roundToDouble()) return v.toStringAsFixed(0);
-    return v.toStringAsFixed(1);
-  }
-
   _GradeItem _itemFromGrade(AcademicGrade g, String id) {
     final item = _GradeItem(id: id)
       ..backendName = g.name
       ..backendId = g.id
       ..backendStatus = g.status;
-    final ui = gradeRawToUi(g.score);
-    if (ui != null) item.scoreController.text = _formatScore(ui);
+    // La nota guardada (10–70) se muestra en la escala vigente sin
+    // cambiar su valor: 40 → "4.0" (o "40" si la calculadora usa 10–70).
+    final raw = g.score;
+    if (raw != null) {
+      item.scoreController.text = formatGradeRaw(raw, _displayScale);
+    }
     item.weightController.text = _formatWeight(fractionToPercent(g.weight));
     return item;
   }
@@ -499,12 +558,12 @@ class _GradeCalculatorScreenState extends State<GradeCalculatorScreen> {
     final out = <GradeDraft>[];
     for (var i = 0; i < _normalGrades.length; i++) {
       final item = _normalGrades[i];
-      final score = gradeUiToRaw(_parseNumber(item.scoreController.text));
+      final score = _rawOf(item.scoreController);
       final weight = percentToFraction(_readWeight(item)) ?? 0;
       final children = <GradeDraft>[];
       for (var j = 0; j < item.children.length; j++) {
         final ch = item.children[j];
-        final cs = gradeUiToRaw(_parseNumber(ch.scoreController.text));
+        final cs = _rawOf(ch.scoreController);
         final cw = percentToFraction(_readWeight(ch)) ?? 0;
         if (cs == null && cw == 0 && ch.backendId == null) continue;
         children.add(
@@ -583,6 +642,15 @@ class _GradeCalculatorScreenState extends State<GradeCalculatorScreen> {
   Future<void> _saveToBackend() async {
     final subjectId = _backendSubjectId;
     if (!_backendMode || subjectId == null || _isSavingBackend) return;
+    setState(_commitPending);
+    // Nunca se guarda una nota inválida o a medias (antes se recortaba en
+    // silencio a 10–70: un "80" se guardaba como 70).
+    final scoreError = _scoreError();
+    if (scoreError != null) {
+      setState(() => _backendError = scoreError);
+      _showSaveSnack('No se guardó: $scoreError');
+      return;
+    }
     final weightError = _weightErrorForSave();
     if (weightError != null) {
       setState(() => _backendError = weightError);
@@ -598,10 +666,8 @@ class _GradeCalculatorScreenState extends State<GradeCalculatorScreen> {
       if (_finalExamMode && _finalGrade != null && _exam != null) {
         // Cambiar a «nota final + examen» reemplaza las notas del ramo:
         // es una decisión explícita del usuario al cambiar de modo.
-        final fs = gradeUiToRaw(
-          _parseNumber(_finalGrade!.scoreController.text),
-        );
-        final es = gradeUiToRaw(_parseNumber(_exam!.scoreController.text));
+        final fs = _rawOf(_finalGrade!.scoreController);
+        final es = _rawOf(_exam!.scoreController);
         tops = [
           GradeDraft(
             id: _finalGrade!.backendId,
@@ -792,6 +858,7 @@ class _GradeCalculatorScreenState extends State<GradeCalculatorScreen> {
         _exam = null;
         _initializeNormalGrades();
       }
+      _applyScale();
     });
   }
 
@@ -954,7 +1021,9 @@ class _GradeCalculatorScreenState extends State<GradeCalculatorScreen> {
 
     setState(() {
       _normalGrades.removeLast().dispose();
+      _pendingCommit = null;
       _applyResidualWeight(_normalGrades);
+      _applyScale();
       _resetResult();
     });
   }
@@ -989,6 +1058,7 @@ class _GradeCalculatorScreenState extends State<GradeCalculatorScreen> {
 
     setState(() {
       parent.children.removeLast().dispose();
+      _pendingCommit = null;
 
       if (parent.children.length == 1) {
         final survivor = parent.children.single;
@@ -999,6 +1069,7 @@ class _GradeCalculatorScreenState extends State<GradeCalculatorScreen> {
         _applyResidualWeight(parent.children);
       }
 
+      _applyScale();
       _resetResult();
     });
   }
@@ -1007,26 +1078,148 @@ class _GradeCalculatorScreenState extends State<GradeCalculatorScreen> {
   // CALCULATION
   // ---------------------------------------------------------------------
 
-  /// Notas crudas de todos los controladores (tops, hijas, examen/final)
-  /// para validar rango antes de aplanar/promediar.
-  List<double?> _rawScores() {
-    final out = <double?>[];
-    void collect(_GradeItem item) {
-      out.add(_parseNumber(item.scoreController.text));
-      for (final child in item.children) {
-        out.add(_parseNumber(child.scoreController.text));
-      }
-    }
+  // ---------------------------------------------------------------------
+  // ESCALA 1.0–7.0 / 10–70 (5_4_2)
+  // ---------------------------------------------------------------------
 
+  GradeScale get _displayScale => _scale ?? GradeScale.oneToSeven;
+
+  /// Valor 1–7 escrito en un campo (rellenos de la calculadora) en la
+  /// escala de los campos, para no mezclar escalas entre las entradas.
+  String _fmt(double ui) => formatGradeValue(ui, _displayScale);
+
+  /// Resultado calculado: siempre en 1.0–7.0 (regla de la Fase 17).
+  String _res(double ui) => formatGradeResult(ui);
+
+  /// Campos de nota visibles, en orden de pantalla y con su etiqueta (la
+  /// nota propia de un padre subdividido no se ve ni cuenta).
+  List<({String label, TextEditingController controller})> _visibleScores() {
+    final out = <({String label, TextEditingController controller})>[];
     if (_finalExamMode && _finalGrade != null && _exam != null) {
-      collect(_finalGrade!);
-      collect(_exam!);
-    } else {
-      for (final item in _normalGrades) {
-        collect(item);
+      out.add((label: 'NOTA FINAL', controller: _finalGrade!.scoreController));
+      out.add((label: 'EXAMEN', controller: _exam!.scoreController));
+      return out;
+    }
+    for (var i = 0; i < _normalGrades.length; i++) {
+      final item = _normalGrades[i];
+      final label = gradeRowLabel(item.backendName, 'NOTA ${i + 1}');
+      if (!item.isSubdivided) {
+        out.add((label: label, controller: item.scoreController));
+        continue;
+      }
+      for (var j = 0; j < item.children.length; j++) {
+        final ch = item.children[j];
+        out.add((
+          label:
+              '$label · ${gradeRowLabel(ch.backendName, 'SUBNOTA ${j + 1}')}',
+          controller: ch.scoreController,
+        ));
       }
     }
     return out;
+  }
+
+  /// Todos los controladores que muestran una nota (incluida la meta y la
+  /// nota oculta de un padre subdividido), para normalizarlos juntos.
+  Iterable<TextEditingController> _allGradeControllers() sync* {
+    for (final item in [..._normalGrades, ?_finalGrade, ?_exam]) {
+      yield item.scoreController;
+      for (final ch in item.children) {
+        yield ch.scoreController;
+      }
+    }
+    yield _targetController;
+  }
+
+  /// Primer error de nota (con su etiqueta) o null si todas son válidas o
+  /// están vacías.
+  String? _scoreError() {
+    for (final f in _visibleScores()) {
+      final p = parseGradeInput(f.controller.text);
+      if (p.blocks) return '${f.label}: ${p.error}';
+    }
+    return null;
+  }
+
+  /// Recalcula la escala ([resolveGradeScale]) y reescribe en ella los
+  /// campos escritos en la otra. No llama a setState: lo hace quien llama.
+  void _applyScale({TextEditingController? committed}) {
+    _scale = resolveGradeScale(
+      current: _scale,
+      committed: committed?.text ?? '',
+      // Los demás campos (por identidad: dos campos pueden tener el mismo
+      // texto). Si el confirmado es la única nota válida, decide la escala.
+      others: _visibleScores()
+          .where((f) => !identical(f.controller, committed))
+          .map((f) => f.controller.text),
+      pinned: _scalePinned,
+    );
+    _normalizeFields(force: committed);
+  }
+
+  /// Solo toca campos válidos escritos en la otra escala: lo ya normalizado
+  /// (o escrito por el usuario en la escala vigente) no se reconvierte.
+  /// El campo que el usuario está editando (con foco) no se reescribe: se
+  /// normaliza al confirmarlo ([force]), para no transformarlo a medio
+  /// escribir ni moverle el cursor.
+  void _normalizeFields({TextEditingController? force}) {
+    final scale = _scale;
+    if (scale == null) return;
+    for (final c in _allGradeControllers()) {
+      if (!identical(c, force) && (_gradeFocus[c]?.hasFocus ?? false)) {
+        continue;
+      }
+      final text = normalizeGradeText(c.text, scale);
+      if (text == null) continue;
+      c.value = TextEditingValue(
+        text: text,
+        selection: TextSelection.collapsed(offset: text.length),
+      );
+    }
+  }
+
+  void _onGradeEdited(TextEditingController c) => _pendingCommit = c;
+
+  /// Foco de cada campo de nota (lo registran los propios campos) para no
+  /// normalizar el que se está editando.
+  final Map<TextEditingController, FocusNode> _gradeFocus = {};
+
+  void _registerGradeFocus(TextEditingController c, FocusNode node) =>
+      _gradeFocus[c] = node;
+
+  void _unregisterGradeFocus(TextEditingController c, FocusNode node) {
+    if (identical(_gradeFocus[c], node)) _gradeFocus.remove(c);
+  }
+
+  /// Un campo se confirmó (perdió el foco o Enter). La meta no decide la
+  /// escala: solo se adapta a ella.
+  void _onGradeCommitted(TextEditingController c) {
+    if (!mounted) return;
+    if (identical(_pendingCommit, c)) _pendingCommit = null;
+    final isTarget = identical(c, _targetController);
+    if (!isTarget && !_visibleScores().any((f) => identical(f.controller, c))) {
+      return; // fila ya eliminada o recargada
+    }
+    setState(() => _applyScale(committed: isTarget ? null : c));
+  }
+
+  void _commitPending() {
+    final c = _pendingCommit;
+    _pendingCommit = null;
+    final isGrade =
+        c != null && _visibleScores().any((f) => identical(f.controller, c));
+    _applyScale(committed: isGrade ? c : null);
+  }
+
+  /// Indicador de escala: cambia la visualización (mismos valores).
+  void _toggleScale() {
+    setState(() {
+      _scale = _displayScale == GradeScale.oneToSeven
+          ? GradeScale.tenToSeventy
+          : GradeScale.oneToSeven;
+      _scalePinned = true;
+      _normalizeFields();
+    });
   }
 
   List<_CalcEntry> _buildEntries() {
@@ -1037,7 +1230,7 @@ class _GradeCalculatorScreenState extends State<GradeCalculatorScreen> {
         var sumScore = 0.0;
         var sumWeight = 0.0;
         for (final child in item.children) {
-          final childScore = _parseNumber(child.scoreController.text);
+          final childScore = _scoreOf(child.scoreController);
           final childWeight = _readWeight(child);
           if (childScore != null) {
             sumScore += childScore * childWeight;
@@ -1057,7 +1250,7 @@ class _GradeCalculatorScreenState extends State<GradeCalculatorScreen> {
       entries.add(
         _CalcEntry(
           label: label,
-          score: _parseNumber(item.scoreController.text),
+          score: _scoreOf(item.scoreController),
           weight: globalWeight,
         ),
       );
@@ -1090,7 +1283,7 @@ class _GradeCalculatorScreenState extends State<GradeCalculatorScreen> {
           _ConfidenceLeaf(
             item: item,
             entry: ConfidenceEntry(
-              score: _parseNumber(item.scoreController.text),
+              score: _scoreOf(item.scoreController),
               weight: _readWeight(item) / 100,
               confidence: item.confidence,
             ),
@@ -1108,7 +1301,7 @@ class _GradeCalculatorScreenState extends State<GradeCalculatorScreen> {
             _ConfidenceLeaf(
               item: child,
               entry: ConfidenceEntry(
-                score: _parseNumber(child.scoreController.text),
+                score: _scoreOf(child.scoreController),
                 weight: eff,
                 confidence: child.confidence,
               ),
@@ -1120,7 +1313,7 @@ class _GradeCalculatorScreenState extends State<GradeCalculatorScreen> {
           _ConfidenceLeaf(
             item: top,
             entry: ConfidenceEntry(
-              score: _parseNumber(top.scoreController.text),
+              score: _scoreOf(top.scoreController),
               weight: parentFrac,
               confidence: top.confidence,
             ),
@@ -1133,12 +1326,14 @@ class _GradeCalculatorScreenState extends State<GradeCalculatorScreen> {
 
   void _calculate() {
     FocusManager.instance.primaryFocus?.unfocus();
+    _commitPending();
 
-    final target = _parseNumber(_targetController.text);
-    if (target == null || target < 1 || target > 7) {
-      _showError('La meta debe estar entre 1.0 y 7.0.');
+    final targetInput = parseGradeInput(_targetController.text);
+    if (!targetInput.isValid) {
+      _showError('La meta debe estar entre 1.0 y 7.0 (o entre 10 y 70).');
       return;
     }
+    final target = targetInput.ui!;
 
     final totalWeight = _totalWeight();
     if ((totalWeight - 1).abs() > 0.005) {
@@ -1146,11 +1341,12 @@ class _GradeCalculatorScreenState extends State<GradeCalculatorScreen> {
       return;
     }
 
-    // Toda nota conocida (tops, hijas, examen/final) en [1.0, 7.0].
-    // Se valida el input crudo: las hijas se promedian al aplanar y un 80
-    // podría esconderse en el promedio del padre.
-    if (!allScoresInRange(_rawScores())) {
-      _showError('Las notas deben estar entre 1.0 y 7.0.');
+    // Toda nota escrita (tops, hijas, examen/final) debe ser válida en
+    // alguna de las dos escalas. Se valida cada campo: las hijas se
+    // promedian al aplanar y un 80 podría esconderse en el promedio.
+    final scoreError = _scoreError();
+    if (scoreError != null) {
+      _showError(scoreError);
       return;
     }
 
@@ -1184,7 +1380,10 @@ class _GradeCalculatorScreenState extends State<GradeCalculatorScreen> {
         if (res.status == NeededStatus.reached) {
           for (final leaf in leaves) {
             if (leaf.entry.score == null && leaf.entry.weight > 0) {
-              leaf.item.scoreController.text = '1.0';
+              leaf.item.scoreController.text = formatGradeRaw(
+                10,
+                _displayScale,
+              );
               _calculatedIds.add(leaf.item.id);
             }
           }
@@ -1203,7 +1402,7 @@ class _GradeCalculatorScreenState extends State<GradeCalculatorScreen> {
             final orig = leaves[i].entry.score;
             final a = dist.assigned[i];
             if (orig == null && a != null && leaves[i].entry.weight > 0) {
-              leaves[i].item.scoreController.text = _formatCalc(a);
+              leaves[i].item.scoreController.text = _fmt(a);
               _calculatedIds.add(leaves[i].item.id);
             }
           }
@@ -1274,8 +1473,16 @@ class _GradeCalculatorScreenState extends State<GradeCalculatorScreen> {
       ],
     );
 
+    final scoped = _GradeFieldScope(
+      onCommit: _onGradeCommitted,
+      onEdit: _onGradeEdited,
+      register: _registerGradeFocus,
+      unregister: _unregisterGradeFocus,
+      child: content,
+    );
+
     // Embebida: el padre provee Scaffold + scroll; se conserva el ancho.
-    if (widget.embedded) return content;
+    if (widget.embedded) return scoped;
 
     return Scaffold(
       backgroundColor: AppColors.bg,
@@ -1288,7 +1495,7 @@ class _GradeCalculatorScreenState extends State<GradeCalculatorScreen> {
           child: Center(
             child: ConstrainedBox(
               constraints: const BoxConstraints(maxWidth: 1120),
-              child: content,
+              child: scoped,
             ),
           ),
         ),
@@ -1331,6 +1538,11 @@ class _GradeCalculatorScreenState extends State<GradeCalculatorScreen> {
   Widget _buildConfiguration(bool isDesktop) {
     final targetCard = _TargetCard(
       controller: _targetController,
+      hint: formatGradeRaw(40, _displayScale),
+      scaleLabel: _scale == null
+          ? 'Escala automática: 1.0 – 7.0 o 10 – 70'
+          : 'Escala ${gradeScaleLabel(_scale!)} · cambiar',
+      onToggleScale: _toggleScale,
       onChanged: () {
         setState(_resetResult);
       },
@@ -1490,6 +1702,7 @@ class _GradeCalculatorScreenState extends State<GradeCalculatorScreen> {
                     onAddChild: () => _addChild(item),
                     onRemoveChild: () => _removeChild(item),
                     onConfidenceChanged: (v) => _changeConfidence(item, v),
+                    formatGrade: _res,
                     scoreColor: _scoreColor(item.id),
                     onChildConfidenceChanged: (child, v) =>
                         _changeConfidence(child, v),
@@ -1585,13 +1798,11 @@ class _GradeCalculatorScreenState extends State<GradeCalculatorScreen> {
   }
 
   Widget _buildResult() {
-    final targetValue = _parseNumber(_targetController.text);
+    final targetValue = parseGradeInput(_targetController.text).ui;
     final stats = (
-      simulated: _average != null ? _average!.toStringAsFixed(1) : '—',
-      target: targetValue != null ? targetValue.toStringAsFixed(1) : '—',
-      official: _backendAverage != null
-          ? _backendAverage!.toStringAsFixed(1)
-          : '—',
+      simulated: _average != null ? _res(_average!) : '—',
+      target: targetValue != null ? _res(targetValue) : '—',
+      official: _backendAverage != null ? _res(_backendAverage!) : '—',
     );
 
     if (_resultState == _ResultState.invalid) {
@@ -1607,7 +1818,7 @@ class _GradeCalculatorScreenState extends State<GradeCalculatorScreen> {
     }
 
     if (_resultState == _ResultState.reached) {
-      final current = (_average ?? 0).toStringAsFixed(1);
+      final current = _res(_average ?? 0);
       final filled = _calculatedIds.isNotEmpty;
       return _ResultCard(
         background: AppColors.accentYellow,
@@ -1615,7 +1826,7 @@ class _GradeCalculatorScreenState extends State<GradeCalculatorScreen> {
         title: 'META YA ALCANZADA',
         value: current,
         message: filled
-            ? 'Meta alcanzada: se rellenó 1.0 en las pendientes. Promedio calculado con esos 1.0.'
+            ? 'Meta alcanzada: se rellenó la nota mínima (${_res(1)}) en las pendientes. Promedio calculado con esas notas.'
             : 'Tu promedio actual ya cubre la meta. Las evaluaciones pendientes solo pueden mantenerlo.',
         simulated: stats.simulated,
         target: stats.target,
@@ -1629,7 +1840,7 @@ class _GradeCalculatorScreenState extends State<GradeCalculatorScreen> {
           background: AppColors.accentYellow,
           foreground: AppColors.text,
           title: 'NOTA NECESARIA PARA ALCANZAR TU META',
-          value: _neededPendingGrade!.toStringAsFixed(1),
+          value: _res(_neededPendingGrade!),
           message:
               'Necesitas aproximadamente esta nota en las evaluaciones pendientes.',
           simulated: stats.simulated,
@@ -1642,7 +1853,7 @@ class _GradeCalculatorScreenState extends State<GradeCalculatorScreen> {
         background: AppColors.errorDeep,
         foreground: AppColors.surface,
         title: 'META NO ALCANZABLE',
-        message: 'La nota necesaria supera 7.0.',
+        message: 'La nota necesaria supera ${_res(7)}.',
         simulated: stats.simulated,
         target: stats.target,
         official: stats.official,
@@ -1656,7 +1867,7 @@ class _GradeCalculatorScreenState extends State<GradeCalculatorScreen> {
         background: AppColors.errorDeep,
         foreground: AppColors.surface,
         title: 'META NO ALCANZABLE',
-        message: 'La nota necesaria supera 7.0.',
+        message: 'La nota necesaria supera ${_res(7)}.',
         simulated: stats.simulated,
         target: stats.target,
         official: stats.official,
@@ -1670,10 +1881,10 @@ class _GradeCalculatorScreenState extends State<GradeCalculatorScreen> {
       background: passed ? AppColors.accentYellow : AppColors.errorDeep,
       foreground: passed ? AppColors.text : AppColors.surface,
       title: passed ? 'PROMEDIO CALCULADO' : 'REPROBASTE EL RAMO',
-      value: average.toStringAsFixed(1),
+      value: _res(average),
       message: passed
-          ? 'Aprobado con promedio igual o superior a 4.0.'
-          : 'Promedio inferior a 4.0.',
+          ? 'Aprobado con promedio igual o superior a ${_res(_passingGrade)}.'
+          : 'Promedio inferior a ${_res(_passingGrade)}.',
       simulated: stats.simulated,
       target: stats.target,
       official: stats.official,
@@ -1686,10 +1897,19 @@ class _GradeCalculatorScreenState extends State<GradeCalculatorScreen> {
 // -------------------------------------------------------------------------
 
 class _TargetCard extends StatelessWidget {
-  const _TargetCard({required this.controller, required this.onChanged});
+  const _TargetCard({
+    required this.controller,
+    required this.onChanged,
+    required this.hint,
+    required this.scaleLabel,
+    required this.onToggleScale,
+  });
 
   final TextEditingController controller;
   final VoidCallback onChanged;
+  final String hint;
+  final String scaleLabel;
+  final VoidCallback onToggleScale;
 
   @override
   Widget build(BuildContext context) {
@@ -1729,19 +1949,31 @@ class _TargetCard extends StatelessWidget {
                 width: 110,
                 child: _NumericInput(
                   controller: controller,
-                  hint: '4.0',
+                  hint: hint,
+                  grade: true,
                   onChanged: onChanged,
                 ),
               ),
             ],
           ),
           const SizedBox(height: AppDimens.spaceXs),
-          Text(
-            'Escala 1.0 – 7.0',
-            style: TextStyle(
-              fontWeight: FontWeight.w700,
-              fontSize: 11,
-              color: AppColors.mutedStrong,
+          // 5_4_2: escala detectada (discreta); al tocarla se cambia la
+          // visualización sin alterar los valores.
+          Tooltip(
+            message:
+                'Puedes escribir notas de 1.0 a 7.0 o de 10 a 70, '
+                'con punto o coma. Toca para cambiar la escala visible.',
+            child: InkWell(
+              key: const ValueKey('grade-scale-indicator'),
+              onTap: onToggleScale,
+              child: Text(
+                scaleLabel,
+                style: TextStyle(
+                  fontWeight: FontWeight.w700,
+                  fontSize: 11,
+                  color: AppColors.mutedStrong,
+                ),
+              ),
             ),
           ),
         ],
@@ -1935,11 +2167,13 @@ class _NormalGradeCard extends StatelessWidget {
     required this.scoreColor,
     required this.onChildConfidenceChanged,
     required this.childScoreColor,
+    required this.formatGrade,
     this.weightFieldKey,
   });
 
   final _GradeItem item;
   final String label;
+  final String Function(double ui) formatGrade;
   final VoidCallback onScoreChanged;
   final VoidCallback onWeightChanged;
   final VoidCallback onSubdivide;
@@ -2033,9 +2267,7 @@ class _NormalGradeCard extends StatelessWidget {
                   child: Text('NOTA PADRE (AUTO)', style: _fieldLabelStyle),
                 ),
                 Text(
-                  parentNote == null
-                      ? '—'
-                      : roundHalfUp(parentNote, 1).toStringAsFixed(1),
+                  parentNote == null ? '—' : formatGrade(parentNote),
                   style: TextStyle(
                     fontSize: 13,
                     fontWeight: FontWeight.w900,
@@ -2186,6 +2418,7 @@ class _ChildGradeRow extends StatelessWidget {
                   _NumericInput(
                     controller: item.scoreController,
                     hint: 'Nota',
+                    grade: true,
                     onChanged: onScoreChanged,
                     textColor: scoreColor,
                   ),
@@ -2264,6 +2497,7 @@ class _ScoreAndWeightRow extends StatelessWidget {
                   _NumericInput(
                     controller: scoreController,
                     hint: scoreHint,
+                    grade: true,
                     onChanged: onScoreChanged,
                     textColor: scoreColor,
                   ),
@@ -2305,12 +2539,13 @@ class _ScoreAndWeightRow extends StatelessWidget {
   }
 }
 
-class _NumericInput extends StatelessWidget {
+class _NumericInput extends StatefulWidget {
   const _NumericInput({
     required this.controller,
     required this.hint,
     required this.onChanged,
     this.integer = false,
+    this.grade = false,
     this.textColor,
     this.fieldKey,
   });
@@ -2319,24 +2554,87 @@ class _NumericInput extends StatelessWidget {
   final String hint;
   final VoidCallback onChanged;
   final bool integer;
+
+  /// Campo de nota (1.0–7.0 o 10–70): valida con [parseGradeInput], muestra
+  /// el error bajo el campo y avisa a la calculadora al confirmarse.
+  final bool grade;
   final Color? textColor;
   final Key? fieldKey;
 
   @override
+  State<_NumericInput> createState() => _NumericInputState();
+}
+
+class _NumericInputState extends State<_NumericInput> {
+  final FocusNode _focus = FocusNode();
+
+  /// Ámbito de la calculadora (guardado para poder darse de baja en
+  /// dispose sin buscar ancestros).
+  _GradeFieldScope? _scope;
+
+  @override
+  void didUpdateWidget(covariant _NumericInput oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (!identical(oldWidget.controller, widget.controller)) {
+      _scope?.unregister(oldWidget.controller, _focus);
+    }
+  }
+
+  @override
+  void initState() {
+    super.initState();
+    _focus.addListener(_onFocusChange);
+  }
+
+  @override
+  void dispose() {
+    if (widget.grade) _scope?.unregister(widget.controller, _focus);
+    _focus.removeListener(_onFocusChange);
+    _focus.dispose();
+    super.dispose();
+  }
+
+  void _onFocusChange() {
+    if (!widget.grade || !mounted) return;
+    // Rebuild para mostrar (o no) el aviso de nota incompleta.
+    setState(() {});
+    if (!_focus.hasFocus) {
+      _GradeFieldScope.maybeOf(context)?.onCommit(widget.controller);
+    }
+  }
+
+  @override
   Widget build(BuildContext context) {
+    String? error;
+    if (widget.grade) {
+      _scope = _GradeFieldScope.maybeOf(context);
+      _scope?.register(widget.controller, _focus);
+      final parsed = parseGradeInput(widget.controller.text);
+      // Lo inválido se avisa al escribir; lo incompleto ("4,") solo al
+      // salir del campo, para no molestar mientras se escribe el decimal.
+      if (parsed.status == GradeInputStatus.invalid ||
+          (parsed.status == GradeInputStatus.incomplete && !_focus.hasFocus)) {
+        error = parsed.error;
+      }
+    }
     return TextField(
-      key: fieldKey,
-      controller: controller,
-      keyboardType: integer
+      key: widget.fieldKey,
+      controller: widget.controller,
+      focusNode: _focus,
+      keyboardType: widget.integer
           ? TextInputType.number
           : const TextInputType.numberWithOptions(decimal: true),
-      inputFormatters: [FilteringTextInputFormatter.allow(_numberRegex)],
+      inputFormatters: [
+        FilteringTextInputFormatter.allow(
+          widget.grade ? _gradeCharsRegex : _numberRegex,
+        ),
+      ],
       style: TextStyle(
         fontWeight: FontWeight.w800,
         fontSize: 13,
-        color: (textColor ?? AppColors.text),
+        color: (widget.textColor ?? AppColors.text),
       ),
-      decoration: appInputDecoration(hint).copyWith(
+      decoration: appInputDecoration(widget.hint).copyWith(
         isDense: true,
         contentPadding: const EdgeInsets.symmetric(
           horizontal: AppDimens.spaceMd,
@@ -2347,8 +2645,24 @@ class _NumericInput extends StatelessWidget {
           fontWeight: FontWeight.w700,
           fontSize: 12,
         ),
+        errorText: error,
+        errorMaxLines: 3,
+        errorStyle: TextStyle(
+          fontSize: 10,
+          fontWeight: FontWeight.w700,
+          color: AppColors.errorDeep,
+        ),
       ),
-      onChanged: (_) => onChanged(),
+      onChanged: (_) {
+        if (widget.grade) {
+          _GradeFieldScope.maybeOf(context)?.onEdit(widget.controller);
+        }
+        widget.onChanged();
+      },
+      onSubmitted: widget.grade
+          ? (_) =>
+                _GradeFieldScope.maybeOf(context)?.onCommit(widget.controller)
+          : null,
     );
   }
 }
