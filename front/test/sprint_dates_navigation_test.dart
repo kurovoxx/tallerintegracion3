@@ -268,11 +268,15 @@ void main() {
       ),
     );
     await t.pumpAndSettle();
-    // X visible con 3 sprints.
+    // Solo se muestra la acción de eliminar el sprint seleccionado.
     expect(find.byKey(const ValueKey('delete-sheet-s1')), findsOneWidget);
-    expect(find.byKey(const ValueKey('delete-sheet-s2')), findsOneWidget);
-    expect(find.byKey(const ValueKey('delete-sheet-s3')), findsOneWidget);
+    expect(find.byKey(const ValueKey('delete-sheet-s2')), findsNothing);
+    expect(find.byKey(const ValueKey('delete-sheet-s3')), findsNothing);
     // 12. Cancelar no elimina nada.
+    await t.tap(find.byKey(const ValueKey('real-sprint-selector')));
+    await t.pumpAndSettle();
+    await t.tap(find.text('SPRINT 3'));
+    await t.pumpAndSettle();
     await t.tap(find.byKey(const ValueKey('delete-sheet-s3')));
     await t.pumpAndSettle();
     expect(find.text('ELIMINAR SPRINT'), findsOneWidget);
@@ -285,6 +289,8 @@ void main() {
     expect(deletedIds, isEmpty);
     expect(find.byKey(const ValueKey('delete-sheet-s3')), findsOneWidget);
     // 10. Borrar el activo (Sprint 2) selecciona al siguiente (Sprint 3).
+    await t.tap(find.byKey(const ValueKey('real-sprint-selector')));
+    await t.pumpAndSettle();
     await t.tap(find.text('SPRINT 2'));
     await t.pumpAndSettle();
     await t.tap(find.byKey(const ValueKey('delete-sheet-s2')));
@@ -294,6 +300,10 @@ void main() {
     expect(deletedIds, ['s2']);
     expect(find.byKey(const ValueKey('delete-sheet-s2')), findsNothing);
     // 11. Borrar Sprint 1 con otro existente funciona y no renombra.
+    await t.tap(find.byKey(const ValueKey('real-sprint-selector')));
+    await t.pumpAndSettle();
+    await t.tap(find.text('SPRINT 1'));
+    await t.pumpAndSettle();
     await t.tap(find.byKey(const ValueKey('delete-sheet-s1')));
     await t.pumpAndSettle();
     await t.tap(find.text('ELIMINAR'));
