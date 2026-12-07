@@ -89,6 +89,9 @@ services:
       # Tokens Drive por gRPC (tarea 3_4_6); el refresh lo hace Identity.
       IDENTITY_GRPC_ADDR: ${IDENTITY_GRPC_ADDR-auth:9080}
       INTERNAL_API_KEY: ${INTERNAL_API_KEY:-dev-internal-key-change-me}
+      # Tutor de IA sobre apuntes (5_4_3): Notes valida permisos, lee el
+      # apunte de Drive y llama al servicio ai interno (vacío = tutor apagado).
+      AI_SERVICE_URL: ${NOTES_AI_SERVICE_URL:-http://ai:8084}
     depends_on:
       postgres:
         condition: service_healthy
@@ -168,8 +171,13 @@ services:
       PORT: 8084
       AI_PORT: 8084
       GEMINI_API_KEY: ${GEMINI_API_KEY}
+      # Modelo de Gemini del archivo de entorno; vacío = default del código.
+      GEMINI_MODEL: ${GEMINI_MODEL:-}
       JWT_SECRET: ${JWT_SECRET:-dev-jwt-secret-change-me}
       INTERNAL_API_KEY: ${INTERNAL_API_KEY:-dev-internal-key-change-me}
+      # Tutor de apuntes (5_4_3): cupo propio por usuario y límites.
+      AI_NOTE_TUTOR_RATE_LIMIT: ${AI_NOTE_TUTOR_RATE_LIMIT:-20}
+      AI_NOTE_TUTOR_MAX_CONTEXT_CHARS: ${AI_NOTE_TUTOR_MAX_CONTEXT_CHARS:-40000}
       DATABASE_URL: ${DOCKER_DATABASE_URL:-postgresql://postgres:esomeprazol2002@postgres:5432/postgres?sslmode=disable}
     depends_on:
       postgres:
