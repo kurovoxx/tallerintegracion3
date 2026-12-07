@@ -54,19 +54,28 @@ command -v rpmbuild >/dev/null 2>&1 || {
 }
 
 # Versión: pubspec.yaml (Flutter la muestra como 1.0.0+1). Se puede sobreescribir.
-# Para RPM se usan guiones en lugar de '+' (ej. 1.0.1-2 en lugar de 1.0.1+2).
-VERSION="${VERSION:-$(sed -n 's/^version:[[:space:]]*//p' "$FRONT_DIR/pubspec.yaml" | head -n 1)}"
-VERSION="${VERSION%$'\r'}"
-# Reemplaza '+' por '-' para cumplir con el formato de versión RPM.
-VERSION="${VERSION//+/-}"
-if [ -z "$VERSION" ]; then
+# En RPM, Version: no puede contener guiones; solo números y puntos.
+# El número de build (después de '+') va al campo Release:.
+RAW_VERSION="${VERSION:-$(sed -n 's/^version:[[:space:]]*//p' "$FRONT_DIR/pubspec.yaml" | head -n 1)}"
+RAW_VERSION="${RAW_VERSION%$'\r'}"
+if [ -z "$RAW_VERSION" ]; then
   echo "error: no se pudo leer 'version:' de front/pubspec.yaml" >&2
   exit 1
 fi
-if [[ ! "$VERSION" =~ ^[0-9][A-Za-z0-9.+~:-]*$ ]]; then
-  echo "error: versión inválida para RPM: $VERSION" >&2
+
+# Separar versión principal (major.minor.patch) y número de build.
+# Ej: "1.0.0+1" -> VERSION_RPM="1.0.0", BUILD_NUM="1"
+# Ej: "1.0.0"     -> VERSION_RPM="1.0.0", BUILD_NUM="1"
+VERSION_RPM="${RAW_VERSION%%+*}"
+BUILD_NUM="${RAW_VERSION#*+}"
+if [ "$BUILD_NUM" = "$RAW_VERSION" ]; then
+  BUILD_NUM="1"
+fi
+if [[ ! "$VERSION_RPM" =~ ^[0-9][0-9.]*$ ]]; then
+  echo "error: versión inválida para RPM: $VERSION_RPM" >&2
   exit 1
 fi
+RELEASE_RPM="${BUILD_NUM}%{?dist}"
 
 # Maintainer válido para el archivo .spec. En CI se puede pasar MAINTAINER=...
 CONTACT_EMAIL="$(git -C "$ROOT_DIR" config user.email 2>/dev/null || true)"
@@ -81,7 +90,7 @@ BUILD_DIR="$RPMBUILD_DIR/BUILD"
 RPMS_DIR="$RPMBUILD_DIR/RPMS/$RPM_ARCH"
 SRPMS_DIR="$RPMBUILD_DIR/SRPMS"
 STAGE_DIR="$ROOT_DIR/dist/rpmbuild/stage"
-OUT_FILE="$RPMS_DIR/${PKG_NAME}-${VERSION}-1.${RPM_ARCH}.rpm"
+OUT_FILE="$RPMS_DIR/${PKG_NAME}-${VERSION_RPM}-${BUILD_NUM}.${RPM_ARCH}.rpm"
 
 if [ "${SKIP_BUILD:-0}" != "1" ]; then
   echo ">> Compilando Flutter Linux (release, $FLUTTER_ARCH)"
@@ -104,7 +113,7 @@ if command -v objdump >/dev/null 2>&1; then
   )"
 fi
 
-echo ">> Armando árbol del paquete $PKG_NAME $VERSION ($RPM_ARCH)"
+echo ">> Armando árbol del paquete $PKG_NAME $VERSION_RPM ($RPM_ARCH)"
 rm -rf "$STAGE_DIR" "$RPMBUILD_DIR"
 mkdir -p \
   "$SPECS_DIR" \
@@ -139,12 +148,12 @@ StartupWMClass=$APP_ID
 EOF
 
 # Tarball de sources para rpmbuild con estructura correcta (directorio de nivel superior).
-PKG_TAR_DIR="$SOURCES_DIR/${PKG_NAME}-${VERSION}"
+PKG_TAR_DIR="$SOURCES_DIR/${PKG_NAME}-${VERSION_RPM}"
 rm -rf "$PKG_TAR_DIR"
 mkdir -p "$PKG_TAR_DIR"
 cp -a "$STAGE_DIR/opt" "$PKG_TAR_DIR/"
 cp -a "$STAGE_DIR/usr" "$PKG_TAR_DIR/"
-tar -czf "$SOURCES_DIR/${PKG_NAME}-${VERSION}.tar.gz" -C "$SOURCES_DIR" "${PKG_NAME}-${VERSION}"
+tar -czf "$SOURCES_DIR/${PKG_NAME}-${VERSION_RPM}.tar.gz" -C "$SOURCES_DIR" "${PKG_NAME}-${VERSION_RPM}"
 
 cat >"$SPECS_DIR/${PKG_NAME}.spec" <<'EOF'
 %define __os_install_post %{nil}
@@ -152,7 +161,7 @@ cat >"$SPECS_DIR/${PKG_NAME}.spec" <<'EOF'
 
 Name:           sigma-academy
 Version:        __VERSION__
-Release:        1%{?dist}
+Release:        __RELEASE__
 Summary:        __DISPLAY_NAME__
 License:        MIT
 URL:            https://github.com/kurovoxx/tallerintegracion3
@@ -189,13 +198,14 @@ cp usr/share/applications/__APP_ID__.desktop %{buildroot}/usr/share/applications
 /usr/share/icons/hicolor/512x512/apps/%{name}.png
 
 %changelog
-* __CHANGELOG_DATE__ __MAINTAINER__ - __VERSION__-1
+* __CHANGELOG_DATE__ __MAINTAINER__ - __VERSION__-__RELEASE__
 - Paquete inicial de __DISPLAY_NAME__ para Linux (RPM)
 EOF
 
 # Sustituir placeholders en el .spec.
 sed -i \
-  -e "s/__VERSION__/${VERSION}/g" \
+  -e "s/__VERSION__/${VERSION_RPM}/g" \
+  -e "s/__RELEASE__/${RELEASE_RPM}/g" \
   -e "s/__DISPLAY_NAME__/${DISPLAY_NAME}/g" \
   -e "s/__RPM_ARCH__/${RPM_ARCH}/g" \
   -e "s/__MAINTAINER__/${MAINTAINER}/g" \
@@ -213,5 +223,5 @@ rpmbuild -bb "$SPECS_DIR/${PKG_NAME}.spec"
 mkdir -p "$OUT_DIR"
 cp -f "$OUT_FILE" "$OUT_DIR/"
 
-echo "OK: $OUT_DIR/${PKG_NAME}-${VERSION}-1.${RPM_ARCH}.rpm"
-echo "    $(du -h "$OUT_DIR/${PKG_NAME}-${VERSION}-1.${RPM_ARCH}.rpm" | cut -f1)"
+echo "OK: $OUT_DIR/${PKG_NAME}-${VERSION_RPM}-${BUILD_NUM}.${RPM_ARCH}.rpm"
+echo "    $(du -h "$OUT_DIR/${PKG_NAME}-${VERSION_RPM}-${BUILD_NUM}.${RPM_ARCH}.rpm" | cut -f1)"
