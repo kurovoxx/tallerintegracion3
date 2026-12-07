@@ -221,7 +221,23 @@ echo ">> Construyendo RPM con rpmbuild"
 rpmbuild -bb "$SPECS_DIR/${PKG_NAME}.spec"
 
 mkdir -p "$OUT_DIR"
+
+# Verificar que el RPM se generó en el árbol de rpmbuild.
+if [ ! -f "$OUT_FILE" ]; then
+  echo "error: rpmbuild no generó $OUT_FILE" >&2
+  echo "       archivos en RPMS:" >&2
+  find "$RPMS_DIR" -type f 2>/dev/null || true
+  exit 1
+fi
+
+# Copiar el RPM al directorio de salida.
 cp -f "$OUT_FILE" "$OUT_DIR/"
+
+# Verificar que la copia tuvo éxito.
+if [ ! -f "$OUT_DIR/${PKG_NAME}-${VERSION_RPM}-${BUILD_NUM}.${RPM_ARCH}.rpm" ]; then
+  echo "error: no se pudo copiar el RPM a $OUT_DIR/" >&2
+  exit 1
+fi
 
 echo "OK: $OUT_DIR/${PKG_NAME}-${VERSION_RPM}-${BUILD_NUM}.${RPM_ARCH}.rpm"
 echo "    $(du -h "$OUT_DIR/${PKG_NAME}-${VERSION_RPM}-${BUILD_NUM}.${RPM_ARCH}.rpm" | cut -f1)"

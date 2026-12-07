@@ -66,13 +66,13 @@ jobs:
       - name: Validar el paquete RPM
         run: |
           set -euo pipefail
-          RPM="$(ls -1 dist/sigma-academy-*.x86_64.rpm | head -n1)"
+          RPM="$(ls -1 "$PWD/dist"/sigma-academy-*.x86_64.rpm | head -n1)"
           test -n "$RPM"
           rpm -qip "$RPM"
 
           rm -rf /tmp/rpm-check
           mkdir -p /tmp/rpm-check
-          (cd /tmp/rpm-check && rpm2cpio "$RPM" | cpio -idmv)
+          rpm2cpio "$RPM" | (cd /tmp/rpm-check && cpio -idmv)
           desktop-file-validate /tmp/rpm-check/usr/share/applications/*.desktop
           test -x /tmp/rpm-check/opt/sigma-academy/taller_integracion_front
           test -L /tmp/rpm-check/usr/bin/sigma-academy
