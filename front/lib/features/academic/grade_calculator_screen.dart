@@ -10,6 +10,7 @@ import 'academic_api.dart';
 import 'academic_mappers.dart';
 import 'academic_models.dart';
 import 'grade_scale.dart';
+import 'score_scale_calculator.dart';
 
 enum _ResultState { none, success, reached, invalid }
 
@@ -196,6 +197,10 @@ class _GradeCalculatorScreenState extends State<GradeCalculatorScreen> {
   _GradeItem? _finalGrade;
   _GradeItem? _exam;
   bool _finalExamMode = false;
+
+  /// Pantalla standalone: muestra la escala por puntaje en vez del
+  /// simulador por ponderación (el estado del simulador se conserva).
+  bool _scoreScaleMode = false;
 
   bool _isRedistributing = false;
   _ResultState _resultState = _ResultState.none;
@@ -1441,10 +1446,28 @@ class _GradeCalculatorScreenState extends State<GradeCalculatorScreen> {
     final isDesktop =
         MediaQuery.of(context).size.width > AppDimens.breakpointMedium;
 
+    if (!widget.embedded && _scoreScaleMode) {
+      return _wrapStandalone(
+        isDesktop,
+        Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            _buildHeader(),
+            const SizedBox(height: AppDimens.spaceLg),
+            _buildCalculatorTypeSelector(),
+            const SizedBox(height: AppDimens.spaceXl),
+            const ScoreScaleCalculator(),
+          ],
+        ),
+      );
+    }
+
     final content = Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         if (!widget.embedded) _buildHeader(),
+        if (!widget.embedded) const SizedBox(height: AppDimens.spaceLg),
+        if (!widget.embedded) _buildCalculatorTypeSelector(),
         if (!widget.embedded) const SizedBox(height: AppDimens.spaceXl),
         if (widget.embedded && _selectedCourse.isNotEmpty)
           Padding(
@@ -1484,6 +1507,38 @@ class _GradeCalculatorScreenState extends State<GradeCalculatorScreen> {
     // Embebida: el padre provee Scaffold + scroll; se conserva el ancho.
     if (widget.embedded) return scoped;
 
+    return _wrapStandalone(isDesktop, scoped);
+  }
+
+  /// Selector entre la calculadora por ponderación (simulador) y la escala
+  /// de notas por puntaje. Solo en la pantalla standalone.
+  Widget _buildCalculatorTypeSelector() {
+    Widget option(String label, IconData icon, bool scoreMode) {
+      final selected = _scoreScaleMode == scoreMode;
+      return NeobrutalistButton(
+        key: ValueKey('calc-type-${scoreMode ? 'score' : 'weighted'}'),
+        label: label,
+        icon: icon,
+        variant: selected
+            ? NeobrutalistButtonVariant.accent
+            : NeobrutalistButtonVariant.secondary,
+        expand: true,
+        onPressed: () => setState(() => _scoreScaleMode = scoreMode),
+      );
+    }
+
+    return Row(
+      children: [
+        Expanded(
+          child: option('Por ponderación', Icons.percent_rounded, false),
+        ),
+        const SizedBox(width: AppDimens.spaceMd),
+        Expanded(child: option('Por puntaje', Icons.scoreboard_rounded, true)),
+      ],
+    );
+  }
+
+  Widget _wrapStandalone(bool isDesktop, Widget content) {
     return Scaffold(
       backgroundColor: AppColors.bg,
       body: SafeArea(
@@ -1495,7 +1550,7 @@ class _GradeCalculatorScreenState extends State<GradeCalculatorScreen> {
           child: Center(
             child: ConstrainedBox(
               constraints: const BoxConstraints(maxWidth: 1120),
-              child: scoped,
+              child: content,
             ),
           ),
         ),

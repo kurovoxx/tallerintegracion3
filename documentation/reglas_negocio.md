@@ -163,6 +163,8 @@ La prioridad se aplica al estado actual del proyecto y no significa que una func
 
 **RN-SHARE-11.** Los listados internos de correos utilizados para permisos de Drive no deben exponerse públicamente.
 
+**RN-SHARE-14.** Para compartir una nota con un grupo, el solicitante debe ser su autor y miembro del grupo. Además, debe ser administrador o tener habilitado el permiso efectivo `can_share_notes`. Notes debe validar esta autorización en el backend antes de compartir.
+
 ### SHOULD
 
 **RN-SHARE-12.** Un administrador de grupo puede retirar una nota compartida del grupo sin eliminar la nota original de su autor.
@@ -197,6 +199,12 @@ La prioridad se aplica al estado actual del proyecto y no significa que una func
 
 **RN-GRUPO-11.** El usuario asignado a una tarea debe pertenecer al grupo correspondiente.
 
+**RN-GRUPO-12.** Los permisos delegables del grupo son compartir apuntes (`can_share_notes`), crear reuniones (`can_create_meetings`) y editar Sprint/Kanban (`can_edit_kanban`). Un administrador puede concederlos a un miembro o habilitarlos para todo el grupo; solo los administradores pueden cambiar estas configuraciones.
+
+**RN-GRUPO-13.** Para un miembro, el permiso efectivo se calcula como `(permiso individual OR permiso general del grupo) AND NOT denegación individual`. Una denegación individual prevalece sobre una concesión grupal. Las concesiones y denegaciones parten desactivadas.
+
+**RN-GRUPO-14.** Los administradores conservan acceso completo a las acciones delegables por su rol. Conceder permisos a un miembro no cambia su rol ni lo convierte en administrador.
+
 ---
 
 ## 7. Sprint y Kanban
@@ -205,7 +213,7 @@ La prioridad se aplica al estado actual del proyecto y no significa que una func
 
 **RN-PROD-01.** Las hojas de Sprint y las tareas deben pertenecer al grupo correspondiente.
 
-**RN-PROD-02.** Las operaciones de Sprint y Kanban deben verificar que el usuario tenga acceso al grupo antes de operar sobre sus recursos.
+**RN-PROD-02.** Las operaciones de Sprint y Kanban deben verificar que el usuario pertenezca al grupo antes de operar sobre sus recursos. Crear, editar o eliminar contenido requiere que sea administrador o tenga el permiso efectivo `can_edit_kanban`; la lectura de recursos por un miembro no concede permiso de escritura.
 
 **RN-PROD-03.** En las tareas de Sprint existe un usuario asignado obligatorio. En la lista To-Do/Kanban la asignación puede ser opcional.
 
@@ -213,13 +221,17 @@ La prioridad se aplica al estado actual del proyecto y no significa que una func
 
 **RN-PROD-05.** El registro de horas debe asociarse a una tarea válida y mantener la pertenencia al grupo correspondiente.
 
+### SHOULD
+
+**RN-PROD-06.** La aplicación debe avisar a los miembros cuando un Sprint activo tenga tres días restantes o menos. La API ya calcula este aviso; la integración visible para el usuario sigue pendiente.
+
 ---
 
 ## 8. Reuniones, Calendar, Chat y Discord
 
 ### MUST
 
-**RN-SOCIAL-01.** Actualmente cualquier miembro válido del grupo puede agendar una reunión.
+**RN-SOCIAL-01.** Puede crear una reunión un administrador o un miembro del grupo con el permiso efectivo `can_create_meetings`. Social debe comprobar la membresía y la autorización en el backend antes de guardar la reunión o iniciar notificaciones externas.
 
 **RN-SOCIAL-02.** La creación de una reunión dentro de la aplicación es la operación principal y no depende del éxito de servicios externos.
 
@@ -299,8 +311,8 @@ Las siguientes capacidades forman parte del diseño académico, pero no constitu
 
 | Prioridad | Alcance principal |
 |---|---|
-| **MUST** | Autenticación, sesiones, perfil propio, conexión segura con Drive, CRUD y acceso a Notes, permisos `restricted`, grupos, Sprint/Kanban, reuniones principales y chat. |
-| **SHOULD** | Visibilidad completa de perfil, guardar/me gusta, estados visuales, Calendar, Discord, moderación y sincronización visible. |
+| **MUST** | Autenticación, sesiones, perfil propio, conexión segura con Drive, CRUD y acceso a Notes, permisos `restricted`, grupos, permisos delegables validados en backend, Sprint/Kanban, reuniones autorizadas y chat. |
+| **SHOULD** | Visibilidad completa de perfil, guardar/me gusta, estados visuales, aviso de tiempo restante del Sprint, Calendar, Discord, moderación y sincronización visible. |
 | **COULD** | Copia de notas y mejoras académicas o de notificaciones que no son esenciales para el flujo principal. |
 | **WON'T** | Asistente de IA y reglas académicas avanzadas que no forman parte de la entrega actual. |
 
