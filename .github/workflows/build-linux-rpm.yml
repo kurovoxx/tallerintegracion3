@@ -1,0 +1,110 @@
+name: build-linux-rpm
+
+# Compila Sigma Academy para Linux y genera el .rpm (Fedora / derivados de Red Hat).
+# - push a Development: deja el .rpm como artifact descargable.
+# - tags v*: adjunta el .rpm y SHA256SUMS a la Release de GitHub.
+# - PR: valida el empaquetado cuando cambian archivos del paquete.
+on:
+  push:
+    branches: [Development]
+    tags: ["v*"]
+    paths:
+      - "front/**"
+      - "scripts/build-linux-rpm.sh"
+      - ".github/workflows/build-linux-rpm.yml"
+  pull_request:
+    paths:
+      - "front/linux/**"
+      - "front/pubspec.yaml"
+      - "front/pubspec.lock"
+      - "front/web/icons/**"
+      - "scripts/build-linux-rpm.sh"
+      - ".github/workflows/build-linux-rpm.yml"
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Versión RPM (ej. 1.0.1-2). Vacío = la de front/pubspec.yaml."
+        required: false
+        default: ""
+
+permissions:
+  contents: write
+
+jobs:
+  linux-rpm:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Dependencias del sistema
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y \
+            clang cmake ninja-build pkg-config \
+            libgtk-3-dev liblzma-dev \
+            rpm
+
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          cache: true
+
+      - name: Habilitar Linux desktop
+        run: flutter config --enable-linux-desktop
+
+      - name: Dependencias Dart
+        working-directory: front
+        run: flutter pub get
+
+      - name: Compilar y empaquetar RPM
+        env:
+          VERSION: ${{ github.event.inputs.version }}
+          MAINTAINER: "Sigma Academy <sigma-academy@users.noreply.github.com>"
+        run: ./scripts/build-linux-rpm.sh
+
+      - name: Validar el paquete RPM
+        run: |
+          set -euo pipefail
+          RPM="$(ls -1 "$PWD/dist"/sigma-academy-*.x86_64.rpm | head -n1)"
+          test -n "$RPM"
+          rpm -qip "$RPM"
+
+          rm -rf /tmp/rpm-check
+          mkdir -p /tmp/rpm-check
+          rpm2cpio "$RPM" | (cd /tmp/rpm-check && cpio -idmv)
+          desktop-file-validate /tmp/rpm-check/usr/share/applications/*.desktop
+          test -x /tmp/rpm-check/opt/sigma-academy/taller_integracion_front
+          test -L /tmp/rpm-check/usr/bin/sigma-academy
+
+          sha256sum dist/*.rpm > dist/SHA256SUMS
+          cat dist/SHA256SUMS
+
+      - name: Verificar versión del tag
+        if: startsWith(github.ref, 'refs/tags/v')
+        run: |
+          set -euo pipefail
+          TAG_VERSION="${GITHUB_REF_NAME#v}"
+          RPM_VERSION="$(rpm -q --queryformat '%{VERSION}' -p dist/*.rpm)"
+          # El tag v1.0.1 -> versión 1.0.1; el .rpm tiene versión 1.0.1-1
+          if [ "$TAG_VERSION" != "$RPM_VERSION" ] && [ "$TAG_VERSION" != "${RPM_VERSION%%-*}" ]; then
+            echo "::error::El tag v$TAG_VERSION no coincide con la versión del .rpm ($RPM_VERSION). Actualizá front/pubspec.yaml antes de taggear."
+            exit 1
+          fi
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: linux-rpm
+          path: |
+            dist/*.rpm
+            dist/SHA256SUMS
+          if-no-files-found: error
+
+      - name: Adjuntar a la Release (tags v*)
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: |
+            dist/*.rpm
+            dist/SHA256SUMS
+          fail_on_unmatched_files: true
