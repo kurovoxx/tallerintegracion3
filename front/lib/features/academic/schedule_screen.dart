@@ -19,6 +19,11 @@ import 'academic_mappers.dart';
 import 'academic_models.dart';
 import 'evaluation_dates.dart';
 
+const String kSubjectApproved = 'approved';
+const String kSubjectInProgress = 'in_progress';
+const String kSubjectFailed = 'failed';
+const String kSubjectPending = 'pending';
+
 enum _ViewMode { byDay, fullWeek, month }
 
 const List<String> _kWeekDayLabels = [
@@ -107,6 +112,7 @@ class _ClassSession {
     required this.professor,
     required this.modality,
     this.isCustomized = false,
+    this.isCompleted = false,
   });
 
   final String id;
@@ -120,6 +126,7 @@ class _ClassSession {
   final String professor;
   final String modality;
   final bool isCustomized;
+  final bool isCompleted;
 
   String get timeLabel =>
       '${_formatTime(startMinutes)} - ${_formatTime(endMinutes)}';
@@ -529,6 +536,11 @@ class _ScheduleScreenState extends State<ScheduleScreen> {
       final subjects = await _academicApi.listSubjects(malla.id);
       final out = <_ClassSession>[];
       for (final s in subjects) {
+        // Un curso completado (aprobado/reprobado) no debe mostrar su horario
+        // en la matriz semestral.
+        final status = s.status;
+        if (status == kSubjectApproved || status == kSubjectFailed) continue;
+
         final slots = await _academicApi.listSchedules(s.id);
         for (final slot in slots) {
           final start = hhMmToMinutes(slot.startTime);
@@ -546,6 +558,7 @@ class _ScheduleScreenState extends State<ScheduleScreen> {
               room: slot.room ?? s.room ?? 'Por asignar',
               professor: s.professor ?? 'Por asignar',
               modality: slot.modality ?? 'Cátedra',
+              isCompleted: status == kSubjectApproved || status == kSubjectFailed,
             ),
           );
         }
