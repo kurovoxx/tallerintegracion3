@@ -37,6 +37,14 @@ func main() {
 	// Rate limiter: 5 conversiones por hora por usuario.
 	rateLimiter := service.NewRateLimiter(cfg.GeminiRateLimit)
 
+	// Tutor de apuntes (5_4_3): limitador PROPIO por user_id del JWT, aislado
+	// del de PDF→Markdown y del rateTracker interno de Generate.
+	tutorLimits := service.DefaultNoteTutorLimits()
+	tutorLimits.MaxContextChars = cfg.NoteTutorMaxContextChars
+	tutorLimiter := service.NewRateLimiter(cfg.NoteTutorRateLimit)
+	log.Printf("tutor: límite=%d/h por usuario, contexto=%d caracteres, salida=%d tokens, timeout=%s",
+		cfg.NoteTutorRateLimit, cfg.NoteTutorMaxContextChars, cfg.NoteTutorMaxOutputTokens, cfg.NoteTutorTimeout)
+
 	r := gin.Default()
 
 	// Health checks (público, sin auth).
@@ -55,6 +63,8 @@ func main() {
 	{
 		ai.POST("/generate", httpHandler.NewAIHandler(aiSvc).Generate)
 		ai.POST("/pdf-to-markdown", httpHandler.NewPDFHandler(aiSvc, authMw, rateLimiter).ConvertPDFToMarkdown)
+		// Interno (Notes → AI): JWT del usuario + X-Internal-Key.
+		ai.POST("/note-tutor", httpHandler.NewNoteTutorHandler(aiSvc, tutorLimiter, tutorLimits, cfg.InternalAPIKey).Ask)
 	}
 
 	addr := ":" + cfg.Port

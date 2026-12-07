@@ -1,6 +1,7 @@
 package service
 
 import (
+	"context"
 	"fmt"
 	"strings"
 
@@ -13,6 +14,9 @@ type AIService interface {
 	Generate(req model.GenerateRequest) (model.GenerateResponse, error)
 	// ConvertPDFToMarkdown recibe un PDF en bytes y devuelve el Markdown extraído.
 	ConvertPDFToMarkdown(pdfData []byte, filename string) (string, error)
+	// NoteTutor responde una pregunta sobre un apunte (5_4_3); la petición ya
+	// viene validada y acotada por PrepareNoteTutor.
+	NoteTutor(ctx context.Context, p PreparedNoteTutor) (model.NoteTutorResponse, error)
 }
 
 // MockAIService es una implementación placeholder para el scaffold.

@@ -4,6 +4,9 @@ import (
 	"log"
 	"os"
 	"path/filepath"
+	"strconv"
+	"strings"
+	"time"
 
 	"github.com/joho/godotenv"
 )
@@ -31,6 +34,39 @@ type Config struct {
 	// conversaciones/resultados en Postgres. Sin ella, funciona en modo
 	// solo-memoria (scaffold).
 	DatabaseURL string
+
+	// Tutor de IA sobre apuntes (5_4_3). Todos configurables por entorno.
+	// NoteTutorRateLimit: preguntas por usuario por hora (cupo propio, aislado
+	// del de PDF→Markdown y del de /ai/generate).
+	NoteTutorRateLimit int
+	// NoteTutorMaxContextChars: máximo de caracteres del apunte enviados al modelo.
+	NoteTutorMaxContextChars int
+	// NoteTutorMaxOutputTokens: tope de tokens de la respuesta.
+	NoteTutorMaxOutputTokens int
+	// NoteTutorTimeout: tiempo máximo de cada intento contra Gemini.
+	NoteTutorTimeout time.Duration
+}
+
+// envInt lee un entero positivo del entorno; si falta o es inválido, usa def.
+func envInt(name string, def int) int {
+	if v := strings.TrimSpace(os.Getenv(name)); v != "" {
+		if n, err := strconv.Atoi(v); err == nil && n > 0 {
+			return n
+		}
+		log.Printf("config: %s inválido, usando %d", name, def)
+	}
+	return def
+}
+
+// envDuration lee una duración positiva (formato Go, p. ej. "30s").
+func envDuration(name string, def time.Duration) time.Duration {
+	if v := strings.TrimSpace(os.Getenv(name)); v != "" {
+		if d, err := time.ParseDuration(v); err == nil && d > 0 {
+			return d
+		}
+		log.Printf("config: %s inválido, usando %s", name, def)
+	}
+	return def
 }
 
 // Load lee .env (si existe) y el entorno, aplicando defaults.
@@ -62,6 +98,11 @@ func Load() *Config {
 		JWTSecret:          os.Getenv("JWT_SECRET"),
 		InternalAPIKey:     os.Getenv("INTERNAL_API_KEY"),
 		DatabaseURL:        os.Getenv("DATABASE_URL"),
+
+		NoteTutorRateLimit:       envInt("AI_NOTE_TUTOR_RATE_LIMIT", 20),
+		NoteTutorMaxContextChars: envInt("AI_NOTE_TUTOR_MAX_CONTEXT_CHARS", 40000),
+		NoteTutorMaxOutputTokens: envInt("AI_NOTE_TUTOR_MAX_OUTPUT_TOKENS", 2048),
+		NoteTutorTimeout:         envDuration("AI_NOTE_TUTOR_TIMEOUT", 20*time.Second),
 	}
 	if cfg.Port == "" {
 		cfg.Port = cfg.AIPort

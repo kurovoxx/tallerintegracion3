@@ -130,6 +130,9 @@ type GeminiAIService struct {
 	cfg        *config.Config
 	httpClient *http.Client
 	rateLimiter *rateTracker
+	// baseURL de la API de Gemini; vacío = producción. Solo lo cambian las
+	// pruebas (servidor falso) del tutor.
+	baseURL string
 }
 
 func NewGeminiAIService(cfg *config.Config) *GeminiAIService {
