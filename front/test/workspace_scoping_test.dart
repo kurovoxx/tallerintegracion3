@@ -308,7 +308,7 @@ void main() {
 
     expect(find.textContaining('Tarea Sprint A'), findsNothing);
     // Grupo vacío: misma carcasa con mensaje integrado.
-    expect(find.text('Aún no hay tareas en este sprint.'), findsOneWidget);
+    expect(find.text('Aún no hay sprints configurados.'), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
 }

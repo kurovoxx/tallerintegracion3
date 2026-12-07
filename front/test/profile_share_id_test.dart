@@ -9,6 +9,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'package:taller_integracion_front/core/models/profile_models.dart';
 import 'package:taller_integracion_front/core/services/profile_service.dart';
 import 'package:taller_integracion_front/core/services/session_manager.dart';
+import 'package:taller_integracion_front/features/academic/followed_screen.dart';
 import 'package:taller_integracion_front/features/academic/profile_screen.dart';
 import 'package:taller_integracion_front/features/academic/public_profile_screen.dart';
 import 'package:taller_integracion_front/features/notes/notes_api.dart';
@@ -100,6 +101,28 @@ Future<void> _pumpProfile(
   await tester.pumpWidget(
     MaterialApp(
       home: ProfileScreen(service: service, notesApi: notesApi),
+    ),
+  );
+  await tester.pumpAndSettle();
+}
+
+Future<void> _pumpFollowed(
+  WidgetTester tester,
+  ProfileService service, {
+  NotesApi? notesApi,
+}) async {
+  tester.view.physicalSize = const Size(1280, 1600);
+  tester.view.devicePixelRatio = 1;
+  addTearDown(tester.view.resetPhysicalSize);
+  addTearDown(tester.view.resetDevicePixelRatio);
+  ProfileService.current.value = UserProfile(
+    displayName: 'Agustín Vega',
+    publicId: 'a8kp92mqwx7r',
+    visibility: 'public',
+  );
+  await tester.pumpWidget(
+    MaterialApp(
+      home: FollowedScreen(service: service, notesApi: notesApi),
     ),
   );
   await tester.pumpAndSettle();
@@ -223,17 +246,13 @@ void main() {
     await _pumpProfile(tester, service);
     await tester.tap(find.byKey(const ValueKey('profile-share-link')));
     await tester.pumpAndSettle();
+
+    await _pumpFollowed(tester, service);
     expect(
-      find.text('Ingresa el código del perfil que deseas buscar'),
+      find.text('Ingresa el código del perfil que deseas buscar.'),
       findsOneWidget,
     );
     expect(find.text('Pega aquí el enlace del perfil'), findsNothing);
-    expect(
-      find.text(
-        'Encuentra el perfil de otra persona con el código que te compartió.',
-      ),
-      findsOneWidget,
-    );
 
     await _search(tester, clipboardWrites.single);
 
@@ -250,8 +269,8 @@ void main() {
     final service = _profileService();
     addTearDown(service.dispose);
 
-    await _pumpProfile(tester, service);
-    expect(find.text('BUSCAR PERFIL'), findsOneWidget);
+    await _pumpFollowed(tester, service);
+    expect(find.text('Buscar perfil'), findsOneWidget);
     await _search(tester, '  B8KP92MQWX7R ');
 
     expect(find.byType(PublicProfileScreen), findsOneWidget);
@@ -270,7 +289,7 @@ void main() {
     addTearDown(service.dispose);
     addTearDown(notes.dispose);
 
-    await _pumpProfile(tester, service, notesApi: notes);
+    await _pumpFollowed(tester, service, notesApi: notes);
     await _search(tester, 'sigma-academy://perfil/b8kp92mqwx7r');
 
     expect(
@@ -294,7 +313,7 @@ void main() {
     addTearDown(service.dispose);
     addTearDown(notes.dispose);
 
-    await _pumpProfile(tester, service, notesApi: notes);
+    await _pumpFollowed(tester, service, notesApi: notes);
     await _search(tester, 'b8kp92mqwx7r');
 
     expect(requests, ['/public-users/b8kp92mqwx7r/notes']);
@@ -311,7 +330,7 @@ void main() {
     addTearDown(service.dispose);
     addTearDown(notes.dispose);
 
-    await _pumpProfile(tester, service, notesApi: notes);
+    await _pumpFollowed(tester, service, notesApi: notes);
     await _search(tester, 'b8kp92mqwx7r');
 
     expect(
@@ -334,7 +353,7 @@ void main() {
     addTearDown(service.dispose);
     addTearDown(notes.dispose);
 
-    await _pumpProfile(tester, service, notesApi: notes);
+    await _pumpFollowed(tester, service, notesApi: notes);
     await _search(tester, '550e8400-e29b-41d4-a716-446655440000');
     expect(
       find.text(publicIdInputMessage(PublicIdInputError.internalUuid)),
