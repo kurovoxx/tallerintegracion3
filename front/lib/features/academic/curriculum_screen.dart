@@ -696,31 +696,43 @@ class _CurriculumScreenState extends State<CurriculumScreen> {
     _showSnack('Ramo quitado de la malla');
   }
 
-  void _cycleStatus(int semester, String id) {
+  Future<void> _cycleStatus(int semester, String id) async {
+    final list = _semesters[semester] ?? [];
+    final idx = list.indexWhere((r) => r['id'] == id);
+    if (idx == -1) return;
+    final current = list[idx]['status'] as String;
+    String next;
+    switch (current) {
+      case kSubjectApproved:
+        next = kSubjectInProgress;
+        break;
+      case kSubjectInProgress:
+        next = kSubjectPending;
+        break;
+      case kSubjectPending:
+        next = kSubjectFailed;
+        break;
+      case kSubjectFailed:
+      default:
+        next = kSubjectApproved;
+    }
+
+    // Persistir el cambio en el backend antes de actualizar localmente,
+    // para que el estado sobreviva al navegar entre pantallas.
+    try {
+      await _academicApi.patchSubject(id, {'status': next});
+    } on AcademicApiException catch (e) {
+      if (!mounted) return;
+      _showSnack('No se pudo actualizar el estado: ${e.message}');
+      return;
+    }
+
+    if (!mounted) return;
     setState(() {
-      final list = _semesters[semester] ?? [];
-      final idx = list.indexWhere((r) => r['id'] == id);
-      if (idx == -1) return;
-      final current = list[idx]['status'] as String;
-      String next;
-      switch (current) {
-        case kSubjectApproved:
-          next = kSubjectInProgress;
-          break;
-        case kSubjectInProgress:
-          next = kSubjectPending;
-          break;
-        case kSubjectPending:
-          next = kSubjectFailed;
-          break;
-        case kSubjectFailed:
-        default:
-          next = kSubjectApproved;
-      }
       list[idx]['status'] = next;
-      // Propagar el cambio a Mis Cursos para que ambas pantallas se mantengan sincronizadas.
-      CoursesService.instance.updateCourse(id, {'status': next});
     });
+    // Propagar el cambio a Mis Cursos para que ambas pantallas se mantengan sincronizadas.
+    CoursesService.instance.updateCourse(id, {'status': next});
   }
 
   @override
@@ -1275,7 +1287,7 @@ class _CurriculumScreenState extends State<CurriculumScreen> {
       ramos: _semesters[semester] ?? [],
       onAdd: () => _showAddSubjectDialog(semester),
       onRemove: (id) => _removeSubject(semester, id),
-      onCycleStatus: (id) => _cycleStatus(semester, id),
+      onCycleStatus: (id) async => _cycleStatus(semester, id),
     );
   }
 
