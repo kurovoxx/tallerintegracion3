@@ -20,6 +20,7 @@ func TestHTTPRouterContract(t *testing.T) {
 		"GET /health": true, "GET /health/drive": true,
 		"POST /notes": false, "GET /notes/me": false, "GET /notes/saved": false, "GET /notes/public": false,
 		"DELETE /notes/:id/save": false, "GET /notes/:id/stats": false,
+		"POST /notes/:id/ai/ask":  false,
 		"POST /notes/unshare-all": false, "POST /notes/reconcile": false,
 		"POST /notes/upload": false, "GET /notes/:id/access": false,
 		"POST /notes/:id/attachments":                      false,

@@ -67,6 +67,16 @@ const (
 	// ErrServiceUnavailable: una dependencia servicio-a-servicio (Identity) no
 	// respondió; el cliente puede reintentar más tarde.
 	ErrServiceUnavailable = "service_unavailable"
+
+	// Tutor de IA sobre apuntes (5_4_3). El estado HTTP lo fija el propio
+	// error del tutor (service.TutorError).
+	ErrQuestionRequired = "question_required" // 400
+	ErrQuestionTooLong  = "question_too_long" // 400
+	ErrInvalidHistory   = "invalid_history"   // 400
+	ErrNoteEmpty        = "note_empty"        // 422
+	ErrAIUnavailable    = "ai_unavailable"    // 503
+	ErrAITimeout        = "ai_timeout"        // 504
+	ErrAIProvider       = "ai_provider_error" // 502
 )
 
 func MessageForCode(code string) string {

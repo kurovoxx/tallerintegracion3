@@ -45,6 +45,13 @@ type Config struct {
 	SocialTimeout time.Duration
 	// InternalAPIKey autentica llamadas servicio-a-servicio (header X-Internal-Key).
 	InternalAPIKey string
+	// AIServiceURL: base del microservicio de IA para el tutor de apuntes
+	// (5_4_3), p. ej. http://ai:8084. Vacío = tutor desactivado (503).
+	AIServiceURL string
+	// AITutorTimeout: espera máxima de Notes por la respuesta de la IA.
+	AITutorTimeout time.Duration
+	// AITutorMaxContextChars: caracteres del apunte que se envían a la IA.
+	AITutorMaxContextChars int
 }
 
 func Load() *Config {
@@ -68,22 +75,25 @@ func Load() *Config {
 	_ = godotenv.Load()
 
 	cfg := &Config{
-		DatabaseURL:        os.Getenv("DATABASE_URL"),
-		DirectURL:          os.Getenv("DIRECT_URL"),
-		SupabaseURL:        os.Getenv("SUPABASE_URL"),
-		SupabaseKey:        os.Getenv("SQL_API_KEY"),
-		JWTSecret:          os.Getenv("JWT_SECRET"),
-		Port:               os.Getenv("NOTES_PORT"),
-		GRPCPort:           firstNonEmpty(os.Getenv("NOTES_GRPC_PORT"), os.Getenv("GRPC_PORT")),
-		StorageMode:        os.Getenv("STORAGE_MODE"),
-		GoogleClientID:     os.Getenv("GOOGLE_CLIENT_ID"),
-		GoogleClientSecret: os.Getenv("GOOGLE_CLIENT_SECRET"),
-		ReconcileInterval:  30 * time.Second,
-		SocialServiceURL:   strings.TrimSpace(os.Getenv("SOCIAL_SERVICE_URL")),
-		SocialGRPCAddr:     strings.TrimSpace(os.Getenv("SOCIAL_GRPC_ADDR")),
-		IdentityGRPCAddr:   strings.TrimSpace(os.Getenv("IDENTITY_GRPC_ADDR")),
-		SocialTimeout:      5 * time.Second,
-		InternalAPIKey:     strings.TrimSpace(os.Getenv("INTERNAL_API_KEY")),
+		DatabaseURL:            os.Getenv("DATABASE_URL"),
+		DirectURL:              os.Getenv("DIRECT_URL"),
+		SupabaseURL:            os.Getenv("SUPABASE_URL"),
+		SupabaseKey:            os.Getenv("SQL_API_KEY"),
+		JWTSecret:              os.Getenv("JWT_SECRET"),
+		Port:                   os.Getenv("NOTES_PORT"),
+		GRPCPort:               firstNonEmpty(os.Getenv("NOTES_GRPC_PORT"), os.Getenv("GRPC_PORT")),
+		StorageMode:            os.Getenv("STORAGE_MODE"),
+		GoogleClientID:         os.Getenv("GOOGLE_CLIENT_ID"),
+		GoogleClientSecret:     os.Getenv("GOOGLE_CLIENT_SECRET"),
+		ReconcileInterval:      30 * time.Second,
+		SocialServiceURL:       strings.TrimSpace(os.Getenv("SOCIAL_SERVICE_URL")),
+		SocialGRPCAddr:         strings.TrimSpace(os.Getenv("SOCIAL_GRPC_ADDR")),
+		IdentityGRPCAddr:       strings.TrimSpace(os.Getenv("IDENTITY_GRPC_ADDR")),
+		SocialTimeout:          5 * time.Second,
+		InternalAPIKey:         strings.TrimSpace(os.Getenv("INTERNAL_API_KEY")),
+		AIServiceURL:           strings.TrimSpace(os.Getenv("AI_SERVICE_URL")),
+		AITutorTimeout:         42 * time.Second, // IA: ≤41 s (20 s + 1 s + 20 s); Drive ≤15 s; ingress 60 s
+		AITutorMaxContextChars: 40000,
 	}
 	if cfg.SocialServiceURL == "" {
 		cfg.SocialServiceURL = "http://social:8083"
@@ -96,6 +106,16 @@ func Load() *Config {
 			cfg.SocialTimeout = timeout
 		} else {
 			log.Printf("config notes: SOCIAL_TIMEOUT inválido; usando 5s")
+		}
+	}
+	if value := strings.TrimSpace(os.Getenv("AI_TUTOR_TIMEOUT")); value != "" {
+		if timeout, err := time.ParseDuration(value); err == nil && timeout > 0 {
+			cfg.AITutorTimeout = timeout
+		}
+	}
+	if value := strings.TrimSpace(os.Getenv("AI_NOTE_TUTOR_MAX_CONTEXT_CHARS")); value != "" {
+		if n, err := strconv.Atoi(value); err == nil && n > 0 {
+			cfg.AITutorMaxContextChars = n
 		}
 	}
 	if value := strings.TrimSpace(os.Getenv("NOTES_RECONCILE_INTERVAL")); value != "" {

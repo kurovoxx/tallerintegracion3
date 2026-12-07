@@ -15,6 +15,7 @@ import (
 
 	"github.com/gin-gonic/gin"
 	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/kurovoxx/tallerintegracion3/back/notes/internal/aitutor"
 	"github.com/kurovoxx/tallerintegracion3/back/notes/internal/config"
 	"github.com/kurovoxx/tallerintegracion3/back/notes/internal/drive"
 	identityv1 "github.com/kurovoxx/tallerintegracion3/back/notes/internal/gen/identityv1"
@@ -253,6 +254,7 @@ func newSocialAdapters(cfg *config.Config) (service.SocialResolver, service.Grou
 // JWT con el servidor gRPC.
 func newHTTPRouter(svc *service.NoteService, cfg *config.Config, authMw *middleware.AuthMiddleware) *gin.Engine {
 	h := httpHandler.NewNoteHandler(svc)
+	tutor := httpHandler.NewNoteTutorHandler(newNoteTutorService(svc, cfg))
 
 	r := gin.Default()
 
@@ -282,6 +284,8 @@ func newHTTPRouter(svc *service.NoteService, cfg *config.Config, authMw *middlew
 		protected.POST("/notes/:id/save", h.Save)
 		protected.DELETE("/notes/:id/save", h.Unsave)
 		protected.GET("/notes/:id/stats", h.Stats)
+		// Tutor de IA sobre el apunte (5_4_3): permisos de Notes + IA interna.
+		protected.POST("/notes/:id/ai/ask", tutor.Ask)
 		protected.POST("/notes/:id/copy", h.Copy)
 		protected.POST("/notes/:id/like", h.Like)
 		protected.DELETE("/notes/:id/like", h.Unlike)
@@ -299,6 +303,21 @@ func newHTTPRouter(svc *service.NoteService, cfg *config.Config, authMw *middlew
 	publicProfileNotes.Use(middleware.PrivateNoStore(), authMw.RequireAuth())
 	publicProfileNotes.GET("/public-users/:public_id/notes", h.ListPublicByPublicID)
 	return r
+}
+
+// newNoteTutorService arma el tutor de IA (5_4_3). Sin AI_SERVICE_URL el
+// endpoint responde 503 ai_unavailable (no rompe el resto de Notes).
+func newNoteTutorService(svc *service.NoteService, cfg *config.Config) *service.NoteTutorService {
+	limits := service.DefaultNoteTutorLimits()
+	limits.MaxContextChars = cfg.AITutorMaxContextChars
+	var client aitutor.Client
+	if c := aitutor.NewHTTPClient(cfg.AIServiceURL, cfg.InternalAPIKey, cfg.AITutorTimeout); c != nil {
+		client = c
+		log.Printf("notes: tutor IA activado (base=%s timeout=%s contexto=%d caracteres)", cfg.AIServiceURL, cfg.AITutorTimeout, limits.MaxContextChars)
+	} else {
+		log.Print("notes: tutor IA desactivado (AI_SERVICE_URL vacía)")
+	}
+	return service.NewNoteTutorService(svc, client, limits)
 }
 
 // startServers levanta en paralelo el HTTP (Gin, :PORT) y el gRPC
