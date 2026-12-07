@@ -68,7 +68,7 @@ CREATE TABLE IF NOT EXISTS social.sprint_sheet_tasks (
   constraint sprint_sheet_tasks_pkey primary key (id),
   constraint sprint_sheet_tasks_sheet_id_fkey foreign KEY (sheet_id) references social.sprint_sheets (id) on delete CASCADE,
   constraint sprint_sheet_tasks_priority_check check (priority in ('alta', 'media', 'baja')),
-  constraint sprint_sheet_tasks_status_check check (status in ('sin_empezar', 'en_proceso', 'listo'))
+  constraint sprint_sheet_tasks_status_check check (status in ('sin_empezar', 'pendiente', 'en_proceso', 'listo'))
 );
 
 CREATE INDEX IF NOT EXISTS idx_sprint_sheet_tasks_sheet_id on social.sprint_sheet_tasks using btree (sheet_id);
