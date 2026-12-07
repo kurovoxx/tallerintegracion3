@@ -28,11 +28,14 @@ class FollowedScreen extends StatefulWidget {
     super.key,
     ProfileService? service,
     SocialService? groupsService,
+    NotesApi? notesApi,
   }) : _serviceOverride = service,
-       _groupsServiceOverride = groupsService;
+       _groupsServiceOverride = groupsService,
+       _notesApiOverride = notesApi;
 
   final ProfileService? _serviceOverride;
   final SocialService? _groupsServiceOverride;
+  final NotesApi? _notesApiOverride;
 
   @override
   State<FollowedScreen> createState() => _FollowedScreenState();
@@ -41,6 +44,7 @@ class FollowedScreen extends StatefulWidget {
 class _FollowedScreenState extends State<FollowedScreen> {
   late final ProfileService _social;
   late final SocialService _groupsService;
+  late final NotesApi _notes;
 
   bool _loading = true;
   String? _error;
@@ -61,6 +65,7 @@ class _FollowedScreenState extends State<FollowedScreen> {
     super.initState();
     _social = widget._serviceOverride ?? ProfileService();
     _groupsService = widget._groupsServiceOverride ?? SocialService();
+    _notes = widget._notesApiOverride ?? NotesApi();
     _load();
   }
 
@@ -69,6 +74,7 @@ class _FollowedScreenState extends State<FollowedScreen> {
     _publicProfileSearchController.dispose();
     if (widget._serviceOverride == null) _social.dispose();
     if (widget._groupsServiceOverride == null) _groupsService.dispose();
+    if (widget._notesApiOverride == null) _notes.dispose();
     super.dispose();
   }
 
@@ -507,9 +513,8 @@ class _FollowedScreenState extends State<FollowedScreen> {
     } catch (_) {
       return _ProfileLookup.unavailable;
     }
-    final notes = NotesApi();
     try {
-      await notes.listPublicByPublicId(publicId, limit: 1);
+      await _notes.listPublicByPublicId(publicId, limit: 1);
       return _ProfileLookup.found;
     } on NotesApiException catch (e) {
       return e.statusCode == 404
@@ -517,8 +522,6 @@ class _FollowedScreenState extends State<FollowedScreen> {
           : _ProfileLookup.unavailable;
     } catch (_) {
       return _ProfileLookup.unavailable;
-    } finally {
-      notes.dispose();
     }
   }
 
@@ -576,14 +579,14 @@ class _FollowedScreenState extends State<FollowedScreen> {
                 appInputDecoration(
                   'Ingresa el código del perfil que deseas buscar',
                 ).copyWith(
-              prefixIcon: Icon(
-                Icons.person_search_rounded,
-                size: 18,
-                color: AppColors.text,
-              ),
-              errorText: _publicProfileSearchError,
-              errorMaxLines: 3,
-            ),
+                  prefixIcon: Icon(
+                    Icons.person_search_rounded,
+                    size: 18,
+                    color: AppColors.text,
+                  ),
+                  errorText: _publicProfileSearchError,
+                  errorMaxLines: 3,
+                ),
           ),
           if (_searchingProfile) ...[
             const SizedBox(height: AppDimens.spaceSm),

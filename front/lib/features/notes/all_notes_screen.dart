@@ -19,8 +19,8 @@ import '../../core/database/local_notes_repository.dart';
 import '../../core/services/ai_service.dart';
 import '../../core/services/api_config.dart';
 import '../../core/services/authed_client.dart';
-import '../../core/services/session_manager.dart';
 import '../../core/services/profile_service.dart';
+import '../../core/services/session_manager.dart';
 import '../../core/theme/app_theme.dart';
 import '../../core/common_widgets.dart';
 import '../../core/widgets/neobrutalism.dart';
@@ -500,7 +500,7 @@ class AllNotesScreenState extends State<AllNotesScreen> {
           // Con sesión no se siembran demos nuevas: se intenta backend y,
           // si falla, se muestra vacío/error real (nunca ejemplos).
           await _syncFromBackend();
-          await _syncWithDrive();
+          await _syncWithDrive(auto: true);
         } else {
           final demo = _demoNotes();
           for (final n in demo) {
@@ -517,7 +517,7 @@ class AllNotesScreenState extends State<AllNotesScreen> {
         }
         unawaited(
           _syncFromBackend().then((_) async {
-            await _syncWithDrive();
+            await _syncWithDrive(auto: true);
             await _applySearch(_currentQuery);
           }),
         );
@@ -997,15 +997,29 @@ class AllNotesScreenState extends State<AllNotesScreen> {
   /// locales sin UUID, placeholders de adjuntos, notas en error). Una nota ya
   /// sincronizada sin cambios NO recibe PATCH. Termina con GET /notes/me.
   /// No duplica el pipeline de creación: si hay un Future en curso lo espera.
-  Future<void> _syncWithDrive() async {
+  Future<void> _syncWithDrive({bool auto = false}) async {
     if (AppDatabaseManager.instance.isClosed) return;
-    final future = AppDatabaseManager.instance.guard(_syncWithDriveImpl);
+    final future = AppDatabaseManager.instance.guard(
+      () => _syncWithDriveImpl(auto: auto),
+    );
     DriveSyncSignal.trackPending(_ownerId(), future);
     await future;
   }
 
-  Future<void> _syncWithDriveImpl() async {
+  Future<void> _syncWithDriveImpl({required bool auto}) async {
     if (_isReconciling) return;
+    if (auto) {
+      final profileService = ProfileService();
+      bool driveConnected;
+      try {
+        driveConnected = await profileService.getDriveStatus();
+      } catch (_) {
+        driveConnected = false;
+      } finally {
+        profileService.dispose();
+      }
+      if (!driveConnected) return;
+    }
     final token = SessionManager.token;
     if (token == null || token.isEmpty) {
       _notifySnack(
@@ -1022,16 +1036,6 @@ class AllNotesScreenState extends State<AllNotesScreen> {
       );
       return;
     }
-    final profileService = ProfileService();
-    bool driveConnected;
-    try {
-      driveConnected = await profileService.getDriveStatus();
-    } catch (_) {
-      driveConnected = false;
-    } finally {
-      profileService.dispose();
-    }
-    if (!driveConnected) return;
     setState(() => _isReconciling = true);
     var pushed = 0;
     var refreshed = 0;
