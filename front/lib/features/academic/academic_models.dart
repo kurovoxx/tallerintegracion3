@@ -219,6 +219,7 @@ class AcademicGrade {
     this.scheduledDate,
     this.topics,
     this.pinned = false,
+    this.createdAt,
   });
 
   final String id;
@@ -232,6 +233,9 @@ class AcademicGrade {
   final String? scheduledDate;
   final String? topics;
   final bool pinned;
+
+  /// `created_at` tal como lo entrega el backend (ISO 8601).
+  final String? createdAt;
 
   static int? _asScore(dynamic v) {
     if (v == null) return null;
@@ -258,6 +262,7 @@ class AcademicGrade {
       scheduledDate: j['scheduled_date'] as String?,
       topics: j['topics'] as String?,
       pinned: (j['pinned'] as bool?) ?? false,
+      createdAt: j['created_at'] as String?,
     );
   }
 }

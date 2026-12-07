@@ -7,6 +7,7 @@ import '../../core/widgets/neobrutalism.dart';
 import 'academic_api.dart';
 import 'academic_mappers.dart';
 import 'academic_models.dart';
+import 'performance_timeline.dart';
 import 'attendance_screen.dart';
 import 'course_progress.dart';
 import 'course_windows.dart';
@@ -94,6 +95,9 @@ class _CoursesScreenState extends State<CoursesScreen> {
   bool _backendMode = false;
   String? _curriculumId;
 
+  /// Evaluaciones calificadas de todos los cursos (modo backend).
+  List<PerformanceGrade> _performanceGrades = const [];
+
   List<Map<String, dynamic>> get _courses => CoursesService.instance.courses;
 
   @override
@@ -141,9 +145,26 @@ class _CoursesScreenState extends State<CoursesScreen> {
       final malla = await _academicApi.ensureCurriculum();
       final subjects = await _academicApi.listSubjects(malla.id);
       final rebuilt = <Map<String, dynamic>>[];
+      final perf = <PerformanceGrade>[];
       for (final s in subjects) {
         final slots = await _academicApi.listSchedules(s.id);
         rebuilt.add(_courseFromBackend(s, slots));
+        // Notas para "Tu promedio en el tiempo"; si falla, el curso
+        // simplemente no aporta puntos.
+        if (s.gradesCount > 0) {
+          try {
+            perf.addAll(
+              performanceGradesFromNodes(
+                subjectId: s.id,
+                subjectName: s.name,
+                credits: (s.credits ?? 5).toDouble(),
+                nodes: await _academicApi.listGrades(s.id),
+              ),
+            );
+          } on AcademicApiException {
+            // sin notas para este curso
+          }
+        }
       }
       if (!mounted) return;
       for (final c in List.of(CoursesService.instance.courses)) {
@@ -156,6 +177,7 @@ class _CoursesScreenState extends State<CoursesScreen> {
       setState(() {
         _backendMode = true;
         _curriculumId = malla.id;
+        _performanceGrades = perf;
       });
     } on AcademicApiException {
       if (mounted) {
@@ -780,6 +802,13 @@ class _CoursesScreenState extends State<CoursesScreen> {
           _buildNoResults(hasFilters)
         else
           _buildGrid(context, filtered),
+        if (_courses.isNotEmpty) ...[
+          const SizedBox(height: AppDimens.spaceXl),
+          PerformanceTimelineCard(
+            grades: _performanceGrades,
+            evaluatedWeight: evaluatedWeightOf(_courses),
+          ),
+        ],
       ],
     );
   }
