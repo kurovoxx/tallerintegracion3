@@ -19,7 +19,6 @@ import '../../core/widgets/neobrutalism.dart';
 import '../../core/widgets/user_avatar.dart';
 import 'cleanup_shared_notes_checkbox.dart';
 import 'group_detail_screen.dart';
-import 'notifications_bell.dart';
 
 class GroupsScreen extends StatefulWidget {
   const GroupsScreen({super.key, SocialService? service})
@@ -469,10 +468,7 @@ class _GroupsScreenState extends State<GroupsScreen> {
         children: [
           Row(
             crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Expanded(child: titleColumn),
-              const NotificationsBell(),
-            ],
+            children: [Expanded(child: titleColumn)],
           ),
           const SizedBox(height: AppDimens.spaceMd),
           NeobrutalistButton(
@@ -489,7 +485,6 @@ class _GroupsScreenState extends State<GroupsScreen> {
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         Expanded(child: titleColumn),
-        const NotificationsBell(),
         const SizedBox(width: AppDimens.spaceMd),
         Column(
           crossAxisAlignment: CrossAxisAlignment.end,

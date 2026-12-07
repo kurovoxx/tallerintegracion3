@@ -27,7 +27,7 @@ type CreateSprintTaskRequest struct {
 	AssignedTo     string   `json:"assigned_to" binding:"required"`
 	SheetID        string   `json:"sheet_id"`
 	Priority       string   `json:"priority" binding:"omitempty,oneof=alta media baja"`
-	Status         string   `json:"status" binding:"omitempty,oneof=sin_empezar en_proceso listo"`
+	Status         string   `json:"status" binding:"omitempty,oneof=sin_empezar pendiente en_proceso listo"`
 	EstimatedHours *float64 `json:"estimated_hours"`
 }
 
@@ -169,7 +169,7 @@ type UpdateSprintTaskRequest struct {
 	Title          *string  `json:"title" binding:"omitempty,max=300"`
 	AssignedTo     *string  `json:"assigned_to"`
 	Priority       *string  `json:"priority" binding:"omitempty,oneof=alta media baja"`
-	Status         *string  `json:"status" binding:"omitempty,oneof=sin_empezar en_proceso listo"`
+	Status         *string  `json:"status" binding:"omitempty,oneof=sin_empezar pendiente en_proceso listo"`
 	EstimatedHours *float64 `json:"estimated_hours"`
 }
 

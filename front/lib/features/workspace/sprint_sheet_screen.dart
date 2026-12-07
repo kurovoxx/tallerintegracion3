@@ -434,9 +434,11 @@ class _SprintSheetScreenState extends State<SprintSheetScreen> {
     return t[0].toUpperCase() + t.substring(1).toLowerCase();
   }
 
-  /// Backend (sin_empezar|en_proceso|listo) <-> etiqueta de la tabla.
+  /// Backend (sin_empezar|pendiente|en_proceso|listo) <-> etiqueta de tabla.
   static String _sprintStatusLabel(String backend) {
     switch (backend.trim().toLowerCase()) {
+      case 'pendiente':
+        return 'Pendiente';
       case 'en_proceso':
         return 'En proceso';
       case 'listo':
@@ -448,6 +450,8 @@ class _SprintSheetScreenState extends State<SprintSheetScreen> {
 
   static String _sprintStatusBackend(String label) {
     switch (label.trim().toLowerCase()) {
+      case 'pendiente':
+        return 'pendiente';
       case 'en proceso':
         return 'en_proceso';
       case 'listo':
@@ -2285,7 +2289,12 @@ class _NewTaskDialogState extends State<_NewTaskDialog> {
             const AppFieldLabel('ESTADO'),
             const SizedBox(height: 4),
             _SegmentedPicker(
-              options: const ['Sin empezar', 'En proceso', 'Listo'],
+              options: const [
+                'Sin empezar',
+                'En proceso',
+                'Pendiente',
+                'Listo',
+              ],
               value: _status,
               onChanged: (v) => setState(() => _status = v),
             ),

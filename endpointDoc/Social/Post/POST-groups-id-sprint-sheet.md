@@ -7,7 +7,7 @@ Crea una tarea de sprint (microservicio `social`). Diferencia clave vs todo: `as
 - Headers: `Content-Type: application/json`, `Authorization: Bearer <access_token>`.
 - Path: `id` (uuid del grupo).
 - Body (`CreateSprintTaskRequest`, `internal/handler/http/sprint_handler.go:25-32`): `{"title":"API login","assigned_to":"<uuid-miembro>","sheet_id":"uuid-opcional","priority":"media","status":"sin_empezar","estimated_hours":5}`.
-- `title` requerido max 300. `assigned_to` requerido (uuid, debe ser miembro). `priority`: `alta|media|baja` (vacío = `media`). `status`: `sin_empezar|en_proceso|listo` (vacío = `sin_empezar`). `estimated_hours`: número ≥ 0 (vacío = 0).
+- `title` requerido max 300. `assigned_to` requerido (uuid, debe ser miembro). `priority`: `alta|media|baja` (vacío = `media`). `status`: `sin_empezar|pendiente|en_proceso|listo` (vacío = `sin_empezar`). `estimated_hours`: número ≥ 0 (vacío = 0).
 
 ## Res
 - `201`: `{"message":"sprint task created successfully","data":{"id":"uuid","group_id":"uuid","sheet_id":"uuid","sheet_name":"Sprint 1","title":"...","assigned_to":"uuid","priority":"media","status":"sin_empezar","estimated_hours":5,"created_at":"RFC3339","updated_at":"RFC3339"}}` (`sprintTaskToJSON`, `sprint_handler.go:311-325`).
