@@ -8,6 +8,7 @@ import 'academic_api.dart';
 import 'academic_mappers.dart';
 import 'academic_models.dart';
 import 'performance_timeline.dart';
+import 'subject_prerequisites.dart';
 import 'attendance_screen.dart';
 import 'course_progress.dart';
 import 'course_windows.dart';
@@ -95,6 +96,9 @@ class _CoursesScreenState extends State<CoursesScreen> {
   bool _backendMode = false;
   String? _curriculumId;
 
+  /// Prerrequisitos entre ramos de la malla (modo backend).
+  List<AcademicPrerequisite> _prerequisites = const [];
+
   /// Evaluaciones calificadas de todos los cursos (modo backend).
   List<PerformanceGrade> _performanceGrades = const [];
 
@@ -166,6 +170,13 @@ class _CoursesScreenState extends State<CoursesScreen> {
           }
         }
       }
+      List<AcademicPrerequisite> links = const [];
+      try {
+        links = await _academicApi.listCurriculumPrerequisites(malla.id);
+      } on AcademicApiException {
+        // sin prerrequisitos: los cursos se muestran igual
+      }
+      _applyPrerequisites(rebuilt, links);
       if (!mounted) return;
       for (final c in List.of(CoursesService.instance.courses)) {
         final id = c['id'] as String?;
@@ -178,6 +189,7 @@ class _CoursesScreenState extends State<CoursesScreen> {
         _backendMode = true;
         _curriculumId = malla.id;
         _performanceGrades = perf;
+        _prerequisites = links;
       });
     } on AcademicApiException {
       if (mounted) {
@@ -187,6 +199,110 @@ class _CoursesScreenState extends State<CoursesScreen> {
         });
       }
     }
+  }
+
+  /// Completa en cada curso su texto de requisitos, la alerta por
+  /// prerrequisitos sin aprobar y los ids de sus prerrequisitos.
+  void _applyPrerequisites(
+    List<Map<String, dynamic>> courses,
+    List<AcademicPrerequisite> links,
+  ) {
+    final statusById = <String, String>{
+      for (final c in courses)
+        if (c['id'] is String) c['id'] as String: c['status'] as String,
+    };
+    for (final c in courses) {
+      final id = c['id'];
+      if (id is! String) continue;
+      final reqs = prerequisitesOf(id, links, statusById);
+      c['requisite'] = requisiteText(reqs);
+      c['requisite_alert'] = hasUnmetPrerequisite(c['status'] as String, reqs);
+      c['prerequisite_ids'] = [for (final r in reqs) r.subjectId];
+      c['prerequisite_missing'] = unmetPrerequisiteLabels(reqs);
+    }
+  }
+
+  /// Vuelve a leer los prerrequisitos y actualiza la alerta de cada curso
+  /// sin recargar toda la lista.
+  Future<void> _reloadPrerequisites() async {
+    final curriculumId = _curriculumId;
+    if (curriculumId == null) return;
+    List<AcademicPrerequisite> links;
+    try {
+      links = await _academicApi.listCurriculumPrerequisites(curriculumId);
+    } on AcademicApiException {
+      return;
+    }
+    if (!mounted) return;
+    final courses = [
+      for (final c in CoursesService.instance.courses)
+        Map<String, dynamic>.from(c),
+    ];
+    _applyPrerequisites(courses, links);
+    for (final c in courses) {
+      CoursesService.instance.updateCourse(c['id'] as String, {
+        'requisite': c['requisite'],
+        'requisite_alert': c['requisite_alert'],
+        'prerequisite_ids': c['prerequisite_ids'],
+        'prerequisite_missing': c['prerequisite_missing'],
+      });
+    }
+    setState(() => _prerequisites = links);
+  }
+
+  /// Ramos que se pueden elegir como prerrequisito de [subjectId] (null =
+  /// ramo nuevo): todos los demás, menos los que cerrarían un ciclo.
+  List<_PrerequisiteOption> _prerequisiteOptions(String? subjectId) {
+    return [
+      for (final c in _courses)
+        if (c['id'] is String &&
+            c['id'] != subjectId &&
+            (subjectId == null ||
+                !wouldCreateCycle(
+                  _prerequisites,
+                  subjectId,
+                  c['id'] as String,
+                )))
+          _PrerequisiteOption(
+            id: c['id'] as String,
+            label: prerequisiteLabel(
+              (c['name'] as String?) ?? '',
+              c['code'] as String?,
+            ),
+          ),
+    ];
+  }
+
+  /// Aplica altas y bajas de prerrequisitos de [subjectId]. Devuelve los
+  /// mensajes de los que fallaron (vacío = todo bien).
+  Future<List<String>> _syncPrerequisites(
+    String subjectId,
+    List<String> desiredIds,
+  ) async {
+    final statusById = <String, String>{
+      for (final c in _courses)
+        if (c['id'] is String) c['id'] as String: c['status'] as String,
+    };
+    final diff = diffPrerequisites(
+      current: prerequisitesOf(subjectId, _prerequisites, statusById),
+      desiredSubjectIds: desiredIds,
+    );
+    final failed = <String>[];
+    for (final linkId in diff.toRemoveLinkIds) {
+      try {
+        await _academicApi.deletePrerequisite(linkId);
+      } on AcademicApiException catch (e) {
+        failed.add(e.message);
+      }
+    }
+    for (final requiredId in diff.toAdd) {
+      try {
+        await _academicApi.createPrerequisite(subjectId, requiredId);
+      } on AcademicApiException catch (e) {
+        failed.add(e.message);
+      }
+    }
+    return failed;
   }
 
   /// Materia + slots backend -> mapa de curso (misma forma que el mock).
@@ -314,7 +430,9 @@ class _CoursesScreenState extends State<CoursesScreen> {
   Future<void> _showCreateCourseDialog() async {
     final result = await showDialog<Map<String, dynamic>>(
       context: context,
-      builder: (_) => const _CourseDialog(),
+      builder: (_) => _CourseDialog(
+        prerequisiteOptions: _backendMode ? _prerequisiteOptions(null) : null,
+      ),
     );
 
     if (result == null || !mounted) return;
@@ -408,6 +526,11 @@ class _CoursesScreenState extends State<CoursesScreen> {
       }
     }
 
+    final desiredPrerequisites = _idList(result['prerequisite_ids']);
+    final prerequisiteFailures = desiredPrerequisites.isEmpty
+        ? const <String>[]
+        : await _syncPrerequisites(subjectId, desiredPrerequisites);
+
     if (!mounted) return;
     CoursesService.instance.addCourse({
       'id': subjectId,
@@ -424,13 +547,17 @@ class _CoursesScreenState extends State<CoursesScreen> {
       'semester': 'Semestre 6',
       'icon': Icons.book_rounded,
     });
+    if (desiredPrerequisites.isNotEmpty) await _reloadPrerequisites();
+    if (!mounted) return;
 
     messenger.showSnackBar(
       SnackBar(
         content: Text(
-          failedDays.isEmpty
+          failedDays.isEmpty && prerequisiteFailures.isEmpty
               ? 'Curso creado correctamente'
-              : 'Curso creado, pero fallaron horarios: ${failedDays.join(', ')}. Verifica y reintenta.',
+              : 'Curso creado, pero hubo problemas: '
+                    '${[...failedDays.map((d) => 'horario $d'), ...prerequisiteFailures].join('; ')}. '
+                    'Verifica y reintenta.',
         ),
         backgroundColor: AppColors.border,
       ),
@@ -444,8 +571,13 @@ class _CoursesScreenState extends State<CoursesScreen> {
 
     final result = await showDialog<Map<String, dynamic>>(
       context: context,
-      builder: (_) =>
-          _CourseDialog(initialCourse: course, initialScheduleEntries: entries),
+      builder: (_) => _CourseDialog(
+        initialCourse: course,
+        initialScheduleEntries: entries,
+        prerequisiteOptions: _backendMode
+            ? _prerequisiteOptions(course['id'] as String?)
+            : null,
+      ),
     );
     if (result == null || !mounted) return;
 
@@ -482,6 +614,9 @@ class _CoursesScreenState extends State<CoursesScreen> {
     if (status == kSubjectPending) return 0;
     return 15;
   }
+
+  List<String> _idList(Object? raw) =>
+      raw is List ? raw.whereType<String>().toList() : const [];
 
   /// Precarga el horario: desde la API si hay sesión (conserva salas por
   /// bloque) o desde el texto del curso en modo local.
@@ -573,13 +708,21 @@ class _CoursesScreenState extends State<CoursesScreen> {
     }
 
     final failed = await _syncSchedules(subjectId, result);
+    final prerequisiteFailures = result.containsKey('prerequisite_ids')
+        ? await _syncPrerequisites(
+            subjectId,
+            _idList(result['prerequisite_ids']),
+          )
+        : const <String>[];
     if (!mounted) return;
     messenger.showSnackBar(
       SnackBar(
         content: Text(
-          failed.isEmpty
+          failed.isEmpty && prerequisiteFailures.isEmpty
               ? 'Curso actualizado correctamente'
-              : 'Curso actualizado, pero fallaron horarios: ${failed.join(', ')}. Verifica y reintenta.',
+              : 'Curso actualizado, pero hubo problemas: '
+                    '${[...failed.map((f) => 'horarios $f'), ...prerequisiteFailures].join('; ')}. '
+                    'Verifica y reintenta.',
         ),
         backgroundColor: AppColors.border,
       ),
@@ -1434,6 +1577,14 @@ class _CourseDetailScreenState extends State<CourseDetailScreen> {
                               label: 'CRÉDITOS',
                               value: '${course['credits']}',
                             ),
+                            if (_hasRequisite(course))
+                              _DetailMeta(
+                                icon: course['requisite_alert'] == true
+                                    ? Icons.warning_amber_rounded
+                                    : Icons.account_tree_rounded,
+                                label: 'PRERREQUISITOS',
+                                value: _requisiteSummary(course),
+                              ),
                           ],
                         ),
                         const SizedBox(height: AppDimens.spaceLg),
@@ -1864,6 +2015,15 @@ class _CourseCard extends StatelessWidget {
           _CourseMeta(icon: Icons.schedule_rounded, text: schedule),
           const SizedBox(height: AppDimens.spaceXs),
           _CourseMeta(icon: Icons.meeting_room_rounded, text: room),
+          if (_hasRequisite(course)) ...[
+            const SizedBox(height: AppDimens.spaceXs),
+            _CourseMeta(
+              icon: isAlert
+                  ? Icons.warning_amber_rounded
+                  : Icons.account_tree_rounded,
+              text: _requisiteSummary(course),
+            ),
+          ],
           if (progress.hasContent || progress.hasGrades) ...[
             const SizedBox(height: AppDimens.spaceMd),
             _CoursePreviewProgress(progress: progress),
@@ -1872,6 +2032,25 @@ class _CourseCard extends StatelessWidget {
       ),
     );
   }
+}
+
+/// ¿El curso tiene prerrequisitos reales (no el "REQ: —" de relleno)?
+bool _hasRequisite(Map<String, dynamic> course) {
+  final ids = course['prerequisite_ids'];
+  if (ids is List) return ids.isNotEmpty;
+  final text = (course['requisite'] as String?)?.trim() ?? '';
+  return text.isNotEmpty && text != 'REQ: —';
+}
+
+/// "REQ: A, B" o, si faltan por aprobar, "Falta aprobar: A".
+String _requisiteSummary(Map<String, dynamic> course) {
+  final missing = course['prerequisite_missing'];
+  if (course['requisite_alert'] == true &&
+      missing is List &&
+      missing.isNotEmpty) {
+    return 'Falta aprobar: ${missing.whereType<String>().join(', ')}';
+  }
+  return (course['requisite'] as String?) ?? 'REQ: —';
 }
 
 class _CourseStatusBadge extends StatelessWidget {
@@ -2007,10 +2186,15 @@ class _CourseDialog extends StatefulWidget {
   const _CourseDialog({
     this.initialCourse,
     this.initialScheduleEntries = const [],
+    this.prerequisiteOptions,
   });
 
   final Map<String, dynamic>? initialCourse;
   final List<_ScheduleEntry> initialScheduleEntries;
+
+  /// Ramos elegibles como prerrequisito. `null` = no disponible (modo
+  /// local, sin backend): el selector no se muestra.
+  final List<_PrerequisiteOption>? prerequisiteOptions;
 
   @override
   State<_CourseDialog> createState() => _CourseDialogState();
@@ -2026,6 +2210,7 @@ class _CourseDialogState extends State<_CourseDialog> {
   // Bloques de horario añadidos, p.ej. 'Lun / Mié · 10:00–11:30', con su
   // sala opcional.
   late final List<_ScheduleEntry> _scheduleEntries;
+  late final Set<String> _selectedPrerequisites;
 
   bool get _isEditing => widget.initialCourse != null;
 
@@ -2043,6 +2228,15 @@ class _CourseDialogState extends State<_CourseDialog> {
     );
     _status = (course?['status'] as String?) ?? kSubjectInProgress;
     _scheduleEntries = List<_ScheduleEntry>.of(widget.initialScheduleEntries);
+    final available = {
+      for (final o in widget.prerequisiteOptions ?? const []) o.id,
+    };
+    final initial = course?['prerequisite_ids'];
+    _selectedPrerequisites = {
+      if (initial is List)
+        for (final id in initial.whereType<String>())
+          if (available.contains(id)) id,
+    };
   }
 
   @override
@@ -2071,6 +2265,8 @@ class _CourseDialogState extends State<_CourseDialog> {
         for (final entry in _scheduleEntries) entry.label: entry.room,
       },
       'room': 'Por asignar',
+      if (widget.prerequisiteOptions != null)
+        'prerequisite_ids': _selectedPrerequisites.toList(),
     });
   }
 
@@ -2271,6 +2467,50 @@ class _CourseDialogState extends State<_CourseDialog> {
                         ),
                     ],
                   ),
+                if (widget.prerequisiteOptions != null) ...[
+                  const SizedBox(height: 12),
+                  const AppFieldLabel('PRERREQUISITOS'),
+                  const SizedBox(height: 6),
+                  if (widget.prerequisiteOptions!.isEmpty)
+                    Text(
+                      'Agrega otros ramos para poder elegirlos como prerrequisito.',
+                      style: TextStyle(
+                        fontWeight: FontWeight.w700,
+                        fontSize: 10,
+                        color: AppColors.muted,
+                      ),
+                    )
+                  else ...[
+                    Text(
+                      'Ramos que debes aprobar antes de cursar este.',
+                      style: TextStyle(
+                        fontWeight: FontWeight.w700,
+                        fontSize: 10,
+                        color: AppColors.muted,
+                      ),
+                    ),
+                    const SizedBox(height: 6),
+                    Wrap(
+                      spacing: 6,
+                      runSpacing: 6,
+                      children: [
+                        for (final option in widget.prerequisiteOptions!)
+                          _PrerequisiteChip(
+                            key: ValueKey('prerequisite-${option.id}'),
+                            label: option.label,
+                            selected: _selectedPrerequisites.contains(
+                              option.id,
+                            ),
+                            onTap: () => setState(() {
+                              if (!_selectedPrerequisites.add(option.id)) {
+                                _selectedPrerequisites.remove(option.id);
+                              }
+                            }),
+                          ),
+                      ],
+                    ),
+                  ],
+                ],
                 const SizedBox(height: 12),
                 const AppFieldLabel('ESTADO'),
                 const SizedBox(height: 6),
@@ -2354,6 +2594,72 @@ class _CourseDialogState extends State<_CourseDialog> {
 /// Reunión): chips de días (multi-selección), chips de bloque/hora común,
 /// botón 'AÑADIR BLOQUE' y la lista de bloques ya añadidos. Devuelve la
 /// lista final de entradas cuando se confirma con 'LISTO'.
+/// Ramo que se puede elegir como prerrequisito.
+class _PrerequisiteOption {
+  const _PrerequisiteOption({required this.id, required this.label});
+
+  final String id;
+  final String label;
+}
+
+/// Chip seleccionable (selección múltiple) para elegir prerrequisitos.
+class _PrerequisiteChip extends StatelessWidget {
+  const _PrerequisiteChip({
+    super.key,
+    required this.label,
+    required this.selected,
+    required this.onTap,
+  });
+
+  final String label;
+  final bool selected;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    return Semantics(
+      button: true,
+      selected: selected,
+      label: label,
+      child: InkWell(
+        onTap: onTap,
+        borderRadius: BorderRadius.circular(AppDimens.radius),
+        child: Container(
+          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+          decoration: BoxDecoration(
+            color: selected ? AppColors.accentYellow : AppColors.bg,
+            border: Border.all(color: AppColors.outline, width: 2),
+            borderRadius: BorderRadius.circular(AppDimens.radius),
+          ),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Icon(
+                selected
+                    ? Icons.check_box_rounded
+                    : Icons.check_box_outline_blank_rounded,
+                size: 14,
+                color: selected ? AppColors.onAccent : AppColors.text,
+              ),
+              const SizedBox(width: 6),
+              Flexible(
+                child: Text(
+                  label,
+                  style: TextStyle(
+                    fontWeight: FontWeight.w800,
+                    fontSize: 11.5,
+                    color: selected ? AppColors.onAccent : AppColors.text,
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
 class _SchedulePickerDialog extends StatefulWidget {
   final List<_ScheduleEntry> initialEntries;
   const _SchedulePickerDialog({required this.initialEntries});

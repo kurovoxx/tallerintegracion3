@@ -977,6 +977,56 @@ class AcademicApi {
     return SubjectNameSuggestions.fromJson(Map<String, dynamic>.from(body));
   }
 
+  // GET /curricula/:id/prerequisites -> todos los prerrequisitos de la malla.
+  Future<List<AcademicPrerequisite>> listCurriculumPrerequisites(
+    String curriculumId,
+  ) async {
+    final res = await AuthedHttp.run(
+      () => _client
+          .get(
+            Uri.parse('$_baseUrl/curricula/$curriculumId/prerequisites'),
+            headers: _headers(),
+          )
+          .timeout(const Duration(seconds: 10)),
+    );
+    return _items(
+      res,
+      'No se pudieron cargar los prerrequisitos.',
+    ).map(AcademicPrerequisite.fromJson).toList();
+  }
+
+  // POST /subjects/:id/prerequisites {required_subject_id} -> {id}.
+  Future<String> createPrerequisite(
+    String subjectId,
+    String requiredSubjectId,
+  ) async {
+    final res = await AuthedHttp.run(
+      () => _client
+          .post(
+            Uri.parse('$_baseUrl/subjects/$subjectId/prerequisites'),
+            headers: _headers(json: true),
+            body: jsonEncode({'required_subject_id': requiredSubjectId}),
+          )
+          .timeout(const Duration(seconds: 10)),
+    );
+    return _createdId(res, 'No se pudo agregar el prerrequisito.');
+  }
+
+  // DELETE /prerequisites/:id.
+  Future<void> deletePrerequisite(String prerequisiteId) async {
+    final res = await AuthedHttp.run(
+      () => _client
+          .delete(
+            Uri.parse('$_baseUrl/prerequisites/$prerequisiteId'),
+            headers: _headers(),
+          )
+          .timeout(const Duration(seconds: 10)),
+    );
+    if (res.statusCode != 204) {
+      throw _toError(res, 'No se pudo quitar el prerrequisito.');
+    }
+  }
+
   // GET /subjects/:id/requirements (lectura).
   Future<List<AcademicRequirement>> listRequirements(String subjectId) async {
     final res = await AuthedHttp.run(

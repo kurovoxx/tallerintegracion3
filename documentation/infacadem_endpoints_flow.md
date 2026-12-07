@@ -38,12 +38,39 @@ Este documento consolida y estandariza **todos los endpoints del microservicio `
 - [`POST /grades/:id/children`](#post-gradesidchildren) — Crear sub-evaluación (hija)
 - [`GET /subjects/:id/average`](#get-subjectsidaverage) — Obtener promedio ponderado y situación académica
 
-### 6. Prerrequisitos de Asignaturas (`requirements`)
-- [`POST /subjects/:id/requirements`](#post-subjectsidrequirements) — Agregar prerrequisito a una materia
-- [`GET /subjects/:id/requirements`](#get-subjectsidrequirements) — Listar prerrequisitos de una materia
-- [`DELETE /requirements/:id`](#delete-requirementsid) — Eliminar prerrequisito
+### 6. Prerrequisitos de Asignaturas (`prerequisites`)
 
-### 7. Inasistencias y Asistencia (`absences` & `attendance`)
+Un ramo puede requerir haber aprobado otros ramos de la misma malla. Los vínculos viven en `academic.subject_prerequisites` (migración `010_subject_prerequisites.sql`). Las reglas de aprobación por nota (`/subjects/:id/requirements`, tabla `grade_requirements`) son un concepto distinto y no tienen relación con esto.
+
+### `POST /subjects/:id/prerequisites`
+Declara que la materia `:id` requiere tener aprobada otra materia.
+
+* **Req:** Path `:id` (materia dependiente). Body: `{"required_subject_id":"uuid"}`.
+* **Res:** `201 Created` `{"id":"uuid"}` | `400` (el ramo se requiere a sí mismo, el requerido es ajeno o de otra malla, o el vínculo cerraría un ciclo A→B→…→A) | `404` (materia ajena) | `409` (vínculo repetido).
+* **Flujo:** `prerequisites_handler.go` → `PrerequisiteService.Create` → `INSERT INTO academic.subject_prerequisites`.
+
+### `GET /subjects/:id/prerequisites`
+Lista los prerrequisitos de una materia.
+
+* **Res:** `200 OK`: `{"items":[{"id","subject_id","required_subject_id","required_subject_name","required_subject_code","required_subject_status","created_at"}]}`.
+
+### `GET /curricula/:id/prerequisites`
+Lista todos los vínculos de una malla (una sola llamada para pintar alertas en el listado).
+
+* **Llamada en el Front:** `front/lib/features/academic/academic_api.dart` (`listCurriculumPrerequisites`), usada por `courses_screen.dart`.
+* **Res:** `200 OK`, mismo formato que el anterior.
+
+### `DELETE /prerequisites/:id`
+Elimina un prerrequisito.
+
+* **Res:** `204 No Content` | `404`.
+
+### Reglas de aprobación por nota: `/subjects/:id/requirements`
+`POST` / `GET /subjects/:id/requirements` y `DELETE /requirements/:id` manejan reglas sobre notas (`comparator`, `threshold_value`, `action`), no prerrequisitos entre ramos.
+
+---
+
+## 7. Inasistencias y Asistencia (`absences` & `attendance`)
 - [`POST /subjects/:id/absences`](#post-subjectsidabsences) — Registrar una inasistencia
 - [`GET /subjects/:id/absences`](#get-subjectsidabsences) — Listar inasistencias de la materia
 - [`GET /absences/:id`](#get-absencesid) — Obtener detalle de una inasistencia

@@ -316,6 +316,39 @@ class AcademicAverage {
   }
 }
 
+/// Prerrequisito entre ramos: [subjectId] requiere haber aprobado
+/// [requiredSubjectId]. Viene de `/subjects/:id/prerequisites`.
+class AcademicPrerequisite {
+  AcademicPrerequisite({
+    required this.id,
+    required this.subjectId,
+    required this.requiredSubjectId,
+    required this.requiredSubjectName,
+    this.requiredSubjectCode,
+    this.requiredSubjectStatus = 'in_progress',
+  });
+
+  final String id;
+  final String subjectId;
+  final String requiredSubjectId;
+  final String requiredSubjectName;
+  final String? requiredSubjectCode;
+  final String requiredSubjectStatus;
+
+  factory AcademicPrerequisite.fromJson(Map<String, dynamic> j) {
+    final code = (j['required_subject_code'] as String?)?.trim();
+    return AcademicPrerequisite(
+      id: (j['id'] as String?) ?? '',
+      subjectId: (j['subject_id'] as String?) ?? '',
+      requiredSubjectId: (j['required_subject_id'] as String?) ?? '',
+      requiredSubjectName: (j['required_subject_name'] as String?) ?? '',
+      requiredSubjectCode: code == null || code.isEmpty ? null : code,
+      requiredSubjectStatus:
+          (j['required_subject_status'] as String?) ?? 'in_progress',
+    );
+  }
+}
+
 class AcademicRequirement {
   AcademicRequirement({
     required this.id,

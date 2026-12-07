@@ -51,6 +51,7 @@ const (
 	ErrInvalidRequirement   = "invalid_requirement"
 	ErrInvalidComparator    = "invalid_comparator"
 	ErrInvalidAction        = "invalid_action"
+	ErrInvalidPrerequisite  = "invalid_prerequisite"
 	ErrConflict             = "conflict"
 )
 
@@ -84,6 +85,8 @@ func MessageForCode(code string) string {
 		return "comparator debe ser >, >=, <, <= o ="
 	case ErrInvalidAction:
 		return "action debe ser force_exam, force_fail o force_pass"
+	case ErrInvalidPrerequisite:
+		return "Prerrequisito inválido: debe ser otro ramo de la misma malla y no formar ciclos"
 	case ErrConflict:
 		return "Conflicto: el recurso ya existe"
 	case ErrUnauthorized:
@@ -102,7 +105,7 @@ func StatusForCode(code string) int {
 		ErrInvalidTimeRange, ErrInvalidTimeFormat, ErrInvalidUUID, ErrBadRequest,
 		ErrInvalidSemester, ErrInvalidCredits, ErrInvalidTotalClasses, ErrInvalidAttendance,
 		ErrInvalidScore, ErrInvalidWeight, ErrInvalidDate, ErrInvalidRequirement,
-		ErrInvalidComparator, ErrInvalidAction:
+		ErrInvalidComparator, ErrInvalidAction, ErrInvalidPrerequisite:
 		return http.StatusBadRequest
 	case ErrUnauthorized, ErrInvalidToken, ErrTokenExpired:
 		return http.StatusUnauthorized

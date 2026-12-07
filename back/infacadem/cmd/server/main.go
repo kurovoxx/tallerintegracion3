@@ -148,6 +148,9 @@ func main() {
 		schH := httpHandler.NewSchedulesHandler(scheduleSvc)
 		grdH := httpHandler.NewGradesHandler(gradeSvc, avgSvc)
 		reqH := httpHandler.NewRequirementsHandler(reqSvc)
+		prereqH := httpHandler.NewPrerequisitesHandler(
+			service.NewPrerequisiteService(repository.NewPrerequisiteRepository(pool)),
+		)
 		absH := httpHandler.NewAbsencesHandler(absenceSvc)
 		attH := httpHandler.NewAttendanceHandler(attSvc)
 		cntH := httpHandler.NewContentsHandler(contentSvc)
@@ -184,6 +187,11 @@ func main() {
 		protected.POST("/subjects/:id/requirements", reqH.Create)
 		protected.GET("/subjects/:id/requirements", reqH.List)
 		protected.DELETE("/requirements/:id", reqH.Delete)
+
+		protected.POST("/subjects/:id/prerequisites", prereqH.Create)
+		protected.GET("/subjects/:id/prerequisites", prereqH.ListBySubject)
+		protected.GET("/curricula/:id/prerequisites", prereqH.ListByCurriculum)
+		protected.DELETE("/prerequisites/:id", prereqH.Delete)
 
 		protected.POST("/subjects/:id/absences", absH.Create)
 		protected.GET("/subjects/:id/absences", absH.ListBySubject)
@@ -226,7 +234,7 @@ func main() {
 		protected.PATCH("/notification-settings/me", notifH.Update)
 	} else {
 		for _, method := range []string{"GET", "POST", "PATCH", "DELETE"} {
-			for _, path := range []string{"/curricula", "/curricula/:id", "/curricula/:id/subjects", "/subjects/:id", "/subjects/:id/schedules", "/schedules/:id", "/subjects/:id/grades", "/grades/:id", "/grades/:id/children", "/subjects/:id/average", "/subjects/:id/requirements", "/requirements/:id", "/subjects/:id/absences", "/absences/:id", "/subjects/:id/attendance", "/subjects/:id/contents", "/contents/:id", "/calendar-events", "/calendar-events/:id", "/academic/overview", "/subjects/:id/detail", "/subject-names/suggest", "/notification-settings/me"} {
+			for _, path := range []string{"/curricula", "/curricula/:id", "/curricula/:id/subjects", "/subjects/:id", "/subjects/:id/schedules", "/schedules/:id", "/subjects/:id/grades", "/grades/:id", "/grades/:id/children", "/subjects/:id/average", "/subjects/:id/requirements", "/requirements/:id", "/subjects/:id/prerequisites", "/curricula/:id/prerequisites", "/prerequisites/:id", "/subjects/:id/absences", "/absences/:id", "/subjects/:id/attendance", "/subjects/:id/contents", "/contents/:id", "/calendar-events", "/calendar-events/:id", "/academic/overview", "/subjects/:id/detail", "/subject-names/suggest", "/notification-settings/me"} {
 				protected.Handle(method, path, serviceUnavailable)
 			}
 		}
