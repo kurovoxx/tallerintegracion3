@@ -718,6 +718,8 @@ class _CurriculumScreenState extends State<CurriculumScreen> {
           next = kSubjectApproved;
       }
       list[idx]['status'] = next;
+      // Propagar el cambio a Mis Cursos para que ambas pantallas se mantengan sincronizadas.
+      CoursesService.instance.updateCourse(id, {'status': next});
     });
   }
 
