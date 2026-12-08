@@ -65,6 +65,21 @@ func (s *NoteService) AccountDeletionCleanup(ctx context.Context, userID string)
 			return notesv1.AccountCleanupStatus_ACCOUNT_CLEANUP_STATUS_PENDING
 		}
 	}
+	// Historial del tutor de IA: se borra antes de confirmar la limpieza, así
+	// Auth no elimina la identidad mientras queden conversaciones (sin FK a
+	// identity.users, quedarían huérfanas). Si falla, PENDING y se reintenta.
+	if s.tutorHistory != nil {
+		if _, err := s.tutorHistory.DeleteByUser(ctx, userID); err != nil {
+			logAccountDeletionFailure("cleanup tutor history", userID, err)
+			return notesv1.AccountCleanupStatus_ACCOUNT_CLEANUP_STATUS_PENDING
+		}
+	}
+	if s.tutorConsent != nil {
+		if _, err := s.tutorConsent.DeleteByUser(ctx, userID); err != nil {
+			logAccountDeletionFailure("cleanup tutor consent", userID, err)
+			return notesv1.AccountCleanupStatus_ACCOUNT_CLEANUP_STATUS_PENDING
+		}
+	}
 	if err := s.accountDeletion.Complete(ctx, userID); err != nil {
 		logAccountDeletionFailure("cleanup complete", userID, err)
 		return notesv1.AccountCleanupStatus_ACCOUNT_CLEANUP_STATUS_ERROR
