@@ -98,13 +98,17 @@ void main() {
       expect(find.text('LUNES'), findsNWidgets(2));
       expect(find.text('2.0h'), findsOneWidget);
       expect(find.text('3.0h'), findsOneWidget);
-      await tester.tap(find.text('+ NUEVO SPRINT'));
+      await tester.tap(find.byKey(const ValueKey('manage-sprint-actions')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('NUEVO SPRINT'));
       await tester.pumpAndSettle();
       expect(find.text('Sprint 2'), findsOneWidget);
       await tester.tap(find.text('CREAR SPRINT'));
       await tester.pumpAndSettle();
       expect(created!['name'], 'Sprint 2');
       expect(find.text('Solo Sprint 1'), findsNothing);
+      await tester.tap(find.byKey(const ValueKey('manage-sprint-actions')));
+      await tester.pumpAndSettle();
       await tester.tap(find.text('EDITAR SPRINT'));
       await tester.pumpAndSettle();
       await tester.enterText(find.byType(TextField).last, 'Sprint renombrado');
@@ -175,7 +179,7 @@ void main() {
     await tester.ensureVisible(find.text('SPRINT 13'));
     await tester.tap(find.text('SPRINT 13'));
     await tester.pumpAndSettle();
-    expect(find.text('SPRINT 13 DE 13'), findsOneWidget);
+    expect(find.text('SPRINT 13/13'), findsOneWidget);
     expect(find.byKey(const ValueKey('real-sprint-tabs-scroll')), findsNothing);
     expect(tester.takeException(), isNull);
 

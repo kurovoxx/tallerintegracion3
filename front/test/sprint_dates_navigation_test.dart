@@ -10,6 +10,13 @@ import 'package:taller_integracion_front/core/services/social_service.dart';
 import 'package:taller_integracion_front/core/widgets/neobrutalism.dart';
 import 'package:taller_integracion_front/features/workspace/sprint_sheet_screen.dart';
 
+Future<void> _selectSprintAction(WidgetTester tester, String action) async {
+  await tester.tap(find.byKey(const ValueKey('manage-sprint-actions')));
+  await tester.pumpAndSettle();
+  await tester.tap(find.text(action));
+  await tester.pumpAndSettle();
+}
+
 void main() {
   for (final days in [1, 5, 35]) {
     testWidgets('Sprint legacy, vacío y navegación $days días', (t) async {
@@ -91,8 +98,7 @@ void main() {
       await mount(0);
       expect(find.text('Aún no hay tareas en este sprint.'), findsOneWidget);
       expect(find.byKey(const ValueKey('sprint-date-scrollbar')), findsNothing);
-      await t.tap(find.text('EDITAR SPRINT'));
-      await t.pumpAndSettle();
+      await _selectSprintAction(t, 'EDITAR SPRINT');
       expect(find.text('FECHA INICIO'), findsOneWidget);
       expect(find.text('FECHA FIN'), findsOneWidget);
       // Las fechas usan cajas neobrutalistas, no TextButton Material.
@@ -183,7 +189,11 @@ void main() {
 
     expect(find.text('SIN SPRINTS CONFIGURADOS'), findsOneWidget);
     expect(find.text('Aún no hay sprints configurados.'), findsOneWidget);
-    expect(find.text('+ NUEVO SPRINT'), findsOneWidget);
+    expect(find.byKey(const ValueKey('manage-sprint-actions')), findsOneWidget);
+    expect(find.byKey(const ValueKey('create-sprint-task')), findsOneWidget);
+    expect(find.byType(NeobrutalistButton), findsNWidgets(2));
+    expect(find.byIcon(Icons.chevron_left_rounded), findsNothing);
+    expect(find.byIcon(Icons.chevron_right_rounded), findsNothing);
     expect(t.takeException(), isNull);
     await t.pumpWidget(const SizedBox());
   });
@@ -268,17 +278,12 @@ void main() {
       ),
     );
     await t.pumpAndSettle();
-    // Solo se muestra la acción de eliminar el sprint seleccionado.
-    expect(find.byKey(const ValueKey('delete-sheet-s1')), findsOneWidget);
-    expect(find.byKey(const ValueKey('delete-sheet-s2')), findsNothing);
-    expect(find.byKey(const ValueKey('delete-sheet-s3')), findsNothing);
     // 12. Cancelar no elimina nada.
     await t.tap(find.byKey(const ValueKey('real-sprint-selector')));
     await t.pumpAndSettle();
     await t.tap(find.text('SPRINT 3'));
     await t.pumpAndSettle();
-    await t.tap(find.byKey(const ValueKey('delete-sheet-s3')));
-    await t.pumpAndSettle();
+    await _selectSprintAction(t, 'ELIMINAR SPRINT');
     expect(find.text('ELIMINAR SPRINT'), findsOneWidget);
     expect(
       find.textContaining('También se eliminarán sus tareas'),
@@ -287,25 +292,21 @@ void main() {
     await t.tap(find.text('CANCELAR'));
     await t.pumpAndSettle();
     expect(deletedIds, isEmpty);
-    expect(find.byKey(const ValueKey('delete-sheet-s3')), findsOneWidget);
     // 10. Borrar el activo (Sprint 2) selecciona al siguiente (Sprint 3).
     await t.tap(find.byKey(const ValueKey('real-sprint-selector')));
     await t.pumpAndSettle();
     await t.tap(find.text('SPRINT 2'));
     await t.pumpAndSettle();
-    await t.tap(find.byKey(const ValueKey('delete-sheet-s2')));
-    await t.pumpAndSettle();
+    await _selectSprintAction(t, 'ELIMINAR SPRINT');
     await t.tap(find.text('ELIMINAR'));
     await t.pumpAndSettle();
     expect(deletedIds, ['s2']);
-    expect(find.byKey(const ValueKey('delete-sheet-s2')), findsNothing);
     // 11. Borrar Sprint 1 con otro existente funciona y no renombra.
     await t.tap(find.byKey(const ValueKey('real-sprint-selector')));
     await t.pumpAndSettle();
     await t.tap(find.text('SPRINT 1'));
     await t.pumpAndSettle();
-    await t.tap(find.byKey(const ValueKey('delete-sheet-s1')));
-    await t.pumpAndSettle();
+    await _selectSprintAction(t, 'ELIMINAR SPRINT');
     await t.tap(find.text('ELIMINAR'));
     await t.pumpAndSettle();
     expect(deletedIds, ['s2', 's1']);
@@ -319,8 +320,6 @@ void main() {
       ),
     );
     await t.pumpAndSettle();
-    expect(find.byKey(const ValueKey('delete-sheet-s2')), findsNothing);
-    expect(find.byKey(const ValueKey('delete-sheet-s1')), findsNothing);
     expect(find.text('SPRINT 3'), findsOneWidget);
     await t.pumpWidget(const SizedBox());
   });
@@ -373,8 +372,10 @@ void main() {
       ),
     );
     await t.pumpAndSettle();
-    expect(find.byKey(const ValueKey('delete-sheet-solo')), findsNothing);
     expect(find.text('SPRINT 1'), findsOneWidget);
+    await t.tap(find.byKey(const ValueKey('manage-sprint-actions')));
+    await t.pumpAndSettle();
+    expect(find.text('ELIMINAR SPRINT'), findsNothing);
     await t.pumpWidget(const SizedBox());
   });
 }
