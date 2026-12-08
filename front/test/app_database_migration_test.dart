@@ -203,9 +203,9 @@ void main() {
   });
 
   // 3_2_18: una base real de la versión 4 (con nota temporal e intención de
-  // creación pendiente) migra a v5 sin perder datos: needs_sync se agrega con
-  // false y aparece la tabla de adjuntos pendientes.
-  test('migración v4->v5 conserva notas, intención y tombstones', () async {
+  // creación pendiente) migra a la versión actual sin perder datos: needs_sync
+  // se agrega con false y aparecen las tablas nuevas (adjuntos pendientes).
+  test('migración v4->actual conserva notas, intención y tombstones', () async {
     final path = await _tempDbPath();
     final raw = sqlite3.open(path);
     raw.execute('''
@@ -278,7 +278,9 @@ void main() {
       'a.pdf',
     );
     final version = await db.customSelect('PRAGMA user_version').getSingle();
-    expect(version.read<int>('user_version'), 5);
+    // Se compara contra la versión declarada por la base: así el test sigue
+    // siendo válido cuando se agregan migraciones nuevas (v6, v7, ...).
+    expect(version.read<int>('user_version'), db.schemaVersion);
   });
 
   group('adjuntos pendientes (integridad)', () {

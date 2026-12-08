@@ -738,7 +738,13 @@ void main() {
   // Fase 13: mes, semana y día con la misma fuente de eventos.
   // ---------------------------------------------------------------------
   group('vistas unificadas (5_4_1)', () {
-    final today = DateUtils.dateOnly(DateTime.now());
+    // Reloj fijo: domingo 6 de diciembre de 2026, 10:00. La semana visible va
+    // del domingo 6 al sábado 12, así que el lunes 7 y el miércoles 9 siempre
+    // quedan dentro de la misma semana y en el mismo mes: el resultado no
+    // depende del día en que se ejecute CI (antes el lunes podía quedar en el
+    // pasado y la evaluación pendiente pasaba a contarse como "atrasada").
+    final clockNow = DateTime(2026, 12, 6, 10);
+    final today = DateUtils.dateOnly(clockNow);
     // Semana visible: domingo a sábado que contiene hoy (como _dateForDay).
     final weekStart = today.subtract(Duration(days: today.weekday % 7));
     final monday = weekStart.add(const Duration(days: 1));
@@ -813,6 +819,7 @@ void main() {
         size,
         socialService: socialService,
         academicApi: academicApi,
+        clock: () => clockNow,
       );
       await tester.pumpAndSettle();
       return socialService;
