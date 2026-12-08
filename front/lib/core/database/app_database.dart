@@ -88,8 +88,42 @@ class LocalNotesFts extends Table {
   // Para FTS5, Drift requiere definir qué columnas existen; no necesitamos PK.
 }
 
+// ---------------------------------------------------------------------------
+// Tablas de asociaciones unidad ↔ apunte / evaluación (Sprint 3, tarea 5_5_3)
+// Se guardan localmente en Drift; el backend no las conoce.
+// ---------------------------------------------------------------------------
+
+/// Relación muchos-a-muchos: una unidad puede tener varios apuntes y un apunte
+/// puede estar asociado a varias unidades.
+class UnitNoteLinks extends Table {
+  TextColumn get unitContentId => text()();
+  TextColumn get noteId => text()();
+
+  @override
+  Set<Column> get primaryKey => {unitContentId, noteId};
+}
+
+/// Relación muchos-a-muchos: una unidad puede tener varias evaluaciones y una
+/// evaluación puede estar asociada a varias unidades.
+class UnitGradeLinks extends Table {
+  TextColumn get unitContentId => text()();
+  TextColumn get gradeId => text()();
+
+  @override
+  Set<Column> get primaryKey => {unitContentId, gradeId};
+}
+
+// ---------------------------------------------------------------------------
+
 @DriftDatabase(
-  tables: [LocalNotes, LocalNotesFts, NoteTombstones, PendingNoteAttachments],
+  tables: [
+    LocalNotes,
+    LocalNotesFts,
+    NoteTombstones,
+    PendingNoteAttachments,
+    UnitNoteLinks,
+    UnitGradeLinks,
+  ],
 )
 class AppDatabase extends _$AppDatabase {
   AppDatabase() : super(_openConnection());
@@ -97,7 +131,7 @@ class AppDatabase extends _$AppDatabase {
   AppDatabase.forTesting(super.e);
 
   @override
-  int get schemaVersion => 5;
+  int get schemaVersion => 6;
 
   /// Bandera de disponibilidad del motor FTS5.
   /// true si la tabla virtual y sus triggers se crearon correctamente
@@ -135,6 +169,16 @@ class AppDatabase extends _$AppDatabase {
       await _createTableIfMissing(
         'pending_note_attachments',
         () => m.createTable(pendingNoteAttachments),
+      );
+
+      // Tablas de asociaciones unidad ↔ apunte / evaluación.
+      await _createTableIfMissing(
+        'unit_note_links',
+        () => m.createTable(unitNoteLinks),
+      );
+      await _createTableIfMissing(
+        'unit_grade_links',
+        () => m.createTable(unitGradeLinks),
       );
 
       // Verificar que local_notes_fts sea realmente una tabla virtual FTS5
@@ -238,6 +282,18 @@ END
         await _createTableIfMissing(
           'pending_note_attachments',
           () => m.createTable(pendingNoteAttachments),
+        );
+      }
+
+      // v5 -> v6: tablas de asociaciones unidad ↔ apunte / evaluación.
+      if (from < 6) {
+        await _createTableIfMissing(
+          'unit_note_links',
+          () => m.createTable(unitNoteLinks),
+        );
+        await _createTableIfMissing(
+          'unit_grade_links',
+          () => m.createTable(unitGradeLinks),
         );
       }
     },

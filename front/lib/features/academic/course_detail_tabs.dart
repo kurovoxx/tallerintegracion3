@@ -1,10 +1,18 @@
 import 'package:flutter/material.dart';
 
 import '../../core/common_widgets.dart';
+import '../../core/database/app_database.dart';
+import '../../core/database/app_database_manager.dart';
+import '../../core/database/local_unit_grades_repository.dart';
+import '../../core/database/local_notes_repository.dart';
+import '../../core/services/session_manager.dart';
 import '../../core/theme/app_theme.dart';
 import '../../core/widgets/neobrutalism.dart';
+import '../notes/all_notes_screen.dart';
 import 'academic_api.dart';
+import 'academic_mappers.dart';
 import 'academic_models.dart';
+import 'grade_scale.dart';
 import 'course_evaluations_calendar.dart';
 import 'evaluation_dates.dart';
 import 'grade_calculator_screen.dart';
@@ -12,30 +20,607 @@ import 'grade_calculator_screen.dart';
 /// Tab Unidades (UX-05b): checklist simple con check persistente (done),
 /// crear/editar/borrar. Sin reorden: el orden lo da position al crear.
 class ContentsTab extends StatefulWidget {
-  const ContentsTab({super.key, required this.subjectId});
+  const ContentsTab({
+    super.key,
+    required this.subjectId,
+    this.subjectCode = '',
+    this.subjectName = '',
+    this.api,
+    this.database,
+  });
 
   final String subjectId;
+  final String subjectCode;
+  final String subjectName;
+  final AcademicApi? api;
+  final AppDatabase? database;
 
   @override
   State<ContentsTab> createState() => _ContentsTabState();
 }
 
-class _ContentsTabState extends State<ContentsTab> {
-  final AcademicApi _api = AcademicApi();
-  bool _isLoading = true;
-  String? _error;
-  List<AcademicContent> _items = const [];
+class _UnitNoteSelection {
+  const _UnitNoteSelection.link(this.noteId) : create = false;
+  const _UnitNoteSelection.create() : noteId = null, create = true;
+
+  final String? noteId;
+  final bool create;
+}
+
+class _UnitGradeScoreDialog extends StatefulWidget {
+  const _UnitGradeScoreDialog({required this.grade});
+
+  final AcademicGrade grade;
+
+  @override
+  State<_UnitGradeScoreDialog> createState() => _UnitGradeScoreDialogState();
+}
+
+class _UnitGradeScoreDialogState extends State<_UnitGradeScoreDialog> {
+  late final TextEditingController _controller;
+
+  GradeInput get _parsedInput => parseGradeInput(_controller.text);
+
+  bool get _canSave =>
+      _parsedInput.isEmpty || _parsedInput.status == GradeInputStatus.valid;
 
   @override
   void initState() {
     super.initState();
+    final score = widget.grade.score;
+    _controller = TextEditingController(
+      text: score == null ? '' : gradeRawToUi(score)?.toStringAsFixed(1) ?? '',
+    );
+  }
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final parsed = _parsedInput;
+    final scale = parsed.scale;
+    return NeobrutalistDialog(
+      title: 'NOTA · ${widget.grade.name}',
+      content: Builder(
+        builder: (dialogContext) => Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Text(
+              'Ingresa una nota entre 1.0 y 7.0 o entre 10 y 70. Puedes usar coma o punto.',
+              style: TextStyle(
+                fontSize: 13,
+                fontWeight: FontWeight.w700,
+                color: AppColors.text,
+              ),
+            ),
+            const SizedBox(height: AppDimens.spaceMd),
+            TextField(
+              key: const ValueKey('unit-grade-score-input'),
+              controller: _controller,
+              keyboardType: const TextInputType.numberWithOptions(
+                decimal: true,
+              ),
+              decoration: appInputDecoration('Ej: 5,5'),
+              style: TextStyle(
+                color: AppColors.text,
+                fontWeight: FontWeight.w700,
+              ),
+              onChanged: (_) => setState(() {}),
+            ),
+            if (parsed.status == GradeInputStatus.invalid ||
+                parsed.status == GradeInputStatus.incomplete)
+              Padding(
+                padding: const EdgeInsets.only(top: AppDimens.spaceSm),
+                child: Text(
+                  parsed.error ?? gradeFormatMessage,
+                  style: TextStyle(
+                    color: AppColors.errorDeep,
+                    fontSize: 12,
+                    fontWeight: FontWeight.w800,
+                  ),
+                ),
+              )
+            else if (scale != null)
+              Padding(
+                padding: const EdgeInsets.only(top: AppDimens.spaceSm),
+                child: Text(
+                  'Escala detectada: ${gradeScaleLabel(scale)}',
+                  style: TextStyle(
+                    color: AppColors.successDeep,
+                    fontSize: 12,
+                    fontWeight: FontWeight.w800,
+                  ),
+                ),
+              ),
+            const SizedBox(height: AppDimens.spaceLg),
+            Row(
+              mainAxisAlignment: MainAxisAlignment.end,
+              children: [
+                NeobrutalistButton(
+                  label: 'Cancelar',
+                  variant: NeobrutalistButtonVariant.secondary,
+                  onPressed: () => Navigator.of(dialogContext).pop(),
+                ),
+                const SizedBox(width: AppDimens.spaceSm),
+                NeobrutalistButton(
+                  label: 'Guardar',
+                  variant: NeobrutalistButtonVariant.accent,
+                  onPressed: _canSave
+                      ? () => Navigator.of(dialogContext).pop(_controller.text)
+                      : null,
+                ),
+              ],
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _ContentsTabState extends State<ContentsTab> {
+  late final AcademicApi _api;
+  bool _isLoading = true;
+  String? _error;
+  List<AcademicContent> _items = const [];
+  AppDatabase? _notesDatabase;
+  LocalNotesRepository? _notesRepository;
+  Future<LocalNotesRepository>? _notesRepositoryFuture;
+  bool _ownsNotesDatabase = false;
+  final Map<String, List<LocalNote>> _unitNotes = {};
+  final Map<String, List<AcademicGrade>> _unitGrades = {};
+  final Set<String> _loadingUnitNotes = {};
+  final Set<String> _loadingUnitGrades = {};
+  final Map<String, String> _unitNotesErrors = {};
+  final Map<String, String> _unitGradesErrors = {};
+  LocalUnitGradesRepository? _unitGradesRepository;
+
+  @override
+  void initState() {
+    super.initState();
+    _api = widget.api ?? AcademicApi();
     _load();
   }
 
   @override
   void dispose() {
-    _api.dispose();
+    if (widget.api == null) _api.dispose();
+    if (_ownsNotesDatabase) AppDatabaseManager.instance.release();
     super.dispose();
+  }
+
+  Future<LocalNotesRepository> _getNotesRepository() async {
+    final existing = _notesRepository;
+    if (existing != null) return existing;
+    final pending = _notesRepositoryFuture;
+    if (pending != null) return pending;
+
+    final opening = _openNotesRepository();
+    _notesRepositoryFuture = opening;
+    try {
+      return await opening;
+    } catch (_) {
+      if (identical(_notesRepositoryFuture, opening)) {
+        _notesRepositoryFuture = null;
+      }
+      rethrow;
+    }
+  }
+
+  Future<LocalNotesRepository> _openNotesRepository() async {
+    final injectedDatabase = widget.database;
+    if (injectedDatabase != null) {
+      _notesDatabase = injectedDatabase;
+      return _notesRepository = LocalNotesRepository(injectedDatabase);
+    }
+    final db = await AppDatabaseManager.instance.acquire();
+    if (!mounted) {
+      AppDatabaseManager.instance.release();
+      throw StateError('La pantalla de unidades ya no está disponible.');
+    }
+    _notesDatabase = db;
+    _ownsNotesDatabase = true;
+    return _notesRepository = LocalNotesRepository(db);
+  }
+
+  Future<LocalUnitGradesRepository> _getUnitGradesRepository() async {
+    final existing = _unitGradesRepository;
+    if (existing != null) return existing;
+    final notesRepository = await _getNotesRepository();
+    return _unitGradesRepository = LocalUnitGradesRepository(
+      _notesDatabase ?? notesRepository.db,
+    );
+  }
+
+  Future<void> _loadUnitNotes(AcademicContent unit) async {
+    if (!mounted) return;
+    setState(() {
+      _loadingUnitNotes.add(unit.id);
+      _unitNotesErrors.remove(unit.id);
+    });
+    try {
+      final repo = await _getNotesRepository();
+      final notes = await AppDatabaseManager.instance.guard(
+        () => repo.getNotesForUnit(
+          unit.id,
+          ownerId: SessionManager.currentUserId,
+        ),
+      );
+      if (!mounted) return;
+      setState(() {
+        _unitNotes[unit.id] = notes;
+        _loadingUnitNotes.remove(unit.id);
+      });
+    } catch (error) {
+      if (!mounted) return;
+      setState(() {
+        _unitNotesErrors[unit.id] = error.toString();
+        _loadingUnitNotes.remove(unit.id);
+      });
+    }
+  }
+
+  Future<void> _manageUnitNotes(AcademicContent unit) async {
+    try {
+      final repo = await _getNotesRepository();
+      final ownerId = SessionManager.currentUserId;
+      final linkedNotes = await AppDatabaseManager.instance.guard(
+        () => repo.getNotesForUnit(unit.id, ownerId: ownerId),
+      );
+      final linkedIds = linkedNotes.map((note) => note.id).toSet();
+      final availableNotes = (await AppDatabaseManager.instance.guard(
+        () => repo.getAllNotes(ownerId: ownerId),
+      )).where((note) => !linkedIds.contains(note.id)).toList();
+      if (!mounted) return;
+
+      final selection = await showNeobrutalistDialog<_UnitNoteSelection>(
+        context: context,
+        dialog: NeobrutalistDialog(
+          title: 'APUNTES · ${unit.title}',
+          content: Builder(
+            builder: (dialogContext) => Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Text(
+                  'Asocia un apunte existente o crea uno para esta unidad.',
+                  style: TextStyle(
+                    fontSize: 13,
+                    fontWeight: FontWeight.w700,
+                    color: AppColors.text,
+                  ),
+                ),
+                const SizedBox(height: AppDimens.spaceMd),
+                if (availableNotes.isEmpty)
+                  Text(
+                    'No hay apuntes disponibles para asociar.',
+                    style: TextStyle(
+                      fontSize: 12,
+                      fontWeight: FontWeight.w700,
+                      color: AppColors.mutedStrong,
+                    ),
+                  )
+                else
+                  for (final note in availableNotes)
+                    Padding(
+                      padding: const EdgeInsets.only(bottom: AppDimens.spaceSm),
+                      child: ClickCursor(
+                        child: GestureDetector(
+                          behavior: HitTestBehavior.opaque,
+                          onTap: () => Navigator.of(
+                            dialogContext,
+                          ).pop(_UnitNoteSelection.link(note.id)),
+                          child: Container(
+                            padding: const EdgeInsets.all(AppDimens.spaceMd),
+                            decoration: BoxDecoration(
+                              color: AppColors.surface,
+                              border: Border.all(
+                                color: AppColors.border,
+                                width: AppDimens.borderWidth,
+                              ),
+                              boxShadow: [AppShadows.hard2],
+                            ),
+                            child: Text(
+                              note.title,
+                              style: TextStyle(
+                                fontSize: 13,
+                                fontWeight: FontWeight.w800,
+                                color: AppColors.text,
+                              ),
+                            ),
+                          ),
+                        ),
+                      ),
+                    ),
+                const SizedBox(height: AppDimens.spaceSm),
+                NeobrutalistButton(
+                  label: 'Crear apunte para esta unidad',
+                  icon: Icons.add_rounded,
+                  variant: NeobrutalistButtonVariant.accent,
+                  expand: true,
+                  onPressed: () => Navigator.of(
+                    dialogContext,
+                  ).pop(const _UnitNoteSelection.create()),
+                ),
+              ],
+            ),
+          ),
+          cancelLabel: 'Cancelar',
+        ),
+      );
+      if (selection == null || !mounted) return;
+
+      if (selection.create) {
+        await Navigator.of(context).push<void>(
+          MaterialPageRoute<void>(
+            builder: (_) => AllNotesScreen(
+              database: _notesDatabase,
+              initialSubjectCode: widget.subjectCode.trim().isEmpty
+                  ? null
+                  : widget.subjectCode.trim(),
+              initialSubjectId: widget.subjectId,
+              initialSubjectName: widget.subjectName,
+              autoOpenCreate: true,
+              showBackButton: true,
+              onNoteCreated: (noteId) => AppDatabaseManager.instance.guard(
+                () =>
+                    repo.linkNoteToUnit(unitContentId: unit.id, noteId: noteId),
+              ),
+            ),
+          ),
+        );
+      } else {
+        await AppDatabaseManager.instance.guard(
+          () => repo.linkNoteToUnit(
+            unitContentId: unit.id,
+            noteId: selection.noteId!,
+          ),
+        );
+      }
+      if (mounted) await _loadUnitNotes(unit);
+    } catch (error) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text('No se pudieron actualizar los apuntes: $error'),
+          backgroundColor: AppColors.error,
+        ),
+      );
+    }
+  }
+
+  Future<void> _loadUnitGrades(AcademicContent unit) async {
+    if (!mounted) return;
+    setState(() {
+      _loadingUnitGrades.add(unit.id);
+      _unitGradesErrors.remove(unit.id);
+    });
+    try {
+      final repository = await _getUnitGradesRepository();
+      final grades = await _api.listGrades(widget.subjectId);
+      final linkedIds = await AppDatabaseManager.instance.guard(
+        () => repository.getGradeIdsForUnit(unit.id),
+      );
+      final linkedIdSet = linkedIds.toSet();
+      if (!mounted) return;
+      setState(() {
+        _unitGrades[unit.id] = grades
+            .map((node) => node.grade)
+            .where((grade) => linkedIdSet.contains(grade.id))
+            .toList();
+        _loadingUnitGrades.remove(unit.id);
+      });
+    } catch (error) {
+      if (!mounted) return;
+      setState(() {
+        _unitGradesErrors[unit.id] = error.toString();
+        _loadingUnitGrades.remove(unit.id);
+      });
+    }
+  }
+
+  Future<void> _manageUnitGrades(AcademicContent unit) async {
+    try {
+      final repository = await _getUnitGradesRepository();
+      final grades = await _api.listGrades(widget.subjectId);
+      final linkedIds = (await AppDatabaseManager.instance.guard(
+        () => repository.getGradeIdsForUnit(unit.id),
+      )).toSet();
+      final availableGrades = grades
+          .map((node) => node.grade)
+          .where((grade) => !linkedIds.contains(grade.id))
+          .toList();
+      if (!mounted) return;
+
+      final gradeId = await showNeobrutalistDialog<String>(
+        context: context,
+        dialog: NeobrutalistDialog(
+          title: 'EVALUACIONES · ${unit.title}',
+          content: Builder(
+            builder: (dialogContext) => Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Text(
+                  'Selecciona una evaluación del curso para asociarla a esta unidad.',
+                  style: TextStyle(
+                    fontSize: 13,
+                    fontWeight: FontWeight.w700,
+                    color: AppColors.text,
+                  ),
+                ),
+                const SizedBox(height: AppDimens.spaceMd),
+                if (availableGrades.isEmpty)
+                  Text(
+                    grades.isEmpty
+                        ? 'Este curso todavía no tiene evaluaciones.'
+                        : 'Todas las evaluaciones del curso ya están asociadas.',
+                    style: TextStyle(
+                      fontSize: 12,
+                      fontWeight: FontWeight.w700,
+                      color: AppColors.mutedStrong,
+                    ),
+                  )
+                else
+                  for (final grade in availableGrades)
+                    Padding(
+                      padding: const EdgeInsets.only(bottom: AppDimens.spaceSm),
+                      child: ClickCursor(
+                        child: GestureDetector(
+                          behavior: HitTestBehavior.opaque,
+                          onTap: () =>
+                              Navigator.of(dialogContext).pop(grade.id),
+                          child: Container(
+                            padding: const EdgeInsets.all(AppDimens.spaceMd),
+                            decoration: BoxDecoration(
+                              color: AppColors.surface,
+                              border: Border.all(
+                                color: AppColors.border,
+                                width: AppDimens.borderWidth,
+                              ),
+                              boxShadow: [AppShadows.hard2],
+                            ),
+                            child: Text(
+                              grade.name,
+                              style: TextStyle(
+                                fontSize: 13,
+                                fontWeight: FontWeight.w800,
+                                color: AppColors.text,
+                              ),
+                            ),
+                          ),
+                        ),
+                      ),
+                    ),
+              ],
+            ),
+          ),
+          cancelLabel: 'CERRAR',
+        ),
+      );
+      if (gradeId == null || !mounted) return;
+      await AppDatabaseManager.instance.guard(
+        () => repository.linkGradeToUnit(
+          unitContentId: unit.id,
+          gradeId: gradeId,
+        ),
+      );
+      await _loadUnitGrades(unit);
+    } catch (error) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text('No se pudo asociar la evaluación: $error'),
+          backgroundColor: AppColors.errorDeep,
+        ),
+      );
+    }
+  }
+
+  Future<void> _unlinkUnitGrade(
+    AcademicContent unit,
+    AcademicGrade grade,
+  ) async {
+    try {
+      final repository = await _getUnitGradesRepository();
+      await AppDatabaseManager.instance.guard(
+        () => repository.unlinkGradeFromUnit(
+          unitContentId: unit.id,
+          gradeId: grade.id,
+        ),
+      );
+      await _loadUnitGrades(unit);
+    } catch (error) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text('No se pudo quitar la evaluación: $error'),
+          backgroundColor: AppColors.errorDeep,
+        ),
+      );
+    }
+  }
+
+  Future<void> _editUnitGradeScore(
+    AcademicContent unit,
+    AcademicGrade grade,
+  ) async {
+    final submitted = await showNeobrutalistDialog<String>(
+      context: context,
+      dialog: _UnitGradeScoreDialog(grade: grade),
+    );
+    if (submitted == null || !mounted) return;
+    final parsed = parseGradeInput(submitted);
+    if (parsed.blocks) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text(parsed.error ?? gradeFormatMessage)),
+      );
+      return;
+    }
+    final rawScore = parsed.isEmpty ? null : parsed.raw;
+
+    try {
+      await _api.patchGrade(grade.id, {
+        'score': rawScore,
+        'status': rawScore == null ? 'pending' : 'graded',
+      });
+      if (!mounted) return;
+      await _loadUnitGrades(unit);
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            rawScore == null ? 'Nota quitada.' : 'Nota actualizada.',
+          ),
+          backgroundColor: AppColors.border,
+        ),
+      );
+    } catch (error) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text('No se pudo actualizar la nota: $error'),
+          backgroundColor: AppColors.errorDeep,
+        ),
+      );
+    }
+  }
+
+  Future<void> _unlinkUnitNote(AcademicContent unit, LocalNote note) async {
+    try {
+      final repo = await _getNotesRepository();
+      await AppDatabaseManager.instance.guard(
+        () => repo.unlinkNoteFromUnit(unitContentId: unit.id, noteId: note.id),
+      );
+      await _loadUnitNotes(unit);
+    } catch (error) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text('No se pudo quitar el apunte: $error'),
+          backgroundColor: AppColors.error,
+        ),
+      );
+    }
+  }
+
+  Future<void> _openUnitNote(AcademicContent unit, LocalNote note) async {
+    await Navigator.of(context).push<void>(
+      MaterialPageRoute<void>(
+        builder: (_) => AllNotesScreen(
+          database: _notesDatabase,
+          initialSubjectName: widget.subjectName,
+          noteToOpen: note,
+          showBackButton: true,
+        ),
+      ),
+    );
+    if (mounted) await _loadUnitNotes(unit);
   }
 
   Future<void> _load() async {
@@ -70,81 +655,48 @@ class _ContentsTabState extends State<ContentsTab> {
   Future<void> _showEditDialog({AcademicContent? current}) async {
     final titleCtrl = TextEditingController(text: current?.title ?? '');
     final bodyCtrl = TextEditingController(text: current?.body ?? '');
-    final result = await showDialog<Map<String, String?>>(
+    Map<String, String?>? result;
+    await showNeobrutalistDialog<void>(
       context: context,
-      builder: (ctx) => AlertDialog(
-        backgroundColor: AppColors.surface,
-        shape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.circular(AppDimens.radius),
-          side: BorderSide(color: AppColors.outline, width: 3),
-        ),
-        title: Text(
-          current == null ? 'NUEVO CONTENIDO' : 'EDITAR CONTENIDO',
-          style: TextStyle(
-            fontWeight: FontWeight.w900,
-            fontSize: 14,
-            color: AppColors.text,
-          ),
-        ),
-        content: SingleChildScrollView(
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              const AppFieldLabel('TÍTULO'),
-              const SizedBox(height: 6),
-              TextField(
-                controller: titleCtrl,
-                style: TextStyle(
-                  fontWeight: FontWeight.w700,
-                  fontSize: 13,
-                  color: AppColors.text,
-                ),
-                decoration: appInputDecoration('Ej. Unidad 1: Introducción'),
+      dialog: NeobrutalistDialog(
+        title: current == null ? 'Nueva unidad' : 'Editar unidad',
+        confirmLabel: current == null ? 'Crear unidad' : 'Guardar cambios',
+        cancelLabel: 'Cancelar',
+        confirmVariant: NeobrutalistButtonVariant.accent,
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            const AppFieldLabel('TÍTULO'),
+            const SizedBox(height: 6),
+            TextField(
+              controller: titleCtrl,
+              style: TextStyle(
+                color: AppColors.text,
+                fontWeight: FontWeight.w700,
               ),
-              const SizedBox(height: 12),
-              const AppFieldLabel('CUERPO (OPCIONAL)'),
-              const SizedBox(height: 6),
-              TextField(
-                controller: bodyCtrl,
-                maxLines: 4,
-                style: TextStyle(
-                  fontWeight: FontWeight.w700,
-                  fontSize: 13,
-                  color: AppColors.text,
-                ),
-                decoration: appInputDecoration('Resumen del contenido…'),
+              decoration: appInputDecoration('Ej. Unidad 1: Introducción'),
+            ),
+            const SizedBox(height: AppDimens.spaceLg),
+            const AppFieldLabel('CUERPO (OPCIONAL)'),
+            const SizedBox(height: 6),
+            TextField(
+              controller: bodyCtrl,
+              maxLines: 4,
+              minLines: 3,
+              style: TextStyle(
+                color: AppColors.text,
+                fontWeight: FontWeight.w700,
               ),
-            ],
-          ),
+              decoration: appInputDecoration('Resumen del contenido...'),
+            ),
+          ],
         ),
-        actions: [
-          NeobrutalistButton(
-            label: 'Cancelar',
-            variant: NeobrutalistButtonVariant.secondary,
-            onPressed: () => Navigator.of(ctx).pop(),
-          ),
-          NeobrutalistButton(
-            label: current == null ? 'Crear' : 'Guardar',
-            icon: Icons.check_rounded,
-            variant: NeobrutalistButtonVariant.accent,
-            onPressed: () {
-              final title = titleCtrl.text.trim();
-              if (title.isEmpty) {
-                ScaffoldMessenger.of(ctx).showSnackBar(
-                  SnackBar(
-                    content: Text('El título es requerido'),
-                    backgroundColor: AppColors.border,
-                  ),
-                );
-                return;
-              }
-              Navigator.of(
-                ctx,
-              ).pop({'title': title, 'body': bodyCtrl.text.trim()});
-            },
-          ),
-        ],
+        onConfirm: () {
+          final title = titleCtrl.text.trim();
+          if (title.isEmpty) return;
+          result = {'title': title, 'body': bodyCtrl.text.trim()};
+        },
       ),
     );
     titleCtrl.dispose();
@@ -157,14 +709,14 @@ class _ContentsTabState extends State<ContentsTab> {
             : _items.map((c) => c.position).reduce((a, b) => a > b ? a : b) + 1;
         await _api.createContent(
           subjectId: widget.subjectId,
-          title: result['title']!,
-          body: result['body'],
+          title: (result!)['title']!,
+          body: (result!)['body'],
           position: position,
         );
       } else {
         await _api.patchContent(current.id, {
-          'title': result['title'],
-          'body': (result['body'] ?? '').isEmpty ? '' : result['body'],
+          'title': (result!)['title'],
+          'body': ((result!)['body'] ?? '').isEmpty ? '' : (result!)['body'],
         });
       }
       await _load();
@@ -187,7 +739,28 @@ class _ContentsTabState extends State<ContentsTab> {
     }
   }
 
-  Future<void> _delete(String id) async {
+  Future<void> _delete(AcademicContent unit) async {
+    await showNeobrutalistDialog<void>(
+      context: context,
+      dialog: NeobrutalistDialog(
+        title: 'Eliminar unidad',
+        content: Text(
+          '¿Eliminar "${unit.title}"? Esta acción no se puede deshacer.',
+          style: TextStyle(
+            fontSize: 13,
+            fontWeight: FontWeight.w700,
+            color: AppColors.text,
+          ),
+        ),
+        cancelLabel: 'Cancelar',
+        confirmLabel: 'Eliminar',
+        confirmVariant: NeobrutalistButtonVariant.danger,
+        onConfirm: () => _deleteConfirmed(unit.id),
+      ),
+    );
+  }
+
+  Future<void> _deleteConfirmed(String id) async {
     try {
       await _api.deleteContent(id);
       await _load();
@@ -237,31 +810,17 @@ class _ContentsTabState extends State<ContentsTab> {
   @override
   Widget build(BuildContext context) {
     if (_isLoading) {
-      return Container(
-        height: 160,
-        alignment: Alignment.center,
-        decoration: BoxDecoration(
-          color: AppColors.surface,
-          border: Border.all(
-            color: AppColors.outline,
-            width: AppDimens.borderWidth,
-          ),
-          borderRadius: BorderRadius.circular(AppDimens.radius),
+      return NeobrutalistCard(
+        padding: const EdgeInsets.all(AppDimens.spaceXxl),
+        child: const SizedBox(
+          height: 96,
+          child: Center(child: CircularProgressIndicator()),
         ),
-        child: CircularProgressIndicator(color: AppColors.text),
       );
     }
     if (_error != null) {
-      return Container(
-        padding: const EdgeInsets.all(16),
-        decoration: BoxDecoration(
-          color: AppColors.surface,
-          border: Border.all(
-            color: AppColors.outline,
-            width: AppDimens.borderWidth,
-          ),
-          borderRadius: BorderRadius.circular(AppDimens.radius),
-        ),
+      return NeobrutalistCard(
+        title: 'No se pudieron cargar las unidades',
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
@@ -270,14 +829,14 @@ class _ContentsTabState extends State<ContentsTab> {
               style: TextStyle(
                 fontWeight: FontWeight.w700,
                 fontSize: 13,
-                color: AppColors.muted,
+                color: AppColors.mutedStrong,
               ),
             ),
-            const SizedBox(height: 12),
+            const SizedBox(height: AppDimens.spaceLg),
             NeobrutalistButton(
               label: 'Reintentar',
               icon: Icons.refresh_rounded,
-              variant: NeobrutalistButtonVariant.secondary,
+              variant: NeobrutalistButtonVariant.accent,
               onPressed: _load,
             ),
           ],
@@ -287,36 +846,82 @@ class _ContentsTabState extends State<ContentsTab> {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        Align(
-          alignment: Alignment.centerRight,
-          child: NeobrutalistButton(
-            label: 'Agregar contenido',
-            icon: Icons.add_rounded,
-            variant: NeobrutalistButtonVariant.accent,
-            onPressed: () => _showEditDialog(),
+        Container(
+          padding: const EdgeInsets.fromLTRB(
+            AppDimens.spaceLg,
+            AppDimens.spaceMd,
+            AppDimens.spaceLg,
+            AppDimens.spaceMd,
+          ),
+          decoration: BoxDecoration(
+            color: AppColors.accentYellow,
+            border: Border.all(
+              color: AppColors.border,
+              width: AppDimens.borderWidth,
+            ),
+            borderRadius: BorderRadius.circular(AppDimens.radius),
+            boxShadow: AppShadows.card,
+          ),
+          child: Row(
+            children: [
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      'CONTENIDO DEL CURSO',
+                      style: TextStyle(
+                        fontSize: 11,
+                        fontWeight: FontWeight.w900,
+                        letterSpacing: 0.8,
+                        color: AppColors.text,
+                      ),
+                    ),
+                    const SizedBox(height: AppDimens.spaceXs),
+                    Text(
+                      'Unidades',
+                      style: TextStyle(
+                        fontSize: context.isCompact ? 22 : 24,
+                        fontWeight: FontWeight.w900,
+                        letterSpacing: -0.5,
+                        color: AppColors.text,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              NeobrutalistButton(
+                label: 'Agregar',
+                icon: Icons.add_rounded,
+                variant: NeobrutalistButtonVariant.primary,
+                onPressed: () => _showEditDialog(),
+              ),
+            ],
           ),
         ),
-        const SizedBox(height: 12),
+        const SizedBox(height: AppDimens.spaceXl),
         if (_items.isEmpty)
-          Container(
-            padding: const EdgeInsets.all(20),
-            alignment: Alignment.center,
-            decoration: BoxDecoration(
-              color: AppColors.surface,
-              border: Border.all(
-                color: AppColors.outline,
-                width: AppDimens.borderWidth,
-              ),
-              borderRadius: BorderRadius.circular(AppDimens.radius),
-            ),
-            child: Text(
-              'SIN CONTENIDOS: AGREGA LA PRIMERA UNIDAD',
-              textAlign: TextAlign.center,
-              style: TextStyle(
-                fontWeight: FontWeight.w800,
-                fontSize: 12,
-                color: AppColors.muted,
-              ),
+          NeobrutalistCard(
+            title: 'Sin unidades',
+            child: Column(
+              children: [
+                Text(
+                  'Agrega la primera unidad para comenzar a organizar el curso.',
+                  textAlign: TextAlign.center,
+                  style: TextStyle(
+                    fontWeight: FontWeight.w700,
+                    fontSize: 13,
+                    color: AppColors.mutedStrong,
+                  ),
+                ),
+                const SizedBox(height: AppDimens.spaceLg),
+                NeobrutalistButton(
+                  label: 'Crear primera unidad',
+                  icon: Icons.add_rounded,
+                  variant: NeobrutalistButtonVariant.accent,
+                  onPressed: () => _showEditDialog(),
+                ),
+              ],
             ),
           ),
         for (final c in _items) _checkRow(c),
@@ -324,72 +929,464 @@ class _ContentsTabState extends State<ContentsTab> {
     );
   }
 
-  /// Fila checklist: check persistente + título/cuerpo + editar + borrar.
-  Widget _checkRow(AcademicContent c) {
+  Widget _unitNotesSection(AcademicContent unit) {
+    final notes = _unitNotes[unit.id];
+    final error = _unitNotesErrors[unit.id];
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Row(
+          children: [
+            Expanded(child: _sectionTitle('APUNTES')),
+            NeobrutalistButton(
+              key: ValueKey('add-unit-note-${unit.id}'),
+              label: 'Apuntes',
+              icon: Icons.add_rounded,
+              variant: NeobrutalistButtonVariant.accent,
+              semanticLabel: 'Asociar o crear apunte para ${unit.title}',
+              onPressed: () => _manageUnitNotes(unit),
+            ),
+          ],
+        ),
+        const SizedBox(height: AppDimens.spaceSm),
+        if (_loadingUnitNotes.contains(unit.id))
+          const Center(
+            child: Padding(
+              padding: EdgeInsets.all(AppDimens.spaceSm),
+              child: SizedBox(
+                width: 20,
+                height: 20,
+                child: CircularProgressIndicator(strokeWidth: 2),
+              ),
+            ),
+          )
+        else if (error != null)
+          Row(
+            children: [
+              Expanded(
+                child: Text(
+                  'No se pudieron cargar los apuntes asociados.',
+                  style: TextStyle(
+                    fontSize: 12,
+                    fontWeight: FontWeight.w700,
+                    color: AppColors.error,
+                  ),
+                ),
+              ),
+              NeobrutalistIconButton(
+                icon: Icons.refresh_rounded,
+                tooltip: 'Reintentar carga de apuntes',
+                onPressed: () => _loadUnitNotes(unit),
+              ),
+            ],
+          )
+        else if (notes == null || notes.isEmpty)
+          _emptyState('Sin apuntes asociados aún')
+        else
+          for (final note in notes) _unitNoteRow(unit, note),
+      ],
+    );
+  }
+
+  Widget _unitNoteRow(AcademicContent unit, LocalNote note) {
     return Container(
-      margin: const EdgeInsets.only(bottom: 10),
-      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+      margin: const EdgeInsets.only(bottom: AppDimens.spaceSm),
+      padding: const EdgeInsets.all(AppDimens.spaceSm),
       decoration: BoxDecoration(
         color: AppColors.surface,
         border: Border.all(
-          color: AppColors.outline,
+          color: AppColors.border,
           width: AppDimens.borderWidth,
         ),
         borderRadius: BorderRadius.circular(AppDimens.radius),
-        boxShadow: [
-          AppShadows.hard2,
-        ],
+        boxShadow: AppShadows.badge,
       ),
       child: Row(
         children: [
-          Checkbox(
-            value: c.done,
-            activeColor: AppColors.accentYellow,
-            checkColor: AppColors.text,
-            side: BorderSide(color: AppColors.outline, width: 2),
-            onChanged: (v) => _toggleDone(c, v ?? false),
-          ),
-          const SizedBox(width: 6),
           Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(
-                  c.title,
+            child: ClickCursor(
+              child: GestureDetector(
+                behavior: HitTestBehavior.opaque,
+                onTap: () => _openUnitNote(unit, note),
+                child: Text(
+                  note.title,
+                  maxLines: 2,
+                  overflow: TextOverflow.ellipsis,
                   style: TextStyle(
-                    fontWeight: FontWeight.w800,
                     fontSize: 13,
-                    color: c.done ? AppColors.muted : AppColors.text,
-                    decoration: c.done ? TextDecoration.lineThrough : null,
+                    fontWeight: FontWeight.w800,
+                    color: AppColors.text,
                   ),
                 ),
-                if (c.body != null && c.body!.isNotEmpty) ...[
-                  const SizedBox(height: 2),
-                  Text(
-                    c.body!,
-                    maxLines: 2,
-                    overflow: TextOverflow.ellipsis,
-                    style: TextStyle(
-                      fontWeight: FontWeight.w700,
-                      fontSize: 11,
-                      color: AppColors.muted,
-                    ),
-                  ),
-                ],
-              ],
+              ),
             ),
           ),
-          IconButton(
-            tooltip: 'Editar',
-            icon: const Icon(Icons.edit_rounded, size: 20),
-            onPressed: () => _showEditDialog(current: c),
-          ),
-          IconButton(
-            tooltip: 'Eliminar',
-            icon: const Icon(Icons.delete_rounded, size: 20),
-            onPressed: () => _delete(c.id),
+          NeobrutalistIconButton(
+            icon: Icons.link_off_rounded,
+            tooltip: 'Quitar apunte de esta unidad',
+            size: 44,
+            variant: NeobrutalistButtonVariant.secondary,
+            onPressed: () => _unlinkUnitNote(unit, note),
           ),
         ],
+      ),
+    );
+  }
+
+  Widget _unitEvaluationsSection(AcademicContent unit) {
+    final grades = _unitGrades[unit.id];
+    final error = _unitGradesErrors[unit.id];
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Row(
+          children: [
+            Expanded(child: _sectionTitle('EVALUACIONES')),
+            NeobrutalistIconButton(
+              key: ValueKey('refresh-unit-grades-${unit.id}'),
+              icon: Icons.refresh_rounded,
+              tooltip: 'Actualizar evaluaciones',
+              onPressed: () => _loadUnitGrades(unit),
+            ),
+            const SizedBox(width: AppDimens.spaceSm),
+            NeobrutalistButton(
+              key: ValueKey('add-unit-grade-${unit.id}'),
+              label: 'Evaluación',
+              icon: Icons.add_rounded,
+              variant: NeobrutalistButtonVariant.accent,
+              semanticLabel: 'Asociar evaluación a ${unit.title}',
+              onPressed: () => _manageUnitGrades(unit),
+            ),
+          ],
+        ),
+        const SizedBox(height: AppDimens.spaceSm),
+        if (_loadingUnitGrades.contains(unit.id))
+          const Center(
+            child: Padding(
+              padding: EdgeInsets.all(AppDimens.spaceSm),
+              child: SizedBox(
+                width: 20,
+                height: 20,
+                child: CircularProgressIndicator(strokeWidth: 2),
+              ),
+            ),
+          )
+        else if (error != null)
+          Row(
+            children: [
+              Expanded(
+                child: Text(
+                  'No se pudieron cargar las evaluaciones de esta unidad.',
+                  style: TextStyle(
+                    fontSize: 12,
+                    fontWeight: FontWeight.w700,
+                    color: AppColors.error,
+                  ),
+                ),
+              ),
+              NeobrutalistIconButton(
+                icon: Icons.refresh_rounded,
+                tooltip: 'Reintentar carga de evaluaciones',
+                onPressed: () => _loadUnitGrades(unit),
+              ),
+            ],
+          )
+        else if (grades == null || grades.isEmpty)
+          _emptyState('Sin evaluaciones asociadas aún')
+        else
+          for (final grade in grades) _unitGradeRow(unit, grade),
+      ],
+    );
+  }
+
+  Widget _unitGradeRow(AcademicContent unit, AcademicGrade grade) {
+    final score = grade.score;
+    final convertedScore = score == null ? null : gradeRawToUi(score);
+    final scoreLabel = score == null
+        ? '-'
+        : convertedScore?.toStringAsFixed(1) ?? score.toString();
+    final percent = fractionToPercent(grade.weight);
+    final percentLabel =
+        '${percent.toStringAsFixed(2).replaceFirst(RegExp(r'\.?0+$'), '')}%';
+    final graded = score != null;
+
+    return Container(
+      key: ValueKey('unit-grade-row-${grade.id}'),
+      margin: const EdgeInsets.only(bottom: AppDimens.spaceSm),
+      padding: const EdgeInsets.all(AppDimens.spaceSm),
+      decoration: BoxDecoration(
+        color: AppColors.surface,
+        border: Border.all(
+          color: AppColors.border,
+          width: AppDimens.borderWidth,
+        ),
+        borderRadius: BorderRadius.circular(AppDimens.radius),
+        boxShadow: AppShadows.badge,
+      ),
+      child: Row(
+        children: [
+          Expanded(
+            child: Text(
+              grade.name,
+              maxLines: 2,
+              overflow: TextOverflow.ellipsis,
+              style: TextStyle(
+                fontSize: 13,
+                fontWeight: FontWeight.w800,
+                color: AppColors.text,
+              ),
+            ),
+          ),
+          const SizedBox(width: AppDimens.spaceSm),
+          Text(
+            percentLabel,
+            key: ValueKey('unit-grade-percent-${grade.id}'),
+            style: TextStyle(
+              fontSize: 12,
+              fontWeight: FontWeight.w900,
+              color: AppColors.text,
+            ),
+          ),
+          const SizedBox(width: AppDimens.spaceSm),
+          SizedBox(
+            width: 32,
+            child: Text(
+              scoreLabel,
+              key: ValueKey('unit-grade-score-${grade.id}'),
+              textAlign: TextAlign.center,
+              style: TextStyle(
+                fontSize: 12,
+                fontWeight: FontWeight.w900,
+                color: AppColors.text,
+              ),
+            ),
+          ),
+          Tooltip(
+            message: graded ? 'Evaluación calificada' : 'Evaluación pendiente',
+            child: Icon(
+              graded
+                  ? Icons.check_circle_rounded
+                  : Icons.radio_button_unchecked_rounded,
+              key: ValueKey('unit-grade-check-${grade.id}'),
+              size: 20,
+              color: graded ? AppColors.successDeep : AppColors.muted,
+            ),
+          ),
+          const SizedBox(width: AppDimens.spaceSm),
+          NeobrutalistIconButton(
+            key: ValueKey('edit-unit-grade-${grade.id}'),
+            icon: Icons.edit_rounded,
+            tooltip: 'Ingresar o cambiar nota',
+            size: 44,
+            variant: NeobrutalistButtonVariant.secondary,
+            onPressed: () => _editUnitGradeScore(unit, grade),
+          ),
+          NeobrutalistIconButton(
+            icon: Icons.link_off_rounded,
+            tooltip: 'Quitar evaluación de esta unidad',
+            size: 44,
+            variant: NeobrutalistButtonVariant.secondary,
+            onPressed: () => _unlinkUnitGrade(unit, grade),
+          ),
+        ],
+      ),
+    );
+  }
+
+  /// Fila acordeón: check persistente + título/cuerpo + editar + borrar.
+  /// Al expandirse muestra la descripción completa y las secciones de
+  /// apuntes y evaluaciones asociadas.
+  Widget _checkRow(AcademicContent c) {
+    return Container(
+      margin: const EdgeInsets.only(bottom: AppDimens.spaceLg),
+      decoration: BoxDecoration(
+        color: AppColors.surface,
+        border: Border.all(
+          color: AppColors.border,
+          width: AppDimens.borderWidth,
+        ),
+        borderRadius: BorderRadius.circular(AppDimens.radius),
+        boxShadow: AppShadows.card,
+      ),
+      child: Material(
+        type: MaterialType.transparency,
+        child: ExpansionTile(
+          initiallyExpanded: false,
+          onExpansionChanged: (expanded) {
+            if (expanded) {
+              if (!_unitNotes.containsKey(c.id) &&
+                  !_loadingUnitNotes.contains(c.id)) {
+                _loadUnitNotes(c);
+              }
+              if (!_loadingUnitGrades.contains(c.id)) {
+                _loadUnitGrades(c);
+              }
+            }
+          },
+          title: Row(
+            children: [
+              Checkbox(
+                value: c.done,
+                activeColor: AppColors.accentYellow,
+                checkColor: AppColors.text,
+                side: BorderSide(color: AppColors.border, width: 2),
+                onChanged: (v) => _toggleDone(c, v ?? false),
+              ),
+              const SizedBox(width: 8),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Row(
+                      children: [
+                        Expanded(
+                          child: Text(
+                            c.title,
+                            maxLines: 2,
+                            overflow: TextOverflow.ellipsis,
+                            style: TextStyle(
+                              fontWeight: FontWeight.w900,
+                              fontSize: 16,
+                              letterSpacing: -0.2,
+                              color: c.done ? AppColors.muted : AppColors.text,
+                              decoration: c.done
+                                  ? TextDecoration.lineThrough
+                                  : null,
+                            ),
+                          ),
+                        ),
+                        const SizedBox(width: AppDimens.spaceSm),
+                        NeobrutalistBadge(
+                          label: c.done ? 'Completada' : 'Pendiente',
+                          compact: true,
+                          tone: c.done
+                              ? NeobrutalistTone.success
+                              : NeobrutalistTone.pending,
+                        ),
+                      ],
+                    ),
+                    if (c.body != null && c.body!.isNotEmpty)
+                      Padding(
+                        padding: const EdgeInsets.only(top: 4),
+                        child: Text(
+                          c.body!,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(
+                            fontWeight: FontWeight.w700,
+                            fontSize: 11,
+                            color: AppColors.mutedStrong,
+                          ),
+                        ),
+                      ),
+                  ],
+                ),
+              ),
+              NeobrutalistIconButton(
+                tooltip: 'Editar',
+                icon: Icons.edit_rounded,
+                variant: NeobrutalistButtonVariant.secondary,
+                onPressed: () => _showEditDialog(current: c),
+              ),
+              NeobrutalistIconButton(
+                tooltip: 'Eliminar',
+                icon: Icons.delete_rounded,
+                variant: NeobrutalistButtonVariant.secondary,
+                onPressed: () => _delete(c),
+              ),
+            ],
+          ),
+          children: [
+            Padding(
+              padding: const EdgeInsets.fromLTRB(16, 8, 16, 16),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  // Descripción completa
+                  if (c.body != null && c.body!.isNotEmpty) ...[
+                    const AppFieldLabel('DESCRIPCIÓN'),
+                    const SizedBox(height: 6),
+                    Container(
+                      padding: const EdgeInsets.all(12),
+                      decoration: BoxDecoration(
+                        color: AppColors.surfaceLow,
+                        border: Border.all(
+                          color: AppColors.border,
+                          width: AppDimens.borderWidth,
+                        ),
+                        borderRadius: BorderRadius.circular(AppDimens.radius),
+                      ),
+                      child: Text(
+                        c.body!,
+                        style: TextStyle(
+                          fontWeight: FontWeight.w700,
+                          fontSize: 12.5,
+                          color: AppColors.text,
+                          height: 1.4,
+                        ),
+                      ),
+                    ),
+                    const SizedBox(height: 16),
+                  ],
+                  _unitNotesSection(c),
+                  const SizedBox(height: 16),
+                  _unitEvaluationsSection(c),
+                ],
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  /// Título de sección dentro del acordeón: llamativo, con fondo amarillo
+  /// neobrutalista y borde negro.
+  Widget _sectionTitle(String text) {
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+      decoration: BoxDecoration(
+        color: AppColors.accentYellow,
+        border: Border.all(
+          color: AppColors.border,
+          width: AppDimens.borderWidth,
+        ),
+        borderRadius: BorderRadius.circular(AppDimens.radiusChip),
+        boxShadow: AppShadows.badge,
+      ),
+      child: Text(
+        text.toUpperCase(),
+        style: TextStyle(
+          fontWeight: FontWeight.w900,
+          fontSize: 11,
+          letterSpacing: 0.8,
+          color: AppColors.text,
+        ),
+      ),
+    );
+  }
+
+  /// Estado vacío dentro de una sección del acordeón: llamativo y evidente.
+  Widget _emptyState(String text) {
+    return Container(
+      padding: const EdgeInsets.all(16),
+      decoration: BoxDecoration(
+        color: AppColors.surfaceLow,
+        border: Border.all(
+          color: AppColors.border,
+          width: AppDimens.borderWidth,
+        ),
+        borderRadius: BorderRadius.circular(AppDimens.radius),
+        boxShadow: AppShadows.badge,
+      ),
+      child: Text(
+        text,
+        textAlign: TextAlign.center,
+        style: TextStyle(
+          fontWeight: FontWeight.w900,
+          fontSize: 13,
+          color: AppColors.text,
+        ),
       ),
     );
   }

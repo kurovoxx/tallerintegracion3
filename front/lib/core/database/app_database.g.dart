@@ -1706,6 +1706,450 @@ class PendingNoteAttachmentsCompanion
   }
 }
 
+class $UnitNoteLinksTable extends UnitNoteLinks
+    with TableInfo<$UnitNoteLinksTable, UnitNoteLink> {
+  @override
+  final GeneratedDatabase attachedDatabase;
+  final String? _alias;
+  $UnitNoteLinksTable(this.attachedDatabase, [this._alias]);
+  static const VerificationMeta _unitContentIdMeta = const VerificationMeta(
+    'unitContentId',
+  );
+  @override
+  late final GeneratedColumn<String> unitContentId = GeneratedColumn<String>(
+    'unit_content_id',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _noteIdMeta = const VerificationMeta('noteId');
+  @override
+  late final GeneratedColumn<String> noteId = GeneratedColumn<String>(
+    'note_id',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+  );
+  @override
+  List<GeneratedColumn> get $columns => [unitContentId, noteId];
+  @override
+  String get aliasedName => _alias ?? actualTableName;
+  @override
+  String get actualTableName => $name;
+  static const String $name = 'unit_note_links';
+  @override
+  VerificationContext validateIntegrity(
+    Insertable<UnitNoteLink> instance, {
+    bool isInserting = false,
+  }) {
+    final context = VerificationContext();
+    final data = instance.toColumns(true);
+    if (data.containsKey('unit_content_id')) {
+      context.handle(
+        _unitContentIdMeta,
+        unitContentId.isAcceptableOrUnknown(
+          data['unit_content_id']!,
+          _unitContentIdMeta,
+        ),
+      );
+    } else if (isInserting) {
+      context.missing(_unitContentIdMeta);
+    }
+    if (data.containsKey('note_id')) {
+      context.handle(
+        _noteIdMeta,
+        noteId.isAcceptableOrUnknown(data['note_id']!, _noteIdMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_noteIdMeta);
+    }
+    return context;
+  }
+
+  @override
+  Set<GeneratedColumn> get $primaryKey => {unitContentId, noteId};
+  @override
+  UnitNoteLink map(Map<String, dynamic> data, {String? tablePrefix}) {
+    final effectivePrefix = tablePrefix != null ? '$tablePrefix.' : '';
+    return UnitNoteLink(
+      unitContentId: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}unit_content_id'],
+      )!,
+      noteId: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}note_id'],
+      )!,
+    );
+  }
+
+  @override
+  $UnitNoteLinksTable createAlias(String alias) {
+    return $UnitNoteLinksTable(attachedDatabase, alias);
+  }
+}
+
+class UnitNoteLink extends DataClass implements Insertable<UnitNoteLink> {
+  final String unitContentId;
+  final String noteId;
+  const UnitNoteLink({required this.unitContentId, required this.noteId});
+  @override
+  Map<String, Expression> toColumns(bool nullToAbsent) {
+    final map = <String, Expression>{};
+    map['unit_content_id'] = Variable<String>(unitContentId);
+    map['note_id'] = Variable<String>(noteId);
+    return map;
+  }
+
+  UnitNoteLinksCompanion toCompanion(bool nullToAbsent) {
+    return UnitNoteLinksCompanion(
+      unitContentId: Value(unitContentId),
+      noteId: Value(noteId),
+    );
+  }
+
+  factory UnitNoteLink.fromJson(
+    Map<String, dynamic> json, {
+    ValueSerializer? serializer,
+  }) {
+    serializer ??= driftRuntimeOptions.defaultSerializer;
+    return UnitNoteLink(
+      unitContentId: serializer.fromJson<String>(json['unitContentId']),
+      noteId: serializer.fromJson<String>(json['noteId']),
+    );
+  }
+  @override
+  Map<String, dynamic> toJson({ValueSerializer? serializer}) {
+    serializer ??= driftRuntimeOptions.defaultSerializer;
+    return <String, dynamic>{
+      'unitContentId': serializer.toJson<String>(unitContentId),
+      'noteId': serializer.toJson<String>(noteId),
+    };
+  }
+
+  UnitNoteLink copyWith({String? unitContentId, String? noteId}) =>
+      UnitNoteLink(
+        unitContentId: unitContentId ?? this.unitContentId,
+        noteId: noteId ?? this.noteId,
+      );
+  UnitNoteLink copyWithCompanion(UnitNoteLinksCompanion data) {
+    return UnitNoteLink(
+      unitContentId: data.unitContentId.present
+          ? data.unitContentId.value
+          : this.unitContentId,
+      noteId: data.noteId.present ? data.noteId.value : this.noteId,
+    );
+  }
+
+  @override
+  String toString() {
+    return (StringBuffer('UnitNoteLink(')
+          ..write('unitContentId: $unitContentId, ')
+          ..write('noteId: $noteId')
+          ..write(')'))
+        .toString();
+  }
+
+  @override
+  int get hashCode => Object.hash(unitContentId, noteId);
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      (other is UnitNoteLink &&
+          other.unitContentId == this.unitContentId &&
+          other.noteId == this.noteId);
+}
+
+class UnitNoteLinksCompanion extends UpdateCompanion<UnitNoteLink> {
+  final Value<String> unitContentId;
+  final Value<String> noteId;
+  final Value<int> rowid;
+  const UnitNoteLinksCompanion({
+    this.unitContentId = const Value.absent(),
+    this.noteId = const Value.absent(),
+    this.rowid = const Value.absent(),
+  });
+  UnitNoteLinksCompanion.insert({
+    required String unitContentId,
+    required String noteId,
+    this.rowid = const Value.absent(),
+  }) : unitContentId = Value(unitContentId),
+       noteId = Value(noteId);
+  static Insertable<UnitNoteLink> custom({
+    Expression<String>? unitContentId,
+    Expression<String>? noteId,
+    Expression<int>? rowid,
+  }) {
+    return RawValuesInsertable({
+      if (unitContentId != null) 'unit_content_id': unitContentId,
+      if (noteId != null) 'note_id': noteId,
+      if (rowid != null) 'rowid': rowid,
+    });
+  }
+
+  UnitNoteLinksCompanion copyWith({
+    Value<String>? unitContentId,
+    Value<String>? noteId,
+    Value<int>? rowid,
+  }) {
+    return UnitNoteLinksCompanion(
+      unitContentId: unitContentId ?? this.unitContentId,
+      noteId: noteId ?? this.noteId,
+      rowid: rowid ?? this.rowid,
+    );
+  }
+
+  @override
+  Map<String, Expression> toColumns(bool nullToAbsent) {
+    final map = <String, Expression>{};
+    if (unitContentId.present) {
+      map['unit_content_id'] = Variable<String>(unitContentId.value);
+    }
+    if (noteId.present) {
+      map['note_id'] = Variable<String>(noteId.value);
+    }
+    if (rowid.present) {
+      map['rowid'] = Variable<int>(rowid.value);
+    }
+    return map;
+  }
+
+  @override
+  String toString() {
+    return (StringBuffer('UnitNoteLinksCompanion(')
+          ..write('unitContentId: $unitContentId, ')
+          ..write('noteId: $noteId, ')
+          ..write('rowid: $rowid')
+          ..write(')'))
+        .toString();
+  }
+}
+
+class $UnitGradeLinksTable extends UnitGradeLinks
+    with TableInfo<$UnitGradeLinksTable, UnitGradeLink> {
+  @override
+  final GeneratedDatabase attachedDatabase;
+  final String? _alias;
+  $UnitGradeLinksTable(this.attachedDatabase, [this._alias]);
+  static const VerificationMeta _unitContentIdMeta = const VerificationMeta(
+    'unitContentId',
+  );
+  @override
+  late final GeneratedColumn<String> unitContentId = GeneratedColumn<String>(
+    'unit_content_id',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _gradeIdMeta = const VerificationMeta(
+    'gradeId',
+  );
+  @override
+  late final GeneratedColumn<String> gradeId = GeneratedColumn<String>(
+    'grade_id',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+  );
+  @override
+  List<GeneratedColumn> get $columns => [unitContentId, gradeId];
+  @override
+  String get aliasedName => _alias ?? actualTableName;
+  @override
+  String get actualTableName => $name;
+  static const String $name = 'unit_grade_links';
+  @override
+  VerificationContext validateIntegrity(
+    Insertable<UnitGradeLink> instance, {
+    bool isInserting = false,
+  }) {
+    final context = VerificationContext();
+    final data = instance.toColumns(true);
+    if (data.containsKey('unit_content_id')) {
+      context.handle(
+        _unitContentIdMeta,
+        unitContentId.isAcceptableOrUnknown(
+          data['unit_content_id']!,
+          _unitContentIdMeta,
+        ),
+      );
+    } else if (isInserting) {
+      context.missing(_unitContentIdMeta);
+    }
+    if (data.containsKey('grade_id')) {
+      context.handle(
+        _gradeIdMeta,
+        gradeId.isAcceptableOrUnknown(data['grade_id']!, _gradeIdMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_gradeIdMeta);
+    }
+    return context;
+  }
+
+  @override
+  Set<GeneratedColumn> get $primaryKey => {unitContentId, gradeId};
+  @override
+  UnitGradeLink map(Map<String, dynamic> data, {String? tablePrefix}) {
+    final effectivePrefix = tablePrefix != null ? '$tablePrefix.' : '';
+    return UnitGradeLink(
+      unitContentId: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}unit_content_id'],
+      )!,
+      gradeId: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}grade_id'],
+      )!,
+    );
+  }
+
+  @override
+  $UnitGradeLinksTable createAlias(String alias) {
+    return $UnitGradeLinksTable(attachedDatabase, alias);
+  }
+}
+
+class UnitGradeLink extends DataClass implements Insertable<UnitGradeLink> {
+  final String unitContentId;
+  final String gradeId;
+  const UnitGradeLink({required this.unitContentId, required this.gradeId});
+  @override
+  Map<String, Expression> toColumns(bool nullToAbsent) {
+    final map = <String, Expression>{};
+    map['unit_content_id'] = Variable<String>(unitContentId);
+    map['grade_id'] = Variable<String>(gradeId);
+    return map;
+  }
+
+  UnitGradeLinksCompanion toCompanion(bool nullToAbsent) {
+    return UnitGradeLinksCompanion(
+      unitContentId: Value(unitContentId),
+      gradeId: Value(gradeId),
+    );
+  }
+
+  factory UnitGradeLink.fromJson(
+    Map<String, dynamic> json, {
+    ValueSerializer? serializer,
+  }) {
+    serializer ??= driftRuntimeOptions.defaultSerializer;
+    return UnitGradeLink(
+      unitContentId: serializer.fromJson<String>(json['unitContentId']),
+      gradeId: serializer.fromJson<String>(json['gradeId']),
+    );
+  }
+  @override
+  Map<String, dynamic> toJson({ValueSerializer? serializer}) {
+    serializer ??= driftRuntimeOptions.defaultSerializer;
+    return <String, dynamic>{
+      'unitContentId': serializer.toJson<String>(unitContentId),
+      'gradeId': serializer.toJson<String>(gradeId),
+    };
+  }
+
+  UnitGradeLink copyWith({String? unitContentId, String? gradeId}) =>
+      UnitGradeLink(
+        unitContentId: unitContentId ?? this.unitContentId,
+        gradeId: gradeId ?? this.gradeId,
+      );
+  UnitGradeLink copyWithCompanion(UnitGradeLinksCompanion data) {
+    return UnitGradeLink(
+      unitContentId: data.unitContentId.present
+          ? data.unitContentId.value
+          : this.unitContentId,
+      gradeId: data.gradeId.present ? data.gradeId.value : this.gradeId,
+    );
+  }
+
+  @override
+  String toString() {
+    return (StringBuffer('UnitGradeLink(')
+          ..write('unitContentId: $unitContentId, ')
+          ..write('gradeId: $gradeId')
+          ..write(')'))
+        .toString();
+  }
+
+  @override
+  int get hashCode => Object.hash(unitContentId, gradeId);
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      (other is UnitGradeLink &&
+          other.unitContentId == this.unitContentId &&
+          other.gradeId == this.gradeId);
+}
+
+class UnitGradeLinksCompanion extends UpdateCompanion<UnitGradeLink> {
+  final Value<String> unitContentId;
+  final Value<String> gradeId;
+  final Value<int> rowid;
+  const UnitGradeLinksCompanion({
+    this.unitContentId = const Value.absent(),
+    this.gradeId = const Value.absent(),
+    this.rowid = const Value.absent(),
+  });
+  UnitGradeLinksCompanion.insert({
+    required String unitContentId,
+    required String gradeId,
+    this.rowid = const Value.absent(),
+  }) : unitContentId = Value(unitContentId),
+       gradeId = Value(gradeId);
+  static Insertable<UnitGradeLink> custom({
+    Expression<String>? unitContentId,
+    Expression<String>? gradeId,
+    Expression<int>? rowid,
+  }) {
+    return RawValuesInsertable({
+      if (unitContentId != null) 'unit_content_id': unitContentId,
+      if (gradeId != null) 'grade_id': gradeId,
+      if (rowid != null) 'rowid': rowid,
+    });
+  }
+
+  UnitGradeLinksCompanion copyWith({
+    Value<String>? unitContentId,
+    Value<String>? gradeId,
+    Value<int>? rowid,
+  }) {
+    return UnitGradeLinksCompanion(
+      unitContentId: unitContentId ?? this.unitContentId,
+      gradeId: gradeId ?? this.gradeId,
+      rowid: rowid ?? this.rowid,
+    );
+  }
+
+  @override
+  Map<String, Expression> toColumns(bool nullToAbsent) {
+    final map = <String, Expression>{};
+    if (unitContentId.present) {
+      map['unit_content_id'] = Variable<String>(unitContentId.value);
+    }
+    if (gradeId.present) {
+      map['grade_id'] = Variable<String>(gradeId.value);
+    }
+    if (rowid.present) {
+      map['rowid'] = Variable<int>(rowid.value);
+    }
+    return map;
+  }
+
+  @override
+  String toString() {
+    return (StringBuffer('UnitGradeLinksCompanion(')
+          ..write('unitContentId: $unitContentId, ')
+          ..write('gradeId: $gradeId, ')
+          ..write('rowid: $rowid')
+          ..write(')'))
+        .toString();
+  }
+}
+
 abstract class _$AppDatabase extends GeneratedDatabase {
   _$AppDatabase(QueryExecutor e) : super(e);
   $AppDatabaseManager get managers => $AppDatabaseManager(this);
@@ -1714,6 +2158,8 @@ abstract class _$AppDatabase extends GeneratedDatabase {
   late final $NoteTombstonesTable noteTombstones = $NoteTombstonesTable(this);
   late final $PendingNoteAttachmentsTable pendingNoteAttachments =
       $PendingNoteAttachmentsTable(this);
+  late final $UnitNoteLinksTable unitNoteLinks = $UnitNoteLinksTable(this);
+  late final $UnitGradeLinksTable unitGradeLinks = $UnitGradeLinksTable(this);
   @override
   Iterable<TableInfo<Table, Object?>> get allTables =>
       allSchemaEntities.whereType<TableInfo<Table, Object?>>();
@@ -1723,6 +2169,8 @@ abstract class _$AppDatabase extends GeneratedDatabase {
     localNotesFts,
     noteTombstones,
     pendingNoteAttachments,
+    unitNoteLinks,
+    unitGradeLinks,
   ];
 }
 
@@ -2644,6 +3092,298 @@ typedef $$PendingNoteAttachmentsTableProcessedTableManager =
       PendingNoteAttachment,
       PrefetchHooks Function()
     >;
+typedef $$UnitNoteLinksTableCreateCompanionBuilder =
+    UnitNoteLinksCompanion Function({
+      required String unitContentId,
+      required String noteId,
+      Value<int> rowid,
+    });
+typedef $$UnitNoteLinksTableUpdateCompanionBuilder =
+    UnitNoteLinksCompanion Function({
+      Value<String> unitContentId,
+      Value<String> noteId,
+      Value<int> rowid,
+    });
+
+class $$UnitNoteLinksTableFilterComposer
+    extends Composer<_$AppDatabase, $UnitNoteLinksTable> {
+  $$UnitNoteLinksTableFilterComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  ColumnFilters<String> get unitContentId => $composableBuilder(
+    column: $table.unitContentId,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get noteId => $composableBuilder(
+    column: $table.noteId,
+    builder: (column) => ColumnFilters(column),
+  );
+}
+
+class $$UnitNoteLinksTableOrderingComposer
+    extends Composer<_$AppDatabase, $UnitNoteLinksTable> {
+  $$UnitNoteLinksTableOrderingComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  ColumnOrderings<String> get unitContentId => $composableBuilder(
+    column: $table.unitContentId,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get noteId => $composableBuilder(
+    column: $table.noteId,
+    builder: (column) => ColumnOrderings(column),
+  );
+}
+
+class $$UnitNoteLinksTableAnnotationComposer
+    extends Composer<_$AppDatabase, $UnitNoteLinksTable> {
+  $$UnitNoteLinksTableAnnotationComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  GeneratedColumn<String> get unitContentId => $composableBuilder(
+    column: $table.unitContentId,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<String> get noteId =>
+      $composableBuilder(column: $table.noteId, builder: (column) => column);
+}
+
+class $$UnitNoteLinksTableTableManager
+    extends
+        RootTableManager<
+          _$AppDatabase,
+          $UnitNoteLinksTable,
+          UnitNoteLink,
+          $$UnitNoteLinksTableFilterComposer,
+          $$UnitNoteLinksTableOrderingComposer,
+          $$UnitNoteLinksTableAnnotationComposer,
+          $$UnitNoteLinksTableCreateCompanionBuilder,
+          $$UnitNoteLinksTableUpdateCompanionBuilder,
+          (
+            UnitNoteLink,
+            BaseReferences<_$AppDatabase, $UnitNoteLinksTable, UnitNoteLink>,
+          ),
+          UnitNoteLink,
+          PrefetchHooks Function()
+        > {
+  $$UnitNoteLinksTableTableManager(_$AppDatabase db, $UnitNoteLinksTable table)
+    : super(
+        TableManagerState(
+          db: db,
+          table: table,
+          createFilteringComposer: () =>
+              $$UnitNoteLinksTableFilterComposer($db: db, $table: table),
+          createOrderingComposer: () =>
+              $$UnitNoteLinksTableOrderingComposer($db: db, $table: table),
+          createComputedFieldComposer: () =>
+              $$UnitNoteLinksTableAnnotationComposer($db: db, $table: table),
+          updateCompanionCallback:
+              ({
+                Value<String> unitContentId = const Value.absent(),
+                Value<String> noteId = const Value.absent(),
+                Value<int> rowid = const Value.absent(),
+              }) => UnitNoteLinksCompanion(
+                unitContentId: unitContentId,
+                noteId: noteId,
+                rowid: rowid,
+              ),
+          createCompanionCallback:
+              ({
+                required String unitContentId,
+                required String noteId,
+                Value<int> rowid = const Value.absent(),
+              }) => UnitNoteLinksCompanion.insert(
+                unitContentId: unitContentId,
+                noteId: noteId,
+                rowid: rowid,
+              ),
+          withReferenceMapper: (p0) => p0
+              .map((e) => (e.readTable(table), BaseReferences(db, table, e)))
+              .toList(),
+          prefetchHooksCallback: null,
+        ),
+      );
+}
+
+typedef $$UnitNoteLinksTableProcessedTableManager =
+    ProcessedTableManager<
+      _$AppDatabase,
+      $UnitNoteLinksTable,
+      UnitNoteLink,
+      $$UnitNoteLinksTableFilterComposer,
+      $$UnitNoteLinksTableOrderingComposer,
+      $$UnitNoteLinksTableAnnotationComposer,
+      $$UnitNoteLinksTableCreateCompanionBuilder,
+      $$UnitNoteLinksTableUpdateCompanionBuilder,
+      (
+        UnitNoteLink,
+        BaseReferences<_$AppDatabase, $UnitNoteLinksTable, UnitNoteLink>,
+      ),
+      UnitNoteLink,
+      PrefetchHooks Function()
+    >;
+typedef $$UnitGradeLinksTableCreateCompanionBuilder =
+    UnitGradeLinksCompanion Function({
+      required String unitContentId,
+      required String gradeId,
+      Value<int> rowid,
+    });
+typedef $$UnitGradeLinksTableUpdateCompanionBuilder =
+    UnitGradeLinksCompanion Function({
+      Value<String> unitContentId,
+      Value<String> gradeId,
+      Value<int> rowid,
+    });
+
+class $$UnitGradeLinksTableFilterComposer
+    extends Composer<_$AppDatabase, $UnitGradeLinksTable> {
+  $$UnitGradeLinksTableFilterComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  ColumnFilters<String> get unitContentId => $composableBuilder(
+    column: $table.unitContentId,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get gradeId => $composableBuilder(
+    column: $table.gradeId,
+    builder: (column) => ColumnFilters(column),
+  );
+}
+
+class $$UnitGradeLinksTableOrderingComposer
+    extends Composer<_$AppDatabase, $UnitGradeLinksTable> {
+  $$UnitGradeLinksTableOrderingComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  ColumnOrderings<String> get unitContentId => $composableBuilder(
+    column: $table.unitContentId,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get gradeId => $composableBuilder(
+    column: $table.gradeId,
+    builder: (column) => ColumnOrderings(column),
+  );
+}
+
+class $$UnitGradeLinksTableAnnotationComposer
+    extends Composer<_$AppDatabase, $UnitGradeLinksTable> {
+  $$UnitGradeLinksTableAnnotationComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  GeneratedColumn<String> get unitContentId => $composableBuilder(
+    column: $table.unitContentId,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<String> get gradeId =>
+      $composableBuilder(column: $table.gradeId, builder: (column) => column);
+}
+
+class $$UnitGradeLinksTableTableManager
+    extends
+        RootTableManager<
+          _$AppDatabase,
+          $UnitGradeLinksTable,
+          UnitGradeLink,
+          $$UnitGradeLinksTableFilterComposer,
+          $$UnitGradeLinksTableOrderingComposer,
+          $$UnitGradeLinksTableAnnotationComposer,
+          $$UnitGradeLinksTableCreateCompanionBuilder,
+          $$UnitGradeLinksTableUpdateCompanionBuilder,
+          (
+            UnitGradeLink,
+            BaseReferences<_$AppDatabase, $UnitGradeLinksTable, UnitGradeLink>,
+          ),
+          UnitGradeLink,
+          PrefetchHooks Function()
+        > {
+  $$UnitGradeLinksTableTableManager(
+    _$AppDatabase db,
+    $UnitGradeLinksTable table,
+  ) : super(
+        TableManagerState(
+          db: db,
+          table: table,
+          createFilteringComposer: () =>
+              $$UnitGradeLinksTableFilterComposer($db: db, $table: table),
+          createOrderingComposer: () =>
+              $$UnitGradeLinksTableOrderingComposer($db: db, $table: table),
+          createComputedFieldComposer: () =>
+              $$UnitGradeLinksTableAnnotationComposer($db: db, $table: table),
+          updateCompanionCallback:
+              ({
+                Value<String> unitContentId = const Value.absent(),
+                Value<String> gradeId = const Value.absent(),
+                Value<int> rowid = const Value.absent(),
+              }) => UnitGradeLinksCompanion(
+                unitContentId: unitContentId,
+                gradeId: gradeId,
+                rowid: rowid,
+              ),
+          createCompanionCallback:
+              ({
+                required String unitContentId,
+                required String gradeId,
+                Value<int> rowid = const Value.absent(),
+              }) => UnitGradeLinksCompanion.insert(
+                unitContentId: unitContentId,
+                gradeId: gradeId,
+                rowid: rowid,
+              ),
+          withReferenceMapper: (p0) => p0
+              .map((e) => (e.readTable(table), BaseReferences(db, table, e)))
+              .toList(),
+          prefetchHooksCallback: null,
+        ),
+      );
+}
+
+typedef $$UnitGradeLinksTableProcessedTableManager =
+    ProcessedTableManager<
+      _$AppDatabase,
+      $UnitGradeLinksTable,
+      UnitGradeLink,
+      $$UnitGradeLinksTableFilterComposer,
+      $$UnitGradeLinksTableOrderingComposer,
+      $$UnitGradeLinksTableAnnotationComposer,
+      $$UnitGradeLinksTableCreateCompanionBuilder,
+      $$UnitGradeLinksTableUpdateCompanionBuilder,
+      (
+        UnitGradeLink,
+        BaseReferences<_$AppDatabase, $UnitGradeLinksTable, UnitGradeLink>,
+      ),
+      UnitGradeLink,
+      PrefetchHooks Function()
+    >;
 
 class $AppDatabaseManager {
   final _$AppDatabase _db;
@@ -2659,4 +3399,8 @@ class $AppDatabaseManager {
         _db,
         _db.pendingNoteAttachments,
       );
+  $$UnitNoteLinksTableTableManager get unitNoteLinks =>
+      $$UnitNoteLinksTableTableManager(_db, _db.unitNoteLinks);
+  $$UnitGradeLinksTableTableManager get unitGradeLinks =>
+      $$UnitGradeLinksTableTableManager(_db, _db.unitGradeLinks);
 }

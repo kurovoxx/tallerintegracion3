@@ -76,6 +76,54 @@ void main() {
     ]);
   });
 
+  test(
+    'asociar apuntes a unidad respeta dueño y promoción de id local',
+    () async {
+      final db = AppDatabase.forTesting(NativeDatabase.memory());
+      addTearDown(db.close);
+      final repo = LocalNotesRepository(db);
+
+      await repo.upsertNote(_note('temp-note', 'user-a'));
+      await repo.upsertNote(_note('other-owner-note', 'user-b'));
+      await repo.linkNoteToUnit(unitContentId: 'unit-1', noteId: 'temp-note');
+      await repo.linkNoteToUnit(
+        unitContentId: 'unit-1',
+        noteId: 'other-owner-note',
+      );
+      await repo.linkNoteToUnit(unitContentId: 'unit-1', noteId: 'temp-note');
+
+      expect(
+        (await repo.getNotesForUnit(
+          'unit-1',
+          ownerId: 'user-a',
+        )).map((note) => note.id),
+        ['temp-note'],
+      );
+      expect(
+        (await repo.getNotesForUnit(
+          'unit-1',
+          ownerId: 'user-b',
+        )).map((note) => note.id),
+        ['other-owner-note'],
+      );
+
+      await repo.promoteTempNote('temp-note', 'remote-note');
+      expect(
+        (await repo.getNotesForUnit(
+          'unit-1',
+          ownerId: 'user-a',
+        )).map((note) => note.id),
+        ['remote-note'],
+      );
+      await repo.unlinkNoteFromUnit(
+        unitContentId: 'unit-1',
+        noteId: 'remote-note',
+      );
+      expect(await repo.getNotesForUnit('unit-1', ownerId: 'user-a'), isEmpty);
+      expect(await repo.getNoteById('remote-note'), isNotNull);
+    },
+  );
+
   test('persistencia: cerrar y reabrir mantiene notas de A', () async {
     final dir = await Directory.systemTemp.createTemp('iso_restart');
     addTearDown(() async {
