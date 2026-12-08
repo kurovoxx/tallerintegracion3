@@ -84,7 +84,7 @@ func TestAccountDeletionCleanup_FalloAlBorrarHistorialQuedaPendiente(t *testing.
 	}
 }
 
-// Sin migración 008 (sin historial configurado) la limpieza sigue igual.
+// Sin migración 009 (sin historial configurado) la limpieza sigue igual.
 func TestAccountDeletionCleanup_SinHistorialConfigurado(t *testing.T) {
 	svc, _, _, _, _, _, _, _ := newTestService()
 	svc.SetAccountDeletionRepository(&accountDeletionStoreFake{})

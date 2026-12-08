@@ -5,9 +5,9 @@
 --   2. Columna ai_messages.attachments: estados de los adjuntos usados por
 --      cada respuesta del tutor (solo metadatos, nunca contenido ni base64).
 --
--- Numeración: Development ya tiene 008_public_note_snapshots.sql; al integrar,
--- la migración del historial del tutor (hoy 008_ai_tutor_conversations.sql)
--- pasa a 009 y esta queda en 010. No reutiliza ningún número.
+-- Numeración: Development ya tiene 008_public_note_snapshots.sql; el historial
+-- del tutor es 009_ai_tutor_conversations.sql y esta es la 010. No reutiliza
+-- ningún número.
 --
 -- Apply to an existing database initialized with docker/postgres/init.sql.
 -- Keep this migration aligned with the NOTES SERVICE section of that file.
@@ -28,8 +28,7 @@ CREATE TABLE IF NOT EXISTS notes.ai_attachment_consents (
     updated_at timestamptz NOT NULL DEFAULT now()
 );
 
--- Requiere la migración del historial del tutor (008_ai_tutor_conversations,
--- que pasará a 009 al integrar Development).
+-- Requiere la migración del historial del tutor (009_ai_tutor_conversations).
 ALTER TABLE notes.ai_messages
     ADD COLUMN IF NOT EXISTS attachments jsonb
     CHECK (attachments IS NULL OR jsonb_typeof(attachments) = 'array');

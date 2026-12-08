@@ -85,11 +85,11 @@ const (
 	ErrAIProvider       = "ai_provider_error" // 502
 	ErrAIOverloaded     = "ai_overloaded"     // 503: Gemini con alta demanda
 
-	// Historial persistente del tutor (migración notes 008).
+	// Historial persistente del tutor (migración notes 009).
 	ErrConversationNotFound = "conversation_not_found" // 404
 	ErrConversationBusy     = "conversation_busy"      // 409: pregunta anterior en curso
 	ErrInvalidRequestID     = "invalid_request_id"     // 400
-	ErrAIHistoryUnavailable = "ai_history_unavailable" // 503: migración 008 pendiente
+	ErrAIHistoryUnavailable = "ai_history_unavailable" // 503: migración 009 pendiente
 	ErrAIHistorySaveFailed  = "ai_history_save_failed" // 500
 )
 

@@ -12,7 +12,7 @@ import (
 	"github.com/kurovoxx/tallerintegracion3/back/notes/internal/model"
 )
 
-// Historial persistente del tutor de IA (5_4_3; migración notes 008).
+// Historial persistente del tutor de IA (5_4_3; migración notes 009).
 
 var (
 	// ErrTutorConversationGone: la conversación ya no existe, no es del
@@ -26,11 +26,11 @@ var (
 )
 
 var tutorConversationSchema = []schemaRequirement{
-	relationRequirement("notes.ai_conversations", "back/notes/db/migrations/008_ai_tutor_conversations.sql"),
-	relationRequirement("notes.ai_messages", "back/notes/db/migrations/008_ai_tutor_conversations.sql"),
+	relationRequirement("notes.ai_conversations", "back/notes/db/migrations/009_ai_tutor_conversations.sql"),
+	relationRequirement("notes.ai_messages", "back/notes/db/migrations/009_ai_tutor_conversations.sql"),
 }
 
-// VerifyTutorConversationSchema comprueba que la migración 008 esté aplicada.
+// VerifyTutorConversationSchema comprueba que la migración 009 esté aplicada.
 // Sin ella el historial del tutor queda desactivado (503), sin afectar al
 // resto de Notes.
 func VerifyTutorConversationSchema(ctx context.Context, q SchemaQuerier) error {

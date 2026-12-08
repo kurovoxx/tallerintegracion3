@@ -784,7 +784,7 @@ func TestTutor_SinServicioDeIAOSinHistorial(t *testing.T) {
 		"listar": req(e2, http.MethodGet, owner, "/notes/"+id2+"/ai/conversations", ""),
 	} {
 		if w.Code != http.StatusServiceUnavailable || tutorCode(w) != "ai_history_unavailable" {
-			t.Errorf("sin migración 008 (%s): %d %s", name, w.Code, w.Body.String())
+			t.Errorf("sin migración 009 (%s): %d %s", name, w.Code, w.Body.String())
 		}
 	}
 	if e2.ai.count() != 0 {

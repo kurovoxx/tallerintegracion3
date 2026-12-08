@@ -33,4 +33,4 @@ Recupera una conversación del tutor y una **página** de sus mensajes en orden 
 | 404 | `not_found` | Apunte inexistente o sin acceso vigente |
 | 404 | `conversation_not_found` | Conversación inexistente, ajena, de otro apunte o id mal formado (indistinguibles) |
 | 410 | `note_deleted` | Apunte eliminado |
-| 503 | `ai_history_unavailable` | Migración 008 no aplicada |
+| 503 | `ai_history_unavailable` | Migración notes 009 no aplicada |

@@ -66,7 +66,7 @@ func TestTutorConversationRepository_Postgres(t *testing.T) {
 	pool := tutorTestPool(t)
 	ctx := context.Background()
 	if err := VerifyTutorConversationSchema(ctx, pool); err != nil {
-		t.Fatalf("migración 008: %v", err)
+		t.Fatalf("migración 009: %v", err)
 	}
 	repo := NewTutorConversationRepository(pool)
 	user, other := uuid.NewString(), uuid.NewString()

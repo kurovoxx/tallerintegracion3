@@ -2,7 +2,7 @@ package model
 
 import "time"
 
-// Historial persistente del tutor de IA (5_4_3; migración notes 008).
+// Historial persistente del tutor de IA (5_4_3; migración notes 009).
 
 // Roles de un mensaje del tutor.
 const (

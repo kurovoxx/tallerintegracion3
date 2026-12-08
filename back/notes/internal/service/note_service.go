@@ -605,7 +605,7 @@ type NoteService struct {
 	shared          SharedStore
 	accountDeletion AccountDeletionStore
 	// tutorHistory: historial del tutor de IA (5_4_3); se borra al eliminar
-	// la cuenta. nil = migración 008 no aplicada (nada que borrar).
+	// la cuenta. nil = migración 009 no aplicada (nada que borrar).
 	tutorHistory TutorConversationStore
 	// tutorConsent: consentimiento de adjuntos del tutor (migración 010); se
 	// borra al eliminar la cuenta. nil = migración no aplicada.

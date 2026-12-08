@@ -25,7 +25,7 @@ Flujo: **Flutter → Notes → AI (`POST /ai/note-tutor`, interno) → Gemini**.
 - `conversation_id`: opcional. Ausente → se **crea una conversación nueva** con este primer intercambio (título = la pregunta, ≤ 60 caracteres). Presente → debe ser del usuario y de **este** apunte (si no, 404 `conversation_not_found`).
 - `history`: **deprecado e ignorado** (compatibilidad con clientes anteriores). El contexto que recibe la IA son los **últimos 10 intercambios guardados** de esa conversación (mensajes acotados a 2000/8000 caracteres); el historial completo se conserva.
 
-**Historial persistente (migración notes 008):** pregunta y respuesta se guardan juntas en `notes.ai_messages` y **solo si la IA respondió** (un 503, timeout o corte no deja nada a medias ni crea conversaciones vacías). La llamada a la IA y el guardado no se cancelan si el cliente se desconecta: la respuesta queda en el historial. Una pregunta a la vez por conversación.
+**Historial persistente (migración notes 009):** pregunta y respuesta se guardan juntas en `notes.ai_messages` y **solo si la IA respondió** (un 503, timeout o corte no deja nada a medias ni crea conversaciones vacías). La llamada a la IA y el guardado no se cancelan si el cliente se desconecta: la respuesta queda en el historial. Una pregunta a la vez por conversación.
 
 ## Res
 
@@ -67,7 +67,7 @@ Flujo: **Flutter → Notes → AI (`POST /ai/note-tutor`, interno) → Gemini**.
 | 404 | `conversation_not_found` | Conversación inexistente, ajena, de otro apunte, id mal formado o borrada mientras se respondía | No |
 | 409 | `conversation_busy` | Ya hay una pregunta en curso en esa conversación (en cualquier réplica: turno en Postgres, `busy_until`/`busy_token`, 90 s) | No |
 | 409 | `conflict` | Misma `X-Idempotency-Key` con otra pregunta u otra conversación | No |
-| 503 | `ai_history_unavailable` | Migración notes 008 no aplicada | No |
+| 503 | `ai_history_unavailable` | Migración notes 009 no aplicada | No |
 | 500 | `ai_history_save_failed` | La IA respondió pero el intercambio no se pudo guardar (no queda nada a medias) | Sí |
 | 404 | `not_found` | Apunte inexistente, privado sin acceso o id no UUID (idéntico a `GET /notes/{id}`) | No |
 | 404 | `note_unavailable` | El archivo no se puede leer en Drive | No |
@@ -94,7 +94,7 @@ Los mensajes nunca incluyen detalles internos, claves ni trazas.
 | `AI_NOTE_TUTOR_MAX_CONTEXT_CHARS` | `40000` | Caracteres del apunte enviados a la IA. |
 | `INTERNAL_API_KEY` | — | Se envía como `X-Internal-Key` a la IA. |
 
-Persistencia en `notes.ai_conversations` / `notes.ai_messages` (migración `back/notes/db/migrations/008_ai_tutor_conversations.sql`); no usa las tablas `ai.conversations`/`ai.messages` del esquema `ai`. Historial: [GET](../Get/GET-notes-id-ai-conversations.md), [GET una](../Get/GET-notes-id-ai-conversations-conversationId.md), [POST](POST-notes-id-ai-conversations.md), [DELETE](../Delete/DELETE-notes-id-ai-conversations-conversationId.md).
+Persistencia en `notes.ai_conversations` / `notes.ai_messages` (migración `back/notes/db/migrations/009_ai_tutor_conversations.sql`); no usa las tablas `ai.conversations`/`ai.messages` del esquema `ai`. Historial: [GET](../Get/GET-notes-id-ai-conversations.md), [GET una](../Get/GET-notes-id-ai-conversations-conversationId.md), [POST](POST-notes-id-ai-conversations.md), [DELETE](../Delete/DELETE-notes-id-ai-conversations-conversationId.md).
 
 Ver también: [POST /ai/note-tutor](../../AI/Post/POST-ai-note-tutor.md).
 

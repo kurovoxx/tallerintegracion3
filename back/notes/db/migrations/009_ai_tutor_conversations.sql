@@ -1,4 +1,4 @@
--- 008: historial persistente del tutor de IA sobre apuntes (5_4_3).
+-- 009: historial persistente del tutor de IA sobre apuntes (5_4_3).
 --
 -- Cada conversación pertenece a UN usuario y a UN apunte; un usuario puede
 -- tener varias conversaciones por apunte. Los mensajes se conservan de forma

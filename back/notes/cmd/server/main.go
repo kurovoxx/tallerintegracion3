@@ -185,7 +185,7 @@ func runServer(pool *pgxpool.Pool, driveClient drive.Client, cfg *config.Config)
 		svc.SetDriveLocationStore(locationStore)
 	}
 	if err := repository.VerifyTutorConversationSchema(context.Background(), pool); err != nil {
-		log.Printf("notes: historial del tutor IA desactivado (aplicar migración 008): %v", err)
+		log.Printf("notes: historial del tutor IA desactivado (aplicar migración 009): %v", err)
 	} else {
 		tutorConversationStore = service.NewPGTutorConversationStore(pool)
 		log.Print("notes: historial del tutor IA activado (notes.ai_conversations)")
@@ -313,7 +313,7 @@ func newHTTPRouter(svc *service.NoteService, cfg *config.Config, authMw *middlew
 		protected.GET("/notes/ai/attachment-consent", tutor.GetConsent)
 		protected.PUT("/notes/ai/attachment-consent", tutor.GrantConsent)
 		protected.DELETE("/notes/ai/attachment-consent", tutor.RevokeConsent)
-		// Historial persistente del tutor (migración notes 008).
+		// Historial persistente del tutor (migración notes 009).
 		protected.GET("/notes/:id/ai/conversations", tutor.ListConversations)
 		protected.POST("/notes/:id/ai/conversations", tutor.CreateConversation)
 		protected.GET("/notes/:id/ai/conversations/:conversationId", tutor.GetConversation)
@@ -385,7 +385,7 @@ func newNoteTutorService(svc *service.NoteService, cfg *config.Config) *service.
 }
 
 // tutorConversationStore: historial persistente del tutor. Lo fija runServer
-// solo si la migración notes 008 está aplicada; sin él, el tutor responde
+// solo si la migración notes 009 está aplicada; sin él, el tutor responde
 // 503 ai_history_unavailable sin afectar al resto de Notes.
 var tutorConversationStore service.TutorConversationStore
 

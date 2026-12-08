@@ -30,5 +30,5 @@ Historial del tutor de IA del **usuario autenticado** en **un** apunte (5_4_3), 
 | 400 | `bad_request` | `cursor` mal formado o `limit` no entero positivo |
 | 404 | `not_found` | Apunte inexistente o sin acceso (zero-knowledge) |
 | 410 | `note_deleted` | Apunte eliminado |
-| 503 | `ai_history_unavailable` | Migración notes 008 no aplicada |
+| 503 | `ai_history_unavailable` | Migración notes 009 no aplicada |
 | 500 | `internal_error` | Fallo de Postgres |

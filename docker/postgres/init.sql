@@ -670,7 +670,7 @@ CREATE UNIQUE INDEX idx_drive_file_locations_entity_current
     ON notes.drive_file_locations (entity_type, entity_id)
     WHERE is_current = true;
 
--- Historial persistente del tutor de IA (5_4_3; migración notes 008).
+-- Historial persistente del tutor de IA (5_4_3; migración notes 009).
 CREATE TABLE notes.ai_conversations (
     id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
     user_id uuid NOT NULL,
