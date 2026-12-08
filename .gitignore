@@ -19,3 +19,6 @@ backups/
 
 # Maqueta temporal de la Propuesta 3 UCT (no forma parte del build)
 maqueta_propuesta3_uct.html
+
+# Estado local de Wrangler (Cloudflare)
+.wrangler/

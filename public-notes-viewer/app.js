@@ -124,28 +124,46 @@
       setError("Este enlace no es válido.");
       return;
     }
-    const base = String(window.PUBLIC_NOTES_API_BASE || "").replace(/\/+$/, "");
-    if (!base) {
+    const configured = Array.isArray(window.PUBLIC_NOTES_API_BASES)
+      ? window.PUBLIC_NOTES_API_BASES
+      : [window.PUBLIC_NOTES_API_BASE];
+    const bases = configured
+      .map(function (value) {
+        return String(value || "").replace(/\/+$/, "");
+      })
+      .filter(function (value) {
+        return value;
+      });
+    if (bases.length === 0) {
       setError("El visor no tiene configurado el servicio de apuntes.");
       return;
     }
-    try {
-      const response = await fetch(
-        base + "/public/notes/" + encodeURIComponent(token),
-        { headers: { Accept: "application/json" } },
-      );
-      if (response.status === 404) {
-        setError("El enlace no existe o fue eliminado.");
+    let lastError = null;
+    for (const base of bases) {
+      try {
+        const response = await fetch(
+          base + "/public/notes/" + encodeURIComponent(token),
+          {
+            headers: { Accept: "application/json" },
+            signal: AbortSignal.timeout(12000),
+          },
+        );
+        if (response.status === 404) {
+          setError("El enlace no existe o fue eliminado.");
+          return;
+        }
+        if (!response.ok) {
+          throw new Error("HTTP " + response.status);
+        }
+        const snapshot = await response.json();
+        renderNote(snapshot);
         return;
+      } catch (error) {
+        lastError = error;
       }
-      if (!response.ok) {
-        throw new Error("HTTP " + response.status);
-      }
-      const snapshot = await response.json();
-      renderNote(snapshot);
-    } catch (error) {
-      setError("No pudimos cargar el apunte. Inténtalo más tarde.");
     }
+    setError("No pudimos cargar el apunte. Inténtalo más tarde.");
+    console.error("No se pudo cargar el snapshot público", lastError);
   }
 
   load();
