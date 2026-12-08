@@ -28,7 +28,7 @@ func (r *PublicSnapshotRepository) Create(ctx context.Context, snap *model.Publi
 		INSERT INTO notes.public_note_snapshots
 			(token, note_id, author_id, title, content, attachments, created_at)
 		VALUES ($1, $2::uuid, $3::uuid, $4, $5, $6::jsonb, $7)`,
-		snap.Token, snap.NoteID, snap.AuthorID, snap.Title, snap.Content, attachments, snap.CreatedAt,
+		snap.Token, snap.NoteID, snap.AuthorID, snap.Title, snap.Content, string(attachments), snap.CreatedAt,
 	)
 	if err != nil {
 		return fmt.Errorf("create public snapshot: %w", err)
