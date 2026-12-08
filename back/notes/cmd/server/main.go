@@ -269,12 +269,10 @@ func newHTTPRouter(svc *service.NoteService, cfg *config.Config, authMw *middlew
 		c.JSON(http.StatusOK, gin.H{"storage_mode": cfg.StorageMode})
 	})
 
-	// Enlaces públicos: fuera de auth, CORS abierto y solo GET/OPTIONS.
+	// Enlaces públicos: fuera de auth y solo GET/OPTIONS. El CORS lo agrega
+	// el gateway del front para evitar cabeceras duplicadas.
 	r.GET("/public/notes/:token", h.GetPublicSnapshot)
 	r.OPTIONS("/public/notes/:token", func(c *gin.Context) {
-		c.Header("Access-Control-Allow-Origin", "*")
-		c.Header("Access-Control-Allow-Methods", "GET, OPTIONS")
-		c.Header("Access-Control-Allow-Headers", "Accept, Content-Type")
 		c.Status(http.StatusNoContent)
 	})
 

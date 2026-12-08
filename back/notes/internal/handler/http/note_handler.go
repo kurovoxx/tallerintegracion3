@@ -989,13 +989,10 @@ func (h *NoteHandler) CreatePublicShareLink(c *gin.Context) {
 }
 
 // GET /public/notes/{token}
-// Sirve el snapshot congelado sin autenticación. CORS abierto: el visor vive
-// en otro origen (Cloudflare Pages) y el contenido ya es público.
+// Sirve el snapshot congelado sin autenticación. El gateway del front agrega
+// CORS para que el visor de Cloudflare Pages pueda consumirlo desde otro origen.
 func (h *NoteHandler) GetPublicSnapshot(c *gin.Context) {
 	defer traceNotesOperation(c, "/public/notes/:token")()
-	c.Header("Access-Control-Allow-Origin", "*")
-	c.Header("Access-Control-Allow-Methods", "GET, OPTIONS")
-	c.Header("Access-Control-Allow-Headers", "Accept, Content-Type")
 	c.Header("Cache-Control", "public, max-age=300")
 	snapshot, err := h.svc.GetPublicSnapshot(c.Request.Context(), c.Param("token"))
 	if err != nil {
