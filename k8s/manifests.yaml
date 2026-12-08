@@ -89,6 +89,8 @@ spec:
             - {name: SOCIAL_GRPC_ADDR, value: "social:9083"}
             - {name: SOCIAL_TIMEOUT, value: "5s"}
             - {name: IDENTITY_GRPC_ADDR, value: "auth:9080"}
+            # Tutor de IA sobre apuntes (5_4_3): Service interno "ai" de este namespace.
+            - {name: AI_SERVICE_URL, value: "http://ai:8084"}
             - {name: PUBLIC_NOTES_VIEWER_URL, value: "https://tallerintegracion3.pages.dev"}
           readinessProbe:
             httpGet:

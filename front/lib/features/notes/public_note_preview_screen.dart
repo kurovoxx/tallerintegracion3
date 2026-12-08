@@ -4,6 +4,7 @@ import 'package:http/http.dart' as http;
 import '../../core/services/session_manager.dart';
 import '../../core/theme/app_theme.dart';
 import '../../core/widgets/neobrutalism.dart';
+import '../ai_assistant/note_tutor_screen.dart';
 import 'all_notes_screen.dart' show showNoteResourceViewer;
 import 'note_content_view.dart';
 import 'note_copy_runner.dart';
@@ -301,6 +302,20 @@ class _PublicNotePreviewScreenState extends State<PublicNotePreviewScreen> {
                 );
                 widget.onInteractionsChanged?.call(s);
               },
+            ),
+            // Tutor de IA (5_4_3): mismo punto de entrada que el visor de
+            // «Mis apuntes». Aquí se muestra la versión del servidor, la
+            // misma que usará la IA.
+            NeobrutalistButton(
+              key: const Key('note-ask-ai'),
+              label: 'Preguntar a la IA',
+              icon: Icons.school_rounded,
+              variant: NeobrutalistButtonVariant.info,
+              onPressed: () => openNoteTutor(
+                context,
+                noteId: note.id,
+                noteTitle: note.title,
+              ),
             ),
             if (!note.isOwn)
               NeobrutalistButton(

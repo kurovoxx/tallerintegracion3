@@ -25,6 +25,7 @@ import '../../core/theme/app_theme.dart';
 import '../../core/common_widgets.dart';
 import '../../core/widgets/neobrutalism.dart';
 import '../academic/academic_mappers.dart';
+import '../ai_assistant/note_tutor_screen.dart';
 import 'attachment_bytes_opener.dart';
 import 'attachment_content.dart';
 import 'attachment_resources.dart';
@@ -4636,23 +4637,31 @@ class _ActionButton extends StatelessWidget {
   final Color? activeColor;
   final Color? activeForeground;
   final VoidCallback onTap;
+
+  /// Acción no disponible por ahora: se pinta atenuada (sin sombra) pero el
+  /// toque sigue llegando a [onTap] para explicar el motivo.
+  final bool dimmed;
   const _ActionButton({
+    super.key,
     required this.icon,
     required this.label,
     this.isActive = false,
     this.activeColor,
     this.activeForeground,
+    this.dimmed = false,
     required this.onTap,
   });
 
   @override
   Widget build(BuildContext context) {
-    final background = isActive
-        ? (activeColor ?? AppColors.accentYellow)
-        : AppColors.surface;
-    final foreground = isActive
-        ? (activeForeground ?? AppColors.text)
-        : AppColors.text;
+    final background = dimmed
+        ? AppColors.surfaceLow
+        : (isActive
+              ? (activeColor ?? AppColors.accentYellow)
+              : AppColors.surface);
+    final foreground = dimmed
+        ? AppColors.muted
+        : (isActive ? (activeForeground ?? AppColors.text) : AppColors.text);
     return MouseRegion(
       cursor: SystemMouseCursors.click,
       child: InkWell(
@@ -4664,7 +4673,7 @@ class _ActionButton extends StatelessWidget {
             color: background,
             border: Border.all(color: AppColors.outline, width: 1.5),
             borderRadius: BorderRadius.circular(AppDimens.radiusChip),
-            boxShadow: AppShadows.badge,
+            boxShadow: dimmed ? const <BoxShadow>[] : AppShadows.badge,
           ),
           child: Row(
             mainAxisSize: MainAxisSize.min,
@@ -5196,6 +5205,43 @@ class _NoteDetailSheetState extends State<_NoteDetailSheet> {
       res.code,
       fallback: 'No se pudo guardar la copia. Inténtalo más tarde.',
     );
+  }
+
+  /// Cambios locales pendientes según lo conocido al abrir el detalle
+  /// (id local sin sincronizar, insignia LOCAL o `needsSync`).
+  bool get _tutorSyncPending =>
+      !_isRemoteNote(widget.note.id) ||
+      widget.isLocalOnly ||
+      widget.note.needsSync ||
+      _hasPendingLocalCopy;
+
+  /// Abre el tutor de IA. Antes vuelve a leer la nota en Drift: `needsSync`
+  /// es la señal fiable de cambios locales sin subir. Si los hay, no se abre
+  /// (la IA usaría una versión desactualizada) y se avisa.
+  Future<void> _openTutor() async {
+    var pending = _tutorSyncPending;
+    if (_isRemoteNote(widget.note.id) && widget.refreshNote != null) {
+      final current = await widget.refreshNote!(widget.note.id);
+      if (!mounted) return;
+      if (current != null) pending = current.needsSync;
+    }
+    if (pending) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          key: const Key('note-ask-ai-sync-first'),
+          backgroundColor: AppColors.border,
+          content: Text(
+            kNoteTutorSyncFirstMessage,
+            style: TextStyle(
+              color: AppColors.surface,
+              fontWeight: FontWeight.w800,
+            ),
+          ),
+        ),
+      );
+      return;
+    }
+    await openNoteTutor(context, noteId: widget.note.id, noteTitle: _title);
   }
 
   Future<void> _confirmClone() async {
@@ -5998,6 +6044,16 @@ class _NoteDetailSheetState extends State<_NoteDetailSheet> {
             label: 'Compartir',
             onTap: widget.onShare,
           ),
+          // Tutor de IA (5_4_3): responde con la versión guardada en Drive.
+          // Con cambios locales sin sincronizar se muestra atenuado y avisa.
+          if (!_editing)
+            _ActionButton(
+              key: const Key('note-ask-ai'),
+              icon: Icons.school_rounded,
+              label: 'Preguntar a la IA',
+              dimmed: _tutorSyncPending,
+              onTap: _openTutor,
+            ),
           if (!_canManageNoteLocally) ...[
             _ActionButton(
               icon: Icons.copy_rounded,

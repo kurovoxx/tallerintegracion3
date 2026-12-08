@@ -63,12 +63,36 @@ const (
 	ErrFileTooLarge      = "file_too_large"
 	ErrInvalidAccessMode = "invalid_access_mode"
 	ErrRateLimited       = "rate_limited"
+	// Tutor multimodal (adjuntos del apunte).
+	ErrAttachmentConsentRequired = "attachment_consent_required"
+	ErrAttachmentClarification   = "attachment_clarification_required"
+	ErrAttachmentsUnavailable    = "ai_attachments_unavailable"
+	ErrConsentVersionOutdated    = "consent_version_outdated"
+	ErrInvalidAttachment         = "invalid_attachment"
 	// ErrUnsupportedMediaType: el contenido real del archivo no pertenece a la
 	// whitelist estricta de adjuntos (image/jpeg, image/png, application/pdf).
 	ErrUnsupportedMediaType = "unsupported_media_type"
 	// ErrServiceUnavailable: una dependencia servicio-a-servicio (Identity) no
 	// respondió; el cliente puede reintentar más tarde.
 	ErrServiceUnavailable = "service_unavailable"
+
+	// Tutor de IA sobre apuntes (5_4_3). El estado HTTP lo fija el propio
+	// error del tutor (service.TutorError).
+	ErrQuestionRequired = "question_required" // 400
+	ErrQuestionTooLong  = "question_too_long" // 400
+	ErrInvalidHistory   = "invalid_history"   // 400
+	ErrNoteEmpty        = "note_empty"        // 422
+	ErrAIUnavailable    = "ai_unavailable"    // 503
+	ErrAITimeout        = "ai_timeout"        // 504
+	ErrAIProvider       = "ai_provider_error" // 502
+	ErrAIOverloaded     = "ai_overloaded"     // 503: Gemini con alta demanda
+
+	// Historial persistente del tutor (migración notes 009).
+	ErrConversationNotFound = "conversation_not_found" // 404
+	ErrConversationBusy     = "conversation_busy"      // 409: pregunta anterior en curso
+	ErrInvalidRequestID     = "invalid_request_id"     // 400
+	ErrAIHistoryUnavailable = "ai_history_unavailable" // 503: migración 009 pendiente
+	ErrAIHistorySaveFailed  = "ai_history_save_failed" // 500
 )
 
 func MessageForCode(code string) string {

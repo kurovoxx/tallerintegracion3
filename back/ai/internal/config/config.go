@@ -4,6 +4,9 @@ import (
 	"log"
 	"os"
 	"path/filepath"
+	"strconv"
+	"strings"
+	"time"
 
 	"github.com/joho/godotenv"
 )
@@ -31,6 +34,56 @@ type Config struct {
 	// conversaciones/resultados en Postgres. Sin ella, funciona en modo
 	// solo-memoria (scaffold).
 	DatabaseURL string
+
+	// Tutor de IA sobre apuntes (5_4_3). Todos configurables por entorno.
+	// NoteTutorRateLimit: preguntas por usuario por hora (cupo propio, aislado
+	// del de PDF→Markdown y del de /ai/generate).
+	NoteTutorRateLimit int
+	// NoteTutorMaxContextChars: máximo de caracteres del apunte enviados al modelo.
+	NoteTutorMaxContextChars int
+	// NoteTutorMaxOutputTokens: tope de tokens de la respuesta.
+	NoteTutorMaxOutputTokens int
+	// NoteTutorTimeout: tiempo máximo de cada intento contra Gemini.
+	NoteTutorTimeout time.Duration
+	// NoteTutorTotalTimeout: presupuesto total de la operación (todos los
+	// intentos y la espera entre ellos). Debe quedar bajo el timeout de Notes.
+	NoteTutorTotalTimeout time.Duration
+	// NoteTutorThinkingLevel: thinkingConfig.thinkingLevel enviado a Gemini:
+	// minimal | low | medium | high | default (no se envía). Vacío = low.
+	NoteTutorThinkingLevel string
+	// Adjuntos del tutor multimodal (límites internos de Sigma Academy; Gemini
+	// admite hasta 100 MB por petición y 50 MB / 1 000 páginas por PDF).
+	NoteTutorMaxAttachments          int
+	NoteTutorMaxAttachmentBytes      int
+	NoteTutorMaxTotalAttachmentBytes int
+	NoteTutorMaxPDFPages             int
+	// NoteTutorMaxMediaTokens: presupuesto estimado de tokens de los
+	// adjuntos por pregunta (~560 por página de PDF, 258 por bloque de imagen).
+	NoteTutorMaxMediaTokens int
+	// NoteTutorMaxGeminiRequestBytes: tamaño máximo de la petición a Gemini.
+	NoteTutorMaxGeminiRequestBytes int
+}
+
+// envInt lee un entero positivo del entorno; si falta o es inválido, usa def.
+func envInt(name string, def int) int {
+	if v := strings.TrimSpace(os.Getenv(name)); v != "" {
+		if n, err := strconv.Atoi(v); err == nil && n > 0 {
+			return n
+		}
+		log.Printf("config: %s inválido, usando %d", name, def)
+	}
+	return def
+}
+
+// envDuration lee una duración positiva (formato Go, p. ej. "30s").
+func envDuration(name string, def time.Duration) time.Duration {
+	if v := strings.TrimSpace(os.Getenv(name)); v != "" {
+		if d, err := time.ParseDuration(v); err == nil && d > 0 {
+			return d
+		}
+		log.Printf("config: %s inválido, usando %s", name, def)
+	}
+	return def
 }
 
 // Load lee .env (si existe) y el entorno, aplicando defaults.
@@ -53,15 +106,41 @@ func Load() *Config {
 	_ = godotenv.Load()
 
 	cfg := &Config{
-		Port:               os.Getenv("PORT"),
-		AIPort:             os.Getenv("AI_PORT"),
-		GeminiAPIKey:       os.Getenv("GEMINI_API_KEY"),
-		GeminiModel:        os.Getenv("GEMINI_MODEL"),
+		Port:                os.Getenv("PORT"),
+		AIPort:              os.Getenv("AI_PORT"),
+		GeminiAPIKey:        os.Getenv("GEMINI_API_KEY"),
+		GeminiModel:         os.Getenv("GEMINI_MODEL"),
 		GeminiMaxFileSizeMB: 10,
-		GeminiRateLimit:    5,
-		JWTSecret:          os.Getenv("JWT_SECRET"),
-		InternalAPIKey:     os.Getenv("INTERNAL_API_KEY"),
-		DatabaseURL:        os.Getenv("DATABASE_URL"),
+		GeminiRateLimit:     5,
+		JWTSecret:           os.Getenv("JWT_SECRET"),
+		InternalAPIKey:      os.Getenv("INTERNAL_API_KEY"),
+		DatabaseURL:         os.Getenv("DATABASE_URL"),
+
+		NoteTutorRateLimit:       envInt("AI_NOTE_TUTOR_RATE_LIMIT", 20),
+		NoteTutorMaxContextChars: envInt("AI_NOTE_TUTOR_MAX_CONTEXT_CHARS", 40000),
+		NoteTutorMaxOutputTokens: envInt("AI_NOTE_TUTOR_MAX_OUTPUT_TOKENS", 2048),
+		NoteTutorTimeout:         envDuration("AI_NOTE_TUTOR_TIMEOUT", 35*time.Second),
+		NoteTutorTotalTimeout:    envDuration("AI_NOTE_TUTOR_TOTAL_TIMEOUT", 41*time.Second),
+		NoteTutorThinkingLevel:   strings.ToLower(strings.TrimSpace(os.Getenv("AI_NOTE_TUTOR_THINKING_LEVEL"))),
+
+		NoteTutorMaxAttachments:          envInt("AI_NOTE_TUTOR_MAX_ATTACHMENTS", 10),
+		NoteTutorMaxAttachmentBytes:      envInt("AI_NOTE_TUTOR_MAX_ATTACHMENT_MB", 10) << 20,
+		NoteTutorMaxTotalAttachmentBytes: envInt("AI_NOTE_TUTOR_MAX_TOTAL_ATTACHMENT_MB", 10) << 20,
+		NoteTutorMaxPDFPages:             envInt("AI_NOTE_TUTOR_MAX_PDF_PAGES", 100),
+		NoteTutorMaxMediaTokens:          envInt("AI_NOTE_TUTOR_MAX_MEDIA_TOKENS", 80000),
+		NoteTutorMaxGeminiRequestBytes:   envInt("AI_NOTE_TUTOR_MAX_GEMINI_REQUEST_MB", 20) << 20,
+	}
+	switch cfg.NoteTutorThinkingLevel {
+	case "":
+		cfg.NoteTutorThinkingLevel = "low"
+	case "minimal", "low", "medium", "high", "default":
+	default:
+		log.Printf("config: AI_NOTE_TUTOR_THINKING_LEVEL inválido, usando low (admitidos: minimal, low, medium, high, default)")
+		cfg.NoteTutorThinkingLevel = "low"
+	}
+	if cfg.NoteTutorTimeout > cfg.NoteTutorTotalTimeout {
+		log.Printf("config: AI_NOTE_TUTOR_TIMEOUT mayor que AI_NOTE_TUTOR_TOTAL_TIMEOUT; se limita al total")
+		cfg.NoteTutorTimeout = cfg.NoteTutorTotalTimeout
 	}
 	if cfg.Port == "" {
 		cfg.Port = cfg.AIPort

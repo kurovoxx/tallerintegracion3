@@ -604,9 +604,15 @@ type NoteService struct {
 	likes           LikeStore
 	shared          SharedStore
 	accountDeletion AccountDeletionStore
-	drive           drive.Client
-	social          SocialResolver
-	members         GroupMemberDirectory
+	// tutorHistory: historial del tutor de IA (5_4_3); se borra al eliminar
+	// la cuenta. nil = migración 009 no aplicada (nada que borrar).
+	tutorHistory TutorConversationStore
+	// tutorConsent: consentimiento de adjuntos del tutor (migración 010); se
+	// borra al eliminar la cuenta. nil = migración no aplicada.
+	tutorConsent TutorConsentStore
+	drive        drive.Client
+	social       SocialResolver
+	members      GroupMemberDirectory
 	// publicProfiles resuelve public_id (H-05). Independiente de Drive.
 	publicProfiles PublicProfileResolver
 	// authorPublicIDs resuelve UUID de autor -> código público para mostrarlo
