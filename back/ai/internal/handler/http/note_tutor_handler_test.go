@@ -63,7 +63,9 @@ func tutorRouter(svc service.AIService, limit int) (*gin.Engine, *service.RateLi
 	g := r.Group("/ai")
 	g.Use(auth.RequireAuth())
 	g.POST("/pdf-to-markdown", NewPDFHandler(svc, auth, pdfLimiter).ConvertPDFToMarkdown)
-	g.POST("/note-tutor", NewNoteTutorHandler(svc, tutorLimiter, service.DefaultNoteTutorLimits(), testInternalKey).Ask)
+	h := NewNoteTutorHandler(svc, tutorLimiter, service.DefaultNoteTutorLimits(), testInternalKey)
+	g.POST("/note-tutor", h.Ask)
+	g.GET("/note-tutor/quota", h.Quota)
 	return r, tutorLimiter, pdfLimiter
 }
 
@@ -202,6 +204,8 @@ func TestNoteTutor_TraduccionDeErrores(t *testing.T) {
 		{fmt.Errorf("%w: x", service.ErrTutorTimeout), http.StatusGatewayTimeout, "ai_timeout"},
 		{fmt.Errorf("%w: Gemini 503", service.ErrTutorUnavailable), http.StatusServiceUnavailable, "ai_unavailable"},
 		{fmt.Errorf("%w: bloqueada", service.ErrTutorProvider), http.StatusBadGateway, "ai_provider_error"},
+		{fmt.Errorf("%w: Gemini 503", service.ErrTutorOverloaded), http.StatusServiceUnavailable, "ai_overloaded"},
+		{service.ErrTutorCanceled, http.StatusServiceUnavailable, "ai_canceled"},
 	}
 	for _, tc := range cases {
 		ai := &fakeAI{err: tc.err}
@@ -227,5 +231,96 @@ func TestNoteTutor_HistorialYRecorteLleganNormalizados(t *testing.T) {
 	}
 	if !ai.last.ContextTruncated || ai.last.ContextChars > 40000 || ai.last.HistoryTurns() != 1 {
 		t.Fatalf("preparación inesperada: truncado=%v chars=%d turnos=%d", ai.last.ContextTruncated, ai.last.ContextChars, ai.last.HistoryTurns())
+	}
+}
+
+func quota(r *gin.Engine, tok, key string) *httptest.ResponseRecorder {
+	req := httptest.NewRequest(http.MethodGet, "/ai/note-tutor/quota", nil)
+	if tok != "" {
+		req.Header.Set("Authorization", "Bearer "+tok)
+	}
+	if key != "" {
+		req.Header.Set("X-Internal-Key", key)
+	}
+	w := httptest.NewRecorder()
+	r.ServeHTTP(w, req)
+	return w
+}
+
+func decodeQuota(t *testing.T, w *httptest.ResponseRecorder) model.NoteTutorQuota {
+	t.Helper()
+	if w.Code != http.StatusOK {
+		t.Fatalf("cuota: %d %s", w.Code, w.Body.String())
+	}
+	var q model.NoteTutorQuota
+	if err := json.Unmarshal(w.Body.Bytes(), &q); err != nil {
+		t.Fatal(err)
+	}
+	return q
+}
+
+// GET /ai/note-tutor/quota: estado real del limitador del usuario del JWT,
+// sin consumir cupo, con la misma autorización que el tutor.
+func TestNoteTutorQuota_EstadoRealSinConsumir(t *testing.T) {
+	ai := &fakeAI{}
+	r, _, _ := tutorRouter(ai, 3)
+	a, b := token(t, "usuario-a"), token(t, "usuario-b")
+
+	if w := quota(r, "", testInternalKey); w.Code != http.StatusUnauthorized {
+		t.Fatalf("sin JWT: %d", w.Code)
+	}
+	if w := quota(r, a, ""); w.Code != http.StatusForbidden {
+		t.Fatalf("sin clave interna: %d", w.Code)
+	}
+	if w := quota(r, a, "otra"); w.Code != http.StatusForbidden {
+		t.Fatalf("clave interna errónea: %d", w.Code)
+	}
+
+	q := decodeQuota(t, quota(r, a, testInternalKey))
+	if q.Limit != 3 || q.Remaining != 3 || q.RetryAfterSeconds != 0 || q.NextSlotSeconds != 0 || q.WindowSeconds != 3600 {
+		t.Fatalf("cuota inicial: %+v", q)
+	}
+	// Consultar muchas veces no consume.
+	for i := 0; i < 10; i++ {
+		quota(r, a, testInternalKey)
+	}
+	if q := decodeQuota(t, quota(r, a, testInternalKey)); q.Remaining != 3 {
+		t.Fatalf("consultar la cuota no debe consumir cupo: %+v", q)
+	}
+
+	w := ask(r, a, testInternalKey, validBody())
+	var resp model.NoteTutorResponse
+	_ = json.Unmarshal(w.Body.Bytes(), &resp)
+	if resp.Remaining != 2 || resp.Limit != 3 {
+		t.Fatalf("la respuesta de ask debe traer remaining y limit: %+v", resp)
+	}
+	q = decodeQuota(t, quota(r, a, testInternalKey))
+	if q.Remaining != 2 || q.NextSlotSeconds < 3590 || q.NextSlotSeconds > 3600 || q.RetryAfterSeconds != 0 {
+		t.Fatalf("tras una pregunta: %+v", q)
+	}
+	// Aislamiento: B no ve ni comparte la cuota de A.
+	if qb := decodeQuota(t, quota(r, b, testInternalKey)); qb.Remaining != 3 || qb.NextSlotSeconds != 0 {
+		t.Fatalf("la cuota es por usuario: %+v", qb)
+	}
+	// Un parámetro con otro usuario no cambia la identidad (sale del JWT).
+	req := httptest.NewRequest(http.MethodGet, "/ai/note-tutor/quota?user_id=usuario-b", nil)
+	req.Header.Set("Authorization", "Bearer "+a)
+	req.Header.Set("X-Internal-Key", testInternalKey)
+	w = httptest.NewRecorder()
+	r.ServeHTTP(w, req)
+	if q := decodeQuota(t, w); q.Remaining != 2 {
+		t.Fatalf("la identidad sale del JWT: %+v", q)
+	}
+
+	// Agotada: remaining 0 y cuándo podrá volver a preguntar.
+	ask(r, a, testInternalKey, validBody())
+	ask(r, a, testInternalKey, validBody())
+	q = decodeQuota(t, quota(r, a, testInternalKey))
+	if q.Remaining != 0 || q.RetryAfterSeconds < 3590 || q.RetryAfterSeconds > 3600 {
+		t.Fatalf("cuota agotada: %+v", q)
+	}
+	w = ask(r, a, testInternalKey, validBody())
+	if w.Code != http.StatusTooManyRequests || !strings.Contains(w.Body.String(), `"limit":3`) {
+		t.Fatalf("429 con limit: %d %s", w.Code, w.Body.String())
 	}
 }
