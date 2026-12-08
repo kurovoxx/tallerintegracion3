@@ -29,6 +29,18 @@ func relationRequirement(name, migration string) schemaRequirement {
 	}
 }
 
+// columnRequirement exige una columna concreta (migraciones que añaden
+// columnas a tablas existentes).
+func columnRequirement(schema, table, column, migration string) schemaRequirement {
+	return schemaRequirement{
+		object:    schema + "." + table + "." + column,
+		migration: migration,
+		query: `SELECT EXISTS (SELECT 1 FROM information_schema.columns
+			WHERE table_schema = $1 AND table_name = $2 AND column_name = $3)`,
+		args: []any{schema, table, column},
+	}
+}
+
 var accountDeletionSchema = []schemaRequirement{
 	relationRequirement("notes.account_deletion_users", "back/notes/db/migrations/003_account_deletion.sql"),
 	relationRequirement("notes.account_deletion_group_notes", "back/notes/db/migrations/003_account_deletion.sql"),

@@ -670,6 +670,63 @@ CREATE UNIQUE INDEX idx_drive_file_locations_entity_current
     ON notes.drive_file_locations (entity_type, entity_id)
     WHERE is_current = true;
 
+-- Historial persistente del tutor de IA (5_4_3; migración notes 008).
+CREATE TABLE notes.ai_conversations (
+    id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+    user_id uuid NOT NULL,
+    note_id uuid NOT NULL REFERENCES notes.notes(id) ON DELETE CASCADE,
+    title varchar(120) NOT NULL CHECK (char_length(btrim(title)) > 0),
+    -- Clave de idempotencia de la primera pregunta (conversación creada con
+    -- ella): evita duplicar la conversación ante reintentos entre réplicas.
+    origin_request_id varchar(128),
+    -- Turno en curso (lease entre réplicas): una pregunta a la vez por
+    -- conversación; caduca solo si una réplica muere a mitad de turno.
+    busy_until timestamptz,
+    busy_token varchar(64),
+    created_at timestamptz NOT NULL DEFAULT now(),
+    updated_at timestamptz NOT NULL DEFAULT now()
+);
+
+CREATE INDEX idx_ai_conversations_user_note_activity
+    ON notes.ai_conversations (user_id, note_id, updated_at DESC, id DESC);
+
+CREATE UNIQUE INDEX ux_ai_conversations_origin_request
+    ON notes.ai_conversations (user_id, note_id, origin_request_id)
+    WHERE origin_request_id IS NOT NULL;
+
+CREATE TABLE notes.ai_messages (
+    id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+    conversation_id uuid NOT NULL REFERENCES notes.ai_conversations(id) ON DELETE CASCADE,
+    seq bigint GENERATED ALWAYS AS IDENTITY,
+    role varchar(20) NOT NULL CHECK (role IN ('user', 'assistant')),
+    content text NOT NULL CHECK (char_length(content) > 0),
+    request_id varchar(128),
+    created_at timestamptz NOT NULL DEFAULT now(),
+    -- Estados de los adjuntos usados por una respuesta del tutor (solo
+    -- metadatos: etiqueta, nombre, tipo, estado, motivo; nunca contenido).
+    -- Migración notes 010.
+    attachments jsonb CHECK (attachments IS NULL OR jsonb_typeof(attachments) = 'array')
+);
+
+CREATE INDEX idx_ai_messages_conversation_seq
+    ON notes.ai_messages (conversation_id, seq);
+
+CREATE UNIQUE INDEX ux_ai_messages_conversation_request_role
+    ON notes.ai_messages (conversation_id, request_id, role)
+    WHERE request_id IS NOT NULL;
+
+-- Consentimiento para enviar a Google Gemini los adjuntos que lee el Tutor IA
+-- (exclusivo del tutor; migración notes 010). Vigente si
+-- revoked_at IS NULL y la versión coincide con la del aviso actual. Se borra
+-- al eliminar la cuenta.
+CREATE TABLE notes.ai_attachment_consents (
+    user_id uuid PRIMARY KEY,
+    consent_version varchar(32) NOT NULL CHECK (char_length(consent_version) > 0),
+    granted_at timestamptz NOT NULL DEFAULT now(),
+    revoked_at timestamptz,
+    updated_at timestamptz NOT NULL DEFAULT now()
+);
+
 
 -- =====================================================
 -- SOCIAL / GROUPS SERVICE
