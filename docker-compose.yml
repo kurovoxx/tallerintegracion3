@@ -178,6 +178,11 @@ services:
       # Tutor de apuntes (5_4_3): cupo propio por usuario y límites.
       AI_NOTE_TUTOR_RATE_LIMIT: ${AI_NOTE_TUTOR_RATE_LIMIT:-20}
       AI_NOTE_TUTOR_MAX_CONTEXT_CHARS: ${AI_NOTE_TUTOR_MAX_CONTEXT_CHARS:-40000}
+      # Timeout por intento, presupuesto total (< AI_TUTOR_TIMEOUT de Notes,
+      # 42 s) y nivel de pensamiento: minimal | low | medium | high | default.
+      AI_NOTE_TUTOR_TIMEOUT: ${AI_NOTE_TUTOR_TIMEOUT:-35s}
+      AI_NOTE_TUTOR_TOTAL_TIMEOUT: ${AI_NOTE_TUTOR_TOTAL_TIMEOUT:-41s}
+      AI_NOTE_TUTOR_THINKING_LEVEL: ${AI_NOTE_TUTOR_THINKING_LEVEL:-low}
       DATABASE_URL: ${DOCKER_DATABASE_URL:-postgresql://postgres:esomeprazol2002@postgres:5432/postgres?sslmode=disable}
     depends_on:
       postgres:
