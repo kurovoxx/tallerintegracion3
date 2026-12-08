@@ -89,6 +89,7 @@ spec:
             - {name: SOCIAL_GRPC_ADDR, value: "social:9083"}
             - {name: SOCIAL_TIMEOUT, value: "5s"}
             - {name: IDENTITY_GRPC_ADDR, value: "auth:9080"}
+            - {name: PUBLIC_NOTES_VIEWER_URL, value: "https://tallerintegracion3.pages.dev"}
           readinessProbe:
             httpGet:
               path: /health
