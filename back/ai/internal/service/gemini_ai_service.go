@@ -133,6 +133,11 @@ type GeminiAIService struct {
 	// baseURL de la API de Gemini; vacío = producción. Solo lo cambian las
 	// pruebas (servidor falso) del tutor.
 	baseURL string
+	// Espera antes del reintento tras un 503 y tiempo mínimo útil restante
+	// para reintentar (tutor). Cero = valores por defecto; solo las pruebas
+	// los cambian.
+	retryBackoff   time.Duration
+	minRetryWindow time.Duration
 }
 
 func NewGeminiAIService(cfg *config.Config) *GeminiAIService {

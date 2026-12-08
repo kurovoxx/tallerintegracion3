@@ -41,9 +41,17 @@ func main() {
 	// del de PDF→Markdown y del rateTracker interno de Generate.
 	tutorLimits := service.DefaultNoteTutorLimits()
 	tutorLimits.MaxContextChars = cfg.NoteTutorMaxContextChars
+	tutorLimits.MaxAttachments = cfg.NoteTutorMaxAttachments
+	tutorLimits.MaxAttachmentBytes = cfg.NoteTutorMaxAttachmentBytes
+	tutorLimits.MaxTotalAttachmentBytes = cfg.NoteTutorMaxTotalAttachmentBytes
+	tutorLimits.MaxPDFPages = cfg.NoteTutorMaxPDFPages
+	tutorLimits.MaxMediaTokens = cfg.NoteTutorMaxMediaTokens
+	tutorLimits.MaxGeminiRequestBytes = cfg.NoteTutorMaxGeminiRequestBytes
+	log.Printf("tutor: adjuntos máx=%d, %d MB c/u, %d MB en total, %d páginas por PDF, ~%d tokens multimodales; pregunta con adjuntos = 2 unidades de cuota",
+		tutorLimits.MaxAttachments, tutorLimits.MaxAttachmentBytes>>20, tutorLimits.MaxTotalAttachmentBytes>>20, tutorLimits.MaxPDFPages, tutorLimits.MaxMediaTokens)
 	tutorLimiter := service.NewRateLimiter(cfg.NoteTutorRateLimit)
-	log.Printf("tutor: límite=%d/h por usuario, contexto=%d caracteres, salida=%d tokens, timeout=%s",
-		cfg.NoteTutorRateLimit, cfg.NoteTutorMaxContextChars, cfg.NoteTutorMaxOutputTokens, cfg.NoteTutorTimeout)
+	log.Printf("tutor: límite=%d/h por usuario, contexto=%d caracteres, salida=%d tokens, timeout_intento=%s, presupuesto_total=%s, pensamiento=%s",
+		cfg.NoteTutorRateLimit, cfg.NoteTutorMaxContextChars, cfg.NoteTutorMaxOutputTokens, cfg.NoteTutorTimeout, cfg.NoteTutorTotalTimeout, cfg.NoteTutorThinkingLevel)
 
 	r := gin.Default()
 
@@ -64,7 +72,10 @@ func main() {
 		ai.POST("/generate", httpHandler.NewAIHandler(aiSvc).Generate)
 		ai.POST("/pdf-to-markdown", httpHandler.NewPDFHandler(aiSvc, authMw, rateLimiter).ConvertPDFToMarkdown)
 		// Interno (Notes → AI): JWT del usuario + X-Internal-Key.
-		ai.POST("/note-tutor", httpHandler.NewNoteTutorHandler(aiSvc, tutorLimiter, tutorLimits, cfg.InternalAPIKey).Ask)
+		tutorHandler := httpHandler.NewNoteTutorHandler(aiSvc, tutorLimiter, tutorLimits, cfg.InternalAPIKey)
+		ai.POST("/note-tutor", tutorHandler.Ask)
+		// Cuota del tutor del usuario del JWT (solo lectura, no consume cupo).
+		ai.GET("/note-tutor/quota", tutorHandler.Quota)
 	}
 
 	addr := ":" + cfg.Port

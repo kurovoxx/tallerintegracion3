@@ -18,6 +18,9 @@ const (
 type NoteTutorTurn struct {
 	Role    string `json:"role"`
 	Content string `json:"content"`
+	// UsedAttachments (solo respuestas del tutor): archivos que esa
+	// respuesta leyó en su turno. Su contenido NO se reenvía.
+	UsedAttachments []string `json:"used_attachments,omitempty"`
 }
 
 // NoteTutorRequest es el cuerpo de POST /ai/note-tutor.
@@ -34,6 +37,29 @@ type NoteTutorRequest struct {
 	ContentTotalChars int             `json:"content_total_chars"`
 	History           []NoteTutorTurn `json:"history"`
 	Question          string          `json:"question"`
+	// Attachments: PDF e imágenes del apunte que la pregunta necesita. Notes
+	// los descargó de Drive, validó el acceso y el consentimiento del
+	// usuario; Data viaja en base64. AI los vuelve a validar.
+	Attachments []NoteTutorAttachment `json:"attachments,omitempty"`
+	// AttachmentManifest: adjuntos del apunte que NO se envían y por qué.
+	AttachmentManifest []NoteTutorManifestEntry `json:"attachment_manifest,omitempty"`
+}
+
+// NoteTutorAttachment es un adjunto que se envía al modelo.
+type NoteTutorAttachment struct {
+	Label    string `json:"label"`
+	Name     string `json:"name"`
+	MimeType string `json:"mime_type"`
+	Pages    int    `json:"pages,omitempty"`
+	Data     []byte `json:"data"`
+}
+
+// NoteTutorManifestEntry describe un adjunto no enviado.
+type NoteTutorManifestEntry struct {
+	Label    string `json:"label"`
+	Name     string `json:"name"`
+	MimeType string `json:"mime_type"`
+	Status   string `json:"status"`
 }
 
 // NoteTutorResponse es la respuesta de POST /ai/note-tutor.
@@ -50,4 +76,20 @@ type NoteTutorResponse struct {
 	AnswerTruncated bool `json:"answer_truncated"`
 	// Remaining: preguntas que le quedan al usuario en la ventana de 1 hora.
 	Remaining int `json:"remaining"`
+	// Limit: preguntas por hora por usuario (para mostrar «19 / 20»).
+	Limit int `json:"limit"`
+	// QuotaCost: unidades consumidas por esta pregunta (1, o 2 si incluyó
+	// adjuntos).
+	QuotaCost int `json:"quota_cost"`
+	// AttachmentsSent: adjuntos que recibió el modelo.
+	AttachmentsSent int `json:"attachments_sent"`
+}
+
+// NoteTutorQuota: cuota del tutor del usuario del JWT (GET /ai/note-tutor/quota).
+type NoteTutorQuota struct {
+	Limit             int `json:"limit"`
+	Remaining         int `json:"remaining"`
+	RetryAfterSeconds int `json:"retry_after_seconds"`
+	NextSlotSeconds   int `json:"next_slot_seconds"`
+	WindowSeconds     int `json:"window_seconds"`
 }
