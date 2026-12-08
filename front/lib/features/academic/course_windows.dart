@@ -24,10 +24,12 @@ class UnitsWindow extends StatelessWidget {
     super.key,
     required this.subjectId,
     required this.subjectName,
+    this.subjectCode = '',
   });
 
   final String subjectId;
   final String subjectName;
+  final String subjectCode;
 
   @override
   Widget build(BuildContext context) {
@@ -37,7 +39,11 @@ class UnitsWindow extends StatelessWidget {
       body: SafeArea(
         child: SingleChildScrollView(
           padding: const EdgeInsets.all(16),
-          child: ContentsTab(subjectId: subjectId),
+          child: ContentsTab(
+            subjectId: subjectId,
+            subjectCode: subjectCode,
+            subjectName: subjectName,
+          ),
         ),
       ),
     );
