@@ -135,6 +135,8 @@ void main() {
     expect(find.text('Materiales y Apuntes'), findsNothing);
     expect(find.text('Evaluaciones y Notas'), findsNothing);
 
+    await tester.ensureVisible(find.text('VER UNIDADES'));
+    await tester.pumpAndSettle();
     await tester.tap(find.text('VER UNIDADES'));
     for (var i = 0; i < 6; i++) {
       await tester.pump(const Duration(milliseconds: 300));

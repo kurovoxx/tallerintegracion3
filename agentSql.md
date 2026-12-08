@@ -432,7 +432,7 @@ CREATE TABLE social.sprint_sheet_tasks (
     title varchar(300) NOT NULL,
     priority varchar(10) NOT NULL DEFAULT 'media' CHECK (priority IN ('alta', 'media', 'baja')),
     status varchar(20) NOT NULL DEFAULT 'sin_empezar'
-        CHECK (status IN ('sin_empezar', 'en_proceso', 'listo')),
+        CHECK (status IN ('sin_empezar', 'pendiente', 'en_proceso', 'listo')),
     estimated_hours decimal(5,2) NOT NULL DEFAULT 0,
     created_at timestamptz NOT NULL DEFAULT now(),
     updated_at timestamptz NOT NULL DEFAULT now()

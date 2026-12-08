@@ -16,7 +16,7 @@ import (
 
 var (
 	ErrInvalidPriority       = errors.New("invalid priority: must be alta, media or baja")
-	ErrInvalidSprintStatus   = errors.New("invalid status: must be sin_empezar, en_proceso or listo")
+	ErrInvalidSprintStatus   = errors.New("invalid status: must be sin_empezar, pendiente, en_proceso or listo")
 	ErrSprintTaskNotFound    = errors.New("sprint task not found")
 	ErrSheetNotFound         = errors.New("sheet not found in group")
 	ErrLastSheet             = errors.New("no puedes eliminar el único sprint del grupo")
@@ -34,6 +34,7 @@ var validPriorities = map[string]struct{}{
 
 var validSprintStatuses = map[string]struct{}{
 	"sin_empezar": {},
+	"pendiente":   {},
 	"en_proceso":  {},
 	"listo":       {},
 }

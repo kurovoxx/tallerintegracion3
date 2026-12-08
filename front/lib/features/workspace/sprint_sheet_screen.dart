@@ -86,6 +86,8 @@ class _Sprint {
   double get totalExceeded => tasks.fold(0.0, (s, t) => s + t.exceeded);
 }
 
+enum _SprintSheetAction { create, edit, delete }
+
 class SprintSheetScreen extends StatefulWidget {
   const SprintSheetScreen({super.key, this.groupId, SocialService? service})
     : _serviceOverride = service;
@@ -434,9 +436,11 @@ class _SprintSheetScreenState extends State<SprintSheetScreen> {
     return t[0].toUpperCase() + t.substring(1).toLowerCase();
   }
 
-  /// Backend (sin_empezar|en_proceso|listo) <-> etiqueta de la tabla.
+  /// Backend (sin_empezar|pendiente|en_proceso|listo) <-> etiqueta de tabla.
   static String _sprintStatusLabel(String backend) {
     switch (backend.trim().toLowerCase()) {
+      case 'pendiente':
+        return 'Pendiente';
       case 'en_proceso':
         return 'En proceso';
       case 'listo':
@@ -448,6 +452,8 @@ class _SprintSheetScreenState extends State<SprintSheetScreen> {
 
   static String _sprintStatusBackend(String label) {
     switch (label.trim().toLowerCase()) {
+      case 'pendiente':
+        return 'pendiente';
       case 'en proceso':
         return 'en_proceso';
       case 'listo':
@@ -1239,7 +1245,7 @@ class _SprintSheetScreenState extends State<SprintSheetScreen> {
   Widget build(BuildContext context) {
     // Todos los grupos muestran la misma carcasa: con datos o vacía con
     // mensaje integrado. Sin cabecera blanca duplicada en modo real:
-    // NUEVA TAREA + RECARGAR viven en el encabezado rico.
+    // Las acciones y el selector viven juntos debajo del encabezado.
     final showRichTable =
         !_isRealGroup || (_isRealGroup && !_loadingReal && _realError == null);
     // Solo estados que necesitan panel: sin grupo, carga o error.
@@ -1348,7 +1354,7 @@ class _SprintSheetScreenState extends State<SprintSheetScreen> {
   }
 
   Widget _buildHeader() {
-    // En modo real el encabezado rico integra el único NUEVA TAREA + Recargar.
+    // En modo real las acciones comparten fila con el selector de sprint.
     if (_isRealGroup) {
       final title = Text(
         'HOJA DE SPRINT',
@@ -1365,28 +1371,10 @@ class _SprintSheetScreenState extends State<SprintSheetScreen> {
         label: 'TODOS PUEDEN MODIFICAR',
         service: widget._serviceOverride,
       );
-      final createTask = NeobrutalistButton(
-        label: _creatingReal ? 'Creando...' : 'Nueva tarea',
-        icon: Icons.add_rounded,
-        variant: NeobrutalistButtonVariant.accent,
-        onPressed: _creatingReal ? null : () => _createRealTask(),
-      );
-      final reload = NeobrutalistButton(
-        label: 'Recargar',
-        icon: Icons.refresh_rounded,
-        variant: NeobrutalistButtonVariant.secondary,
-        onPressed: _loadingReal ? null : _loadReal,
-      );
       if (context.isCompact) {
         return Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            title,
-            const SizedBox(height: 8),
-            permissionSwitch,
-            const SizedBox(height: 8),
-            Wrap(spacing: 8, runSpacing: 8, children: [createTask, reload]),
-          ],
+          children: [title, const SizedBox(height: 8), permissionSwitch],
         );
       }
       return Row(
@@ -1394,10 +1382,6 @@ class _SprintSheetScreenState extends State<SprintSheetScreen> {
           Expanded(child: title),
           // Solo admins: habilita a todos los miembros a modificar el sprint.
           Flexible(child: permissionSwitch),
-          const SizedBox(width: 8),
-          createTask,
-          const SizedBox(width: 8),
-          reload,
         ],
       );
     }
@@ -1555,113 +1539,196 @@ class _SprintSheetScreenState extends State<SprintSheetScreen> {
     );
     final currentCard = sheets.isEmpty
         ? emptyCard
-        : PopupMenuButton<int>(
-            key: const ValueKey('real-sprint-selector'),
-            initialValue: _realSheetIndex,
-            tooltip: 'Seleccionar sprint',
-            onSelected: (index) => setState(() => _realSheetIndex = index),
-            itemBuilder: (context) => [
-              for (var index = 0; index < sheets.length; index++)
-                PopupMenuItem<int>(
-                  value: index,
-                  child: Text(
-                    sheets[index].name.toUpperCase(),
-                    style: TextStyle(
-                      fontWeight: FontWeight.w900,
-                      color: AppColors.text,
-                    ),
-                  ),
-                ),
-            ],
-            child: Container(
-              padding: const EdgeInsets.symmetric(vertical: 10, horizontal: 12),
-              decoration: BoxDecoration(
-                color: AppColors.accentYellow,
-                border: Border.all(color: AppColors.outline, width: 2),
-                borderRadius: BorderRadius.circular(AppDimens.radius),
-                boxShadow: AppShadows.button,
-              ),
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                crossAxisAlignment: CrossAxisAlignment.center,
-                children: [
-                  Text(
-                    'SPRINT ${_realSheetIndex + 1} DE ${sheets.length}',
-                    style: TextStyle(
-                      fontWeight: FontWeight.w900,
-                      fontSize: 11,
-                      color: AppColors.text,
-                      letterSpacing: 0.6,
-                    ),
-                  ),
-                  const SizedBox(height: 4),
-                  Row(
-                    mainAxisAlignment: MainAxisAlignment.center,
-                    children: [
-                      Flexible(
-                        child: Text(
-                          sheets[_realSheetIndex].name.toUpperCase(),
-                          style: TextStyle(
-                            fontWeight: FontWeight.w900,
-                            fontSize: 12,
-                            color: AppColors.text,
-                          ),
-                          textAlign: TextAlign.center,
-                          overflow: TextOverflow.ellipsis,
-                        ),
+        : Align(
+            widthFactor: 1,
+            heightFactor: 1,
+            child: PopupMenuButton<int>(
+              key: const ValueKey('real-sprint-selector'),
+              initialValue: _realSheetIndex,
+              tooltip: 'Seleccionar sprint',
+              onSelected: (index) => setState(() => _realSheetIndex = index),
+              itemBuilder: (context) => [
+                for (var index = 0; index < sheets.length; index++)
+                  PopupMenuItem<int>(
+                    value: index,
+                    child: Text(
+                      sheets[index].name.toUpperCase(),
+                      style: TextStyle(
+                        fontWeight: FontWeight.w900,
+                        color: AppColors.text,
                       ),
-                      const SizedBox(width: 4),
-                      const Icon(Icons.arrow_drop_down_rounded, size: 18),
-                    ],
+                    ),
                   ),
-                  const SizedBox(height: 2),
-                  Text(
-                    '${_fmtDateLabel(sheets[_realSheetIndex].periodStart)} → ${_fmtDateLabel(sheets[_realSheetIndex].periodEnd)}',
-                    style: TextStyle(fontSize: 9, color: AppColors.muted),
-                    textAlign: TextAlign.center,
-                  ),
-                ],
+              ],
+              child: Container(
+                padding: const EdgeInsets.symmetric(vertical: 6, horizontal: 8),
+                decoration: BoxDecoration(
+                  color: AppColors.accentYellow,
+                  border: Border.all(color: AppColors.outline, width: 2),
+                  borderRadius: BorderRadius.circular(AppDimens.radius),
+                  boxShadow: AppShadows.button,
+                ),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.center,
+                  children: [
+                    Text(
+                      'SPRINT ${_realSheetIndex + 1}/${sheets.length}',
+                      style: TextStyle(
+                        fontWeight: FontWeight.w900,
+                        fontSize: 10,
+                        color: AppColors.text,
+                        letterSpacing: 0.6,
+                      ),
+                    ),
+                    const SizedBox(height: 2),
+                    Row(
+                      mainAxisAlignment: MainAxisAlignment.center,
+                      children: [
+                        Flexible(
+                          child: Text(
+                            sheets[_realSheetIndex].name.toUpperCase(),
+                            style: TextStyle(
+                              fontWeight: FontWeight.w900,
+                              fontSize: 11,
+                              color: AppColors.text,
+                            ),
+                            textAlign: TextAlign.center,
+                            overflow: TextOverflow.ellipsis,
+                          ),
+                        ),
+                        const SizedBox(width: 4),
+                        const Icon(Icons.arrow_drop_down_rounded, size: 16),
+                      ],
+                    ),
+                    const SizedBox(height: 1),
+                    Text(
+                      '${_fmtDateLabel(sheets[_realSheetIndex].periodStart)} → ${_fmtDateLabel(sheets[_realSheetIndex].periodEnd)}',
+                      style: TextStyle(fontSize: 8, color: AppColors.muted),
+                      textAlign: TextAlign.center,
+                    ),
+                  ],
+                ),
               ),
             ),
           );
-    final previous = NeobrutalistButton(
-      label: '',
-      icon: Icons.chevron_left_rounded,
-      variant: NeobrutalistButtonVariant.secondary,
-      onPressed: _realSheetIndex > 0
-          ? () => setState(() => _realSheetIndex--)
-          : null,
+    final createTask = NeobrutalistIconButton(
+      key: const ValueKey('create-sprint-task'),
+      icon: Icons.add_rounded,
+      tooltip: _creatingReal ? 'Creando tarea...' : 'Nueva tarea',
+      size: 44,
+      variant: NeobrutalistButtonVariant.accent,
+      onPressed: _creatingReal ? null : () => _createRealTask(),
     );
-    final next = NeobrutalistButton(
-      label: '',
-      icon: Icons.chevron_right_rounded,
+    final reload = NeobrutalistButton(
+      label: 'Recargar',
+      icon: Icons.refresh_rounded,
       variant: NeobrutalistButtonVariant.secondary,
-      onPressed: _realSheetIndex < sheets.length - 1
-          ? () => setState(() => _realSheetIndex++)
-          : null,
+      onPressed: _loadingReal ? null : _loadReal,
+    );
+    final manageSprint = PopupMenuButton<_SprintSheetAction>(
+      key: const ValueKey('manage-sprint-actions'),
+      tooltip: 'Gestionar sprint',
+      enabled: !_loadingReal,
+      onSelected: (action) {
+        switch (action) {
+          case _SprintSheetAction.create:
+            _manageSprint();
+            break;
+          case _SprintSheetAction.edit:
+            _manageSprint(edit: true);
+            break;
+          case _SprintSheetAction.delete:
+            final sheet = _activeSheet;
+            if (sheet != null) _deleteRealSheet(sheet);
+            break;
+        }
+      },
+      itemBuilder: (context) => [
+        PopupMenuItem<_SprintSheetAction>(
+          value: _SprintSheetAction.create,
+          child: const ListTile(
+            contentPadding: EdgeInsets.zero,
+            leading: Icon(Icons.add_circle_outline_rounded),
+            title: Text('NUEVO SPRINT'),
+          ),
+        ),
+        if (_activeSheet != null)
+          const PopupMenuItem<_SprintSheetAction>(
+            value: _SprintSheetAction.edit,
+            child: ListTile(
+              contentPadding: EdgeInsets.zero,
+              leading: Icon(Icons.edit_outlined),
+              title: Text('EDITAR SPRINT'),
+            ),
+          ),
+        if (_activeSheet != null && sheets.length > 1)
+          PopupMenuItem<_SprintSheetAction>(
+            value: _SprintSheetAction.delete,
+            child: ListTile(
+              contentPadding: EdgeInsets.zero,
+              leading: Icon(
+                Icons.delete_outline_rounded,
+                color: AppColors.error,
+              ),
+              title: Text(
+                'ELIMINAR SPRINT',
+                style: TextStyle(color: AppColors.error),
+              ),
+            ),
+          ),
+      ],
+      child: MouseRegion(
+        cursor: _loadingReal
+            ? SystemMouseCursors.forbidden
+            : SystemMouseCursors.click,
+        child: Container(
+          padding: const EdgeInsets.symmetric(
+            horizontal: AppDimens.spaceLg,
+            vertical: AppDimens.spaceMd,
+          ),
+          decoration: BoxDecoration(
+            color: AppColors.primary,
+            border: Border.all(
+              color: AppColors.outline,
+              width: AppDimens.borderWidth,
+            ),
+            borderRadius: BorderRadius.circular(AppDimens.radius),
+            boxShadow: _loadingReal ? const <BoxShadow>[] : AppShadows.button,
+          ),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Icon(
+                Icons.settings_outlined,
+                size: 16,
+                color: AppColors.onPrimary,
+              ),
+              const SizedBox(width: AppDimens.spaceSm),
+              Text(
+                'GESTIONAR SPRINT',
+                style: TextStyle(
+                  fontSize: 13,
+                  fontWeight: FontWeight.w900,
+                  letterSpacing: 0.5,
+                  color: AppColors.onPrimary,
+                ),
+              ),
+              const SizedBox(width: AppDimens.spaceSm),
+              Icon(
+                Icons.arrow_drop_down_rounded,
+                size: 16,
+                color: AppColors.onPrimary,
+              ),
+            ],
+          ),
+        ),
+      ),
     );
     final actions = <Widget>[
-      if (_activeSheet != null && sheets.length > 1)
-        NeobrutalistIconButton(
-          key: ValueKey('delete-sheet-${_activeSheet!.id}'),
-          icon: Icons.delete_outline_rounded,
-          tooltip: 'Eliminar ${_activeSheet!.name}',
-          variant: NeobrutalistButtonVariant.danger,
-          onPressed: _loadingReal
-              ? null
-              : () => _deleteRealSheet(_activeSheet!),
-        ),
-      NeobrutalistButton(
-        label: '+ NUEVO SPRINT',
-        icon: Icons.add_circle_outline_rounded,
-        onPressed: _loadingReal ? null : () => _manageSprint(),
-      ),
-      if (_activeSheet != null)
-        NeobrutalistButton(
-          label: 'EDITAR SPRINT',
-          icon: Icons.edit_outlined,
-          onPressed: _loadingReal ? null : () => _manageSprint(edit: true),
-        ),
+      createTask,
+      reload,
+      manageSprint,
       NeobrutalistButton(
         label: 'VER GRÁFICO BURNDOWN',
         icon: Icons.show_chart_rounded,
@@ -1671,49 +1738,19 @@ class _SprintSheetScreenState extends State<SprintSheetScreen> {
     ];
 
     if (context.isCompact) {
-      return Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          if (sheets.isEmpty)
-            emptyCard
-          else
-            Row(
-              children: [
-                previous,
-                const SizedBox(width: 8),
-                Expanded(child: currentCard),
-                const SizedBox(width: 8),
-                next,
-              ],
-            ),
-          const SizedBox(height: 8),
-          Wrap(spacing: 8, runSpacing: 8, children: actions),
-        ],
+      return Wrap(
+        spacing: AppDimens.spaceSm,
+        runSpacing: AppDimens.spaceSm,
+        crossAxisAlignment: WrapCrossAlignment.center,
+        children: [currentCard, ...actions],
       );
     }
 
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        Row(
-          children: [
-            if (sheets.isEmpty)
-              Expanded(child: emptyCard)
-            else ...[
-              previous,
-              const SizedBox(width: 8),
-              Expanded(child: currentCard),
-              const SizedBox(width: 8),
-              next,
-              const SizedBox(width: 8),
-            ],
-            for (final action in actions) ...[
-              action,
-              if (action != actions.last) const SizedBox(width: 8),
-            ],
-          ],
-        ),
-      ],
+    return Wrap(
+      spacing: AppDimens.spaceSm,
+      runSpacing: AppDimens.spaceSm,
+      crossAxisAlignment: WrapCrossAlignment.center,
+      children: [if (sheets.isEmpty) emptyCard else currentCard, ...actions],
     );
   }
 
@@ -2285,7 +2322,12 @@ class _NewTaskDialogState extends State<_NewTaskDialog> {
             const AppFieldLabel('ESTADO'),
             const SizedBox(height: 4),
             _SegmentedPicker(
-              options: const ['Sin empezar', 'En proceso', 'Listo'],
+              options: const [
+                'Sin empezar',
+                'En proceso',
+                'Pendiente',
+                'Listo',
+              ],
               value: _status,
               onChanged: (v) => setState(() => _status = v),
             ),

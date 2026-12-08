@@ -1,0 +1,13 @@
+[Unit]
+Description=Pillan public notes Cloudflare quick tunnel
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+ExecStart=/home/kurovox/orca/workspaces/ti3/Development/scripts/public-notes-tunnel.sh
+Restart=always
+RestartSec=20
+
+[Install]
+WantedBy=default.target

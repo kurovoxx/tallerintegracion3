@@ -7,7 +7,9 @@ import (
 
 	"github.com/gin-gonic/gin"
 	"github.com/kurovoxx/tallerintegracion3/back/notes/internal/config"
+	"github.com/kurovoxx/tallerintegracion3/back/notes/internal/drive"
 	"github.com/kurovoxx/tallerintegracion3/back/notes/internal/middleware"
+	"github.com/kurovoxx/tallerintegracion3/back/notes/internal/service"
 )
 
 // Usa el router productivo: detecta endpoints omitidos del inventario y rutas
@@ -15,7 +17,9 @@ import (
 func TestHTTPRouterContract(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 	auth := middleware.NewAuthMiddleware(&middleware.SimpleHS256Validator{Secret: []byte("router-test")})
-	r := newHTTPRouter(nil, &config.Config{StorageMode: "mock"}, auth)
+	svc := service.NewNoteService(service.NewMemoryNoteStore(), service.NewMemoryAttachmentStore(), service.NewMemorySavedStore(), service.NewMemoryLikeStore(), service.NewMemorySharedStore(), drive.NewMockClient(), service.NewMemorySocialResolver())
+	svc.SetPublicSnapshotStore(service.NewMemoryPublicSnapshotStore())
+	r := newHTTPRouter(svc, &config.Config{StorageMode: "mock"}, auth)
 	expected := map[string]bool{
 		"GET /health": true, "GET /health/drive": true,
 		"POST /notes": false, "GET /notes/me": false, "GET /notes/saved": false, "GET /notes/public": false,
@@ -38,10 +42,12 @@ func TestHTTPRouterContract(t *testing.T) {
 		"DELETE /notes/:id/attachments/:attachmentId":      false,
 		"POST /notes/:id/save":                             false, "POST /notes/:id/copy": false,
 		"POST /notes/:id/like": false, "DELETE /notes/:id/like": false,
-		"POST /notes/:id/share": false, "PATCH /notes/:id": false,
+		"POST /notes/:id/share": false, "POST /notes/:id/share-link": false, "PATCH /notes/:id": false,
 		"DELETE /notes/:id": false, "GET /notes/:id": false,
 		"DELETE /notes/shared/:sharedNoteId": false, "GET /groups/:id/notes": false,
 		"GET /public-users/:public_id/notes": false,
+		"GET /public/notes/:token":           true,
+		"OPTIONS /public/notes/:token":       true,
 	}
 	if len(r.Routes()) != len(expected) {
 		t.Fatalf("rutas=%d, contrato=%d", len(r.Routes()), len(expected))
@@ -53,12 +59,18 @@ func TestHTTPRouterContract(t *testing.T) {
 			t.Fatalf("ruta sin contrato: %s", key)
 		}
 		t.Run(key, func(t *testing.T) {
-			path := strings.NewReplacer(":attachmentId", "33333333-3333-4333-8333-333333333333", ":sharedNoteId", "44444444-4444-4444-8444-444444444444", ":conversationId", "55555555-5555-4555-8555-555555555555", ":id", "11111111-1111-4111-8111-111111111111").Replace(route.Path)
+			path := strings.NewReplacer(":attachmentId", "33333333-3333-4333-8333-333333333333", ":sharedNoteId", "44444444-4444-4444-8444-444444444444", ":conversationId", "55555555-5555-4555-8555-555555555555", ":id", "11111111-1111-4111-8111-111111111111", ":token", strings.Repeat("a", 43)).Replace(route.Path)
 			w := httptest.NewRecorder()
 			r.ServeHTTP(w, httptest.NewRequest(route.Method, path, nil))
 			want := 401
 			if public {
 				want = 200
+			}
+			if route.Path == "/public/notes/:token" {
+				want = 404
+				if route.Method == "OPTIONS" {
+					want = 204
+				}
 			}
 			if w.Code != want {
 				t.Fatalf("status=%d, want=%d body=%s", w.Code, want, w.Body.String())

@@ -4,7 +4,7 @@ Lista tareas de sprint con filtros (microservicio `social`).
 
 ## Req
 - Método: `GET`, ruta: `/groups/:id/sprint-sheet` (protegida con JWT `Bearer`; exige membresía; `back/social/cmd/server/main.go:206`).
-- Path: `id` (uuid del grupo). Query opcional: `?status=sin_empezar|en_proceso|listo&priority=alta|media|baja&sheet_id=<uuid>`.
+- Path: `id` (uuid del grupo). Query opcional: `?status=sin_empezar|pendiente|en_proceso|listo&priority=alta|media|baja&sheet_id=<uuid>`.
 
 ## Res
 - `200`: `{"data":[{"id":"uuid","group_id":"uuid","sheet_id":"uuid","sheet_name":"...","title":"...","assigned_to":"uuid","priority":"...","status":"...","estimated_hours":0,"created_at":"RFC3339","updated_at":"RFC3339"}]}`.

@@ -231,7 +231,7 @@ void main() {
       t,
       () =>
           find.text('SINCRONIZANDO…').evaluate().isEmpty &&
-          find.text('SOLO LOCAL').evaluate().isEmpty,
+          find.text('LOCAL').evaluate().isEmpty,
     );
     // Una sola apertura: el GET usa el UUID real, no el tempId.
     await t.tap(find.text('Sync Uno'));
@@ -350,7 +350,7 @@ void main() {
     await openCreate(t);
     await submitCreate(t, 'Solo Local', 'contenido local');
     await waitFor(t, () => find.text('Solo Local').evaluate().isNotEmpty);
-    await waitFor(t, () => find.text('SOLO LOCAL').evaluate().isNotEmpty);
+    await waitFor(t, () => find.text('LOCAL').evaluate().isNotEmpty);
     // Abre igual (sin espera): copia local usable, se puede editar.
     await t.tap(find.text('Solo Local'));
     await waitFor(t, () => find.text('Editar').evaluate().isNotEmpty);

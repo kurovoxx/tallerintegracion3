@@ -19,8 +19,8 @@ import '../../core/database/local_notes_repository.dart';
 import '../../core/services/ai_service.dart';
 import '../../core/services/api_config.dart';
 import '../../core/services/authed_client.dart';
-import '../../core/services/session_manager.dart';
 import '../../core/services/profile_service.dart';
+import '../../core/services/session_manager.dart';
 import '../../core/theme/app_theme.dart';
 import '../../core/common_widgets.dart';
 import '../../core/widgets/neobrutalism.dart';
@@ -41,6 +41,7 @@ import 'authenticated_attachment_image.dart';
 import 'latex_support.dart';
 import 'note_live_editor.dart';
 import 'note_markdown_body.dart';
+import 'note_share_dialog.dart';
 
 /// Base URL del microservicio de notas. Por defecto apunta a Pillán
 /// (`notesApiBaseUrl`); en el emulador Android reescribe `localhost`/`127.0.0.1`
@@ -500,7 +501,7 @@ class AllNotesScreenState extends State<AllNotesScreen> {
           // Con sesión no se siembran demos nuevas: se intenta backend y,
           // si falla, se muestra vacío/error real (nunca ejemplos).
           await _syncFromBackend();
-          await _syncWithDrive();
+          await _syncWithDrive(auto: true);
         } else {
           final demo = _demoNotes();
           for (final n in demo) {
@@ -517,7 +518,7 @@ class AllNotesScreenState extends State<AllNotesScreen> {
         }
         unawaited(
           _syncFromBackend().then((_) async {
-            await _syncWithDrive();
+            await _syncWithDrive(auto: true);
             await _applySearch(_currentQuery);
           }),
         );
@@ -997,15 +998,29 @@ class AllNotesScreenState extends State<AllNotesScreen> {
   /// locales sin UUID, placeholders de adjuntos, notas en error). Una nota ya
   /// sincronizada sin cambios NO recibe PATCH. Termina con GET /notes/me.
   /// No duplica el pipeline de creación: si hay un Future en curso lo espera.
-  Future<void> _syncWithDrive() async {
+  Future<void> _syncWithDrive({bool auto = false}) async {
     if (AppDatabaseManager.instance.isClosed) return;
-    final future = AppDatabaseManager.instance.guard(_syncWithDriveImpl);
+    final future = AppDatabaseManager.instance.guard(
+      () => _syncWithDriveImpl(auto: auto),
+    );
     DriveSyncSignal.trackPending(_ownerId(), future);
     await future;
   }
 
-  Future<void> _syncWithDriveImpl() async {
+  Future<void> _syncWithDriveImpl({required bool auto}) async {
     if (_isReconciling) return;
+    if (auto) {
+      final profileService = ProfileService();
+      bool driveConnected;
+      try {
+        driveConnected = await profileService.getDriveStatus();
+      } catch (_) {
+        driveConnected = false;
+      } finally {
+        profileService.dispose();
+      }
+      if (!driveConnected) return;
+    }
     final token = SessionManager.token;
     if (token == null || token.isEmpty) {
       _notifySnack(
@@ -1022,16 +1037,6 @@ class AllNotesScreenState extends State<AllNotesScreen> {
       );
       return;
     }
-    final profileService = ProfileService();
-    bool driveConnected;
-    try {
-      driveConnected = await profileService.getDriveStatus();
-    } catch (_) {
-      driveConnected = false;
-    } finally {
-      profileService.dispose();
-    }
-    if (!driveConnected) return;
     setState(() => _isReconciling = true);
     var pushed = 0;
     var refreshed = 0;
@@ -2785,101 +2790,21 @@ class AllNotesScreenState extends State<AllNotesScreen> {
     );
   }
 
-  void _shareNote(LocalNote note) {
-    // ponytail: la app aún no tiene ruta /notes/:id; el link abre el inicio, no la nota.
-    final link = '${Uri.parse(authApiBaseUrl).origin}/notes/${note.id}';
-    showModalBottomSheet(
+  Future<void> _shareNote(LocalNote note) async {
+    if (!_isMine(note)) {
+      _notifySnack('Solo puedes compartir tus propios apuntes.', ok: false);
+      return;
+    }
+    final remoteId = _remoteIdOf(note);
+    if (remoteId == null) {
+      _notifySnack('Sincroniza el apunte antes de compartirlo.', ok: false);
+      return;
+    }
+    await showNoteShareFlow(
       context: context,
-      backgroundColor: Colors.transparent,
-      builder: (_) => Container(
-        decoration: BoxDecoration(
-          color: AppColors.surface,
-          border: Border.all(color: AppColors.outline, width: 2),
-          borderRadius: const BorderRadius.vertical(top: Radius.circular(0)),
-          boxShadow: [AppShadows.hard4],
-        ),
-        padding: const EdgeInsets.all(20),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            Center(
-              child: Container(width: 40, height: 4, color: AppColors.text),
-            ),
-            const SizedBox(height: 16),
-            Text(
-              'COMPARTIR NOTA',
-              style: TextStyle(
-                fontWeight: FontWeight.w900,
-                fontSize: 14,
-                color: AppColors.text,
-              ),
-            ),
-            const SizedBox(height: 12),
-            Container(
-              padding: const EdgeInsets.all(12),
-              decoration: BoxDecoration(
-                color: AppColors.bg,
-                border: Border.all(color: AppColors.outline, width: 2),
-              ),
-              child: Row(
-                children: [
-                  Icon(Icons.link_rounded, size: 18, color: AppColors.text),
-                  const SizedBox(width: 8),
-                  Expanded(
-                    child: Text(
-                      link,
-                      style: TextStyle(
-                        fontWeight: FontWeight.w700,
-                        fontSize: 12,
-                        color: AppColors.text,
-                      ),
-                    ),
-                  ),
-                ],
-              ),
-            ),
-            const SizedBox(height: 16),
-            SizedBox(
-              width: double.infinity,
-              child: ElevatedButton(
-                style: ElevatedButton.styleFrom(
-                  backgroundColor: AppColors.accentYellow,
-                  foregroundColor: AppColors.text,
-                  shape: const RoundedRectangleBorder(
-                    borderRadius: BorderRadius.zero,
-                  ),
-                  side: BorderSide(color: AppColors.outline, width: 2),
-                  padding: const EdgeInsets.symmetric(vertical: 12),
-                ),
-                onPressed: () {
-                  Clipboard.setData(ClipboardData(text: link));
-                  Navigator.pop(context);
-                  ScaffoldMessenger.of(context).showSnackBar(
-                    SnackBar(
-                      content: Text(
-                        'Enlace copiado al portapapeles',
-                        style: TextStyle(
-                          color: AppColors.surface,
-                          fontWeight: FontWeight.w800,
-                        ),
-                      ),
-                      backgroundColor: AppColors.border,
-                      shape: RoundedRectangleBorder(
-                        borderRadius: BorderRadius.zero,
-                      ),
-                    ),
-                  );
-                },
-                child: const Text(
-                  'COPIAR AL PORTAPAPELES',
-                  style: TextStyle(fontWeight: FontWeight.w900, fontSize: 12),
-                ),
-              ),
-            ),
-          ],
-        ),
-      ),
+      noteId: remoteId,
+      noteTitle: note.title,
+      isPublic: note.visibility == 'public',
     );
   }
 

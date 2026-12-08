@@ -373,9 +373,9 @@ void main() {
         const Size(1280, 900),
       );
       expect(find.text('HOJA DE SPRINT'), findsWidgets);
-      expect(find.text('Aún no hay tareas en este sprint.'), findsOneWidget);
-      // Un solo NUEVA TAREA arriba.
-      expect(find.text('NUEVA TAREA'), findsOneWidget);
+      expect(find.text('Aún no hay sprints configurados.'), findsOneWidget);
+      // Un único botón de alta, representado con el icono +.
+      expect(find.byKey(const ValueKey('create-sprint-task')), findsOneWidget);
       expect(find.text('AGREGAR TAREA'), findsNothing);
       expect(tester.takeException(), isNull);
     });
@@ -982,9 +982,9 @@ void main() {
         SprintSheetScreen(groupId: _gid, service: service),
         const Size(1280, 900),
       );
-      expect(find.text('Aún no hay tareas en este sprint.'), findsOneWidget);
+      expect(find.text('Aún no hay sprints configurados.'), findsOneWidget);
       expect(find.text('Sin tareas por ahora.'), findsNothing);
-      expect(find.text('NUEVA TAREA'), findsOneWidget);
+      expect(find.byKey(const ValueKey('create-sprint-task')), findsOneWidget);
       expect(find.text('RECARGAR'), findsOneWidget);
       expect(tester.takeException(), isNull);
     });

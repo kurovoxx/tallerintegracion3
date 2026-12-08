@@ -255,7 +255,7 @@ void main() {
     );
 
     // Un solo punto de alta.
-    expect(find.text('NUEVA TAREA'), findsOneWidget);
+    expect(find.byKey(const ValueKey('create-sprint-task')), findsOneWidget);
     expect(find.text('AGREGAR TAREA'), findsNothing);
     expect(find.text('Agregar tarea'), findsNothing);
     // Tarea real con responsable por nombre y horas usadas.
@@ -308,7 +308,7 @@ void main() {
 
     expect(find.textContaining('Tarea Sprint A'), findsNothing);
     // Grupo vacío: misma carcasa con mensaje integrado.
-    expect(find.text('Aún no hay tareas en este sprint.'), findsOneWidget);
+    expect(find.text('Aún no hay sprints configurados.'), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
 }

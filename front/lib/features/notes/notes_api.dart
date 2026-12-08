@@ -80,6 +80,8 @@ String notesFriendlyMessage(int? status, String? code, {String? fallback}) {
       return 'El contenido del apunte no está disponible en Drive.';
     case 'already_shared':
       return 'Este apunte ya está compartido en este grupo.';
+    case 'note_not_public':
+      return 'Solo los apuntes públicos pueden compartirse por enlace.';
     case 'already_saved':
       return 'Ya tenías este apunte en tus guardados.';
     case 'already_liked':
@@ -217,6 +219,19 @@ class NoteDetail {
     updatedAt: updatedAt,
     attachments: attachments,
   );
+}
+
+/// Enlace público inmutable devuelto al compartir un apunte público.
+class PublicShareLink {
+  const PublicShareLink({
+    required this.token,
+    required this.url,
+    this.createdAt,
+  });
+
+  final String token;
+  final String url;
+  final DateTime? createdAt;
 }
 
 /// Contadores exactos de un apunte y estado del usuario (GET /notes/{id}/stats).
@@ -641,6 +656,45 @@ class NotesApi {
       );
     }
     return id;
+  }
+
+  // POST /notes/:id/share-link -> 201 {token, url, created_at}.
+  Future<PublicShareLink> createPublicShareLink({
+    required String noteId,
+  }) async {
+    final nid = noteId.trim();
+    if (nid.isEmpty) {
+      throw NotesApiException('noteId requerido.', code: 'invalid_args');
+    }
+    final res = await AuthedHttp.run(
+      () => _client
+          .post(
+            Uri.parse('$_baseUrl/notes/$nid/share-link'),
+            headers: _headers(json: true),
+            body: '{}',
+          )
+          .timeout(const Duration(seconds: 20)),
+    );
+    if (res.statusCode != 201) {
+      throw _toError(res, 'No se pudo crear el enlace público.');
+    }
+    final body = jsonDecode(utf8.decode(res.bodyBytes));
+    if (body is! Map) {
+      throw NotesApiException('Respuesta inesperada del servidor.');
+    }
+    final token = (body['token'] as String?)?.trim() ?? '';
+    if (token.isEmpty) {
+      throw NotesApiException(
+        'El backend no devolvió el token del enlace.',
+        statusCode: res.statusCode,
+        code: 'missing_public_token',
+      );
+    }
+    return PublicShareLink(
+      token: token,
+      url: (body['url'] as String?)?.trim() ?? '',
+      createdAt: DateTime.tryParse(body['created_at']?.toString() ?? ''),
+    );
   }
 
   // POST /notes/:note_id/share {group_id, access_mode} -> 201 {shared_note_id}.

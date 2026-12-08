@@ -64,6 +64,9 @@ type Config struct {
 	AITutorAttachmentFetchTimeout  time.Duration
 	AITutorAttachmentCacheTTL      time.Duration
 	AITutorAttachmentCacheBytes    int
+	// PublicViewerURL es la base del visor estático de enlaces públicos
+	// (Cloudflare Pages). Vacío => el backend devuelve solo el token.
+	PublicViewerURL string
 }
 
 func Load() *Config {
@@ -106,6 +109,7 @@ func Load() *Config {
 		AIServiceURL:           strings.TrimSpace(os.Getenv("AI_SERVICE_URL")),
 		AITutorTimeout:         42 * time.Second, // IA: presupuesto total 41 s (AI_NOTE_TUTOR_TOTAL_TIMEOUT); Drive ≤15 s; ingress 60 s
 		AITutorMaxContextChars: 40000,
+		PublicViewerURL:        strings.TrimSpace(os.Getenv("PUBLIC_NOTES_VIEWER_URL")),
 	}
 	if cfg.SocialServiceURL == "" {
 		cfg.SocialServiceURL = "http://social:8083"

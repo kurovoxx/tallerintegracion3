@@ -356,7 +356,7 @@ class _CurriculumScreenState extends State<CurriculumScreen> {
         'id': id ?? 'ramo-${DateTime.now().microsecondsSinceEpoch}',
         'code': course['code'] ?? '',
         'name': course['name'] ?? 'Nuevo ramo',
-        'credits': course['credits'] is int ? course['credits'] : 5,
+        'credits': course['credits'],
         'status': course['status'] is String
             ? course['status']
             : kSubjectPending,
@@ -380,16 +380,19 @@ class _CurriculumScreenState extends State<CurriculumScreen> {
         : _semesterCount;
   }
 
+  static int _creditsOf(Map<String, dynamic> row) =>
+      (row['credits'] as num?)?.toInt() ?? 0;
+
   int _creditsForSemester(int sem) {
     final list = _semesters[sem] ?? [];
-    return list.fold<int>(0, (sum, r) => sum + (r['credits'] as int));
+    return list.fold<int>(0, (sum, r) => sum + _creditsOf(r));
   }
 
   int get _totalCreditsApproved {
     int total = 0;
     _semesters.forEach((_, list) {
       for (final r in list) {
-        if (r['status'] == kSubjectApproved) total += r['credits'] as int;
+        if (r['status'] == kSubjectApproved) total += _creditsOf(r);
       }
     });
     return total;
@@ -399,7 +402,7 @@ class _CurriculumScreenState extends State<CurriculumScreen> {
     int total = 0;
     _semesters.forEach((_, list) {
       for (final r in list) {
-        total += r['credits'] as int;
+        total += _creditsOf(r);
       }
     });
     return total;
@@ -661,7 +664,7 @@ class _CurriculumScreenState extends State<CurriculumScreen> {
         'id': existingId,
         'code': result['code'] ?? '',
         'name': result['name'] ?? 'Ramo',
-        'credits': result['credits'] ?? 5,
+        'credits': result['credits'],
         'status': result['status'] ?? kSubjectPending,
         'requisite': null,
       });
@@ -1374,7 +1377,7 @@ class _AddSubjectDialogState extends State<_AddSubjectDialog> {
     super.initState();
     _nameCtrl = TextEditingController();
     _codeCtrl = TextEditingController();
-    _creditsCtrl = TextEditingController(text: '5');
+    _creditsCtrl = TextEditingController();
     _pickExisting = widget.existing.isNotEmpty;
     if (_pickExisting) _pickedId = widget.existing.first.id;
   }
@@ -1397,7 +1400,7 @@ class _AddSubjectDialogState extends State<_AddSubjectDialog> {
         'existingId': found.id,
         'name': found.name,
         'code': found.code ?? '',
-        'credits': found.credits ?? 5,
+        'credits': found.credits,
         'status': found.status,
       });
       return;
@@ -1406,7 +1409,7 @@ class _AddSubjectDialogState extends State<_AddSubjectDialog> {
     Navigator.of(context).pop({
       'name': _nameCtrl.text.trim(),
       'code': _codeCtrl.text.trim().toUpperCase(),
-      'credits': int.tryParse(_creditsCtrl.text) ?? 5,
+      'credits': int.tryParse(_creditsCtrl.text.trim()),
       'status': _status,
     });
   }
@@ -1545,7 +1548,7 @@ class _AddSubjectDialogState extends State<_AddSubjectDialog> {
                       child: Column(
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
-                          const AppFieldLabel('CRÉDITOS'),
+                          const AppFieldLabel('CRÉDITOS (OPCIONAL)'),
                           const SizedBox(height: 6),
                           TextFormField(
                             controller: _creditsCtrl,
@@ -1559,10 +1562,12 @@ class _AddSubjectDialogState extends State<_AddSubjectDialog> {
                               fontSize: 13,
                               color: AppColors.text,
                             ),
-                            decoration: appInputDecoration('5'),
+                            decoration: appInputDecoration('Opcional'),
                             validator: (v) {
-                              final n = int.tryParse(v ?? '');
-                              if (n == null) return 'Requerido';
+                              final text = v?.trim() ?? '';
+                              if (text.isEmpty) return null;
+                              final n = int.tryParse(text);
+                              if (n == null) return 'Inválido';
                               if (n < 1 || n > 10) return '1-10';
                               return null;
                             },
@@ -1953,7 +1958,7 @@ class _CurriculumCard extends StatelessWidget {
                           ),
                           const SizedBox(width: 6),
                           Text(
-                            '${ramo['credits']} cr.',
+                            '${ramo['credits'] ?? '—'} cr.',
                             style: TextStyle(
                               fontWeight: FontWeight.w700,
                               fontSize: isMobile ? 10 : 11,

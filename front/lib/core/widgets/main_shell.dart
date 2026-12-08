@@ -267,8 +267,8 @@ class _MainShellState extends State<MainShell> {
     ),
     _NavItem(
       icon: Icons.description_rounded,
-      label: 'Todas las Notas',
-      short: 'Notas',
+      label: 'Todos los Apuntes',
+      short: 'Apuntes',
       section: 'ESPACIO DE TRABAJO GENERAL',
     ),
     _NavItem(

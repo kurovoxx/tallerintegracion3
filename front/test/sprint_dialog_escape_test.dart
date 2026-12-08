@@ -76,7 +76,7 @@ void main() {
     );
     await tester.pumpAndSettle();
 
-    await tester.tap(find.text('NUEVA TAREA'));
+    await tester.tap(find.byKey(const ValueKey('create-sprint-task')));
     await tester.pumpAndSettle();
 
     // Abrir el selector de responsable y elegir miembro.

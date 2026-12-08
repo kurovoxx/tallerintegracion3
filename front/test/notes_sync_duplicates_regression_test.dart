@@ -560,7 +560,7 @@ void main() {
         'cuerpo',
       );
       await t.tap(find.widgetWithText(NeobrutalistButton, 'GUARDAR'));
-      await waitFor(t, () => find.text('SOLO LOCAL').evaluate().isNotEmpty);
+      await waitFor(t, () => find.text('LOCAL').evaluate().isNotEmpty);
 
       final offlineRows = await t.runAsync(
         () => repo.getAllNotes(ownerId: 'owner'),
