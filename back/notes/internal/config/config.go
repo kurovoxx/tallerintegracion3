@@ -52,6 +52,18 @@ type Config struct {
 	AITutorTimeout time.Duration
 	// AITutorMaxContextChars: caracteres del apunte que se envían a la IA.
 	AITutorMaxContextChars int
+	// Adjuntos del tutor multimodal (0 = valor por defecto del servicio):
+	// NOTES_AI_TUTOR_MAX_ATTACHMENTS, NOTES_AI_TUTOR_MAX_ATTACHMENT_MB,
+	// NOTES_AI_TUTOR_MAX_TOTAL_ATTACHMENT_MB, NOTES_AI_TUTOR_MAX_PDF_PAGES,
+	// NOTES_AI_TUTOR_ATTACHMENT_FETCH_TIMEOUT, NOTES_AI_TUTOR_ATTACHMENT_CACHE_TTL,
+	// NOTES_AI_TUTOR_ATTACHMENT_CACHE_MB.
+	AITutorMaxAttachments          int
+	AITutorMaxAttachmentBytes      int
+	AITutorMaxTotalAttachmentBytes int
+	AITutorMaxPDFPages             int
+	AITutorAttachmentFetchTimeout  time.Duration
+	AITutorAttachmentCacheTTL      time.Duration
+	AITutorAttachmentCacheBytes    int
 }
 
 func Load() *Config {
@@ -92,7 +104,7 @@ func Load() *Config {
 		SocialTimeout:          5 * time.Second,
 		InternalAPIKey:         strings.TrimSpace(os.Getenv("INTERNAL_API_KEY")),
 		AIServiceURL:           strings.TrimSpace(os.Getenv("AI_SERVICE_URL")),
-		AITutorTimeout:         42 * time.Second, // IA: ≤41 s (20 s + 1 s + 20 s); Drive ≤15 s; ingress 60 s
+		AITutorTimeout:         42 * time.Second, // IA: presupuesto total 41 s (AI_NOTE_TUTOR_TOTAL_TIMEOUT); Drive ≤15 s; ingress 60 s
 		AITutorMaxContextChars: 40000,
 	}
 	if cfg.SocialServiceURL == "" {
@@ -118,6 +130,13 @@ func Load() *Config {
 			cfg.AITutorMaxContextChars = n
 		}
 	}
+	cfg.AITutorMaxAttachments = envPositiveInt("NOTES_AI_TUTOR_MAX_ATTACHMENTS")
+	cfg.AITutorMaxAttachmentBytes = envPositiveInt("NOTES_AI_TUTOR_MAX_ATTACHMENT_MB") << 20
+	cfg.AITutorMaxTotalAttachmentBytes = envPositiveInt("NOTES_AI_TUTOR_MAX_TOTAL_ATTACHMENT_MB") << 20
+	cfg.AITutorMaxPDFPages = envPositiveInt("NOTES_AI_TUTOR_MAX_PDF_PAGES")
+	cfg.AITutorAttachmentFetchTimeout = envPositiveDuration("NOTES_AI_TUTOR_ATTACHMENT_FETCH_TIMEOUT")
+	cfg.AITutorAttachmentCacheTTL = envPositiveDuration("NOTES_AI_TUTOR_ATTACHMENT_CACHE_TTL")
+	cfg.AITutorAttachmentCacheBytes = envPositiveInt("NOTES_AI_TUTOR_ATTACHMENT_CACHE_MB") << 20
 	if value := strings.TrimSpace(os.Getenv("NOTES_RECONCILE_INTERVAL")); value != "" {
 		if interval, err := time.ParseDuration(value); err == nil && interval > 0 {
 			cfg.ReconcileInterval = interval
@@ -168,4 +187,20 @@ func firstNonEmpty(values ...string) string {
 		}
 	}
 	return ""
+}
+
+// envPositiveInt: entero positivo de la variable o 0 (valor por defecto).
+func envPositiveInt(name string) int {
+	if n, err := strconv.Atoi(strings.TrimSpace(os.Getenv(name))); err == nil && n > 0 {
+		return n
+	}
+	return 0
+}
+
+// envPositiveDuration: duración positiva de la variable o 0 (por defecto).
+func envPositiveDuration(name string) time.Duration {
+	if d, err := time.ParseDuration(strings.TrimSpace(os.Getenv(name))); err == nil && d > 0 {
+		return d
+	}
+	return 0
 }

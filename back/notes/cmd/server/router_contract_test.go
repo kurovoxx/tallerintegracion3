@@ -20,8 +20,18 @@ func TestHTTPRouterContract(t *testing.T) {
 		"GET /health": true, "GET /health/drive": true,
 		"POST /notes": false, "GET /notes/me": false, "GET /notes/saved": false, "GET /notes/public": false,
 		"DELETE /notes/:id/save": false, "GET /notes/:id/stats": false,
-		"POST /notes/:id/ai/ask":  false,
-		"POST /notes/unshare-all": false, "POST /notes/reconcile": false,
+		"POST /notes/:id/ai/ask":                             false,
+		"GET /notes/:id/ai/conversations":                    false,
+		"POST /notes/:id/ai/conversations":                   false,
+		"GET /notes/:id/ai/conversations/:conversationId":    false,
+		"GET /notes/:id/ai/quota":                            false,
+		"POST /notes/:id/ai/attachments/preview":             false,
+		"GET /notes/:id/ai/attachments/status":               false,
+		"GET /notes/ai/attachment-consent":                   false,
+		"PUT /notes/ai/attachment-consent":                   false,
+		"DELETE /notes/ai/attachment-consent":                false,
+		"DELETE /notes/:id/ai/conversations/:conversationId": false,
+		"POST /notes/unshare-all":                            false, "POST /notes/reconcile": false,
 		"POST /notes/upload": false, "GET /notes/:id/access": false,
 		"POST /notes/:id/attachments":                      false,
 		"GET /notes/:id/attachments/:attachmentId/content": false,
@@ -43,7 +53,7 @@ func TestHTTPRouterContract(t *testing.T) {
 			t.Fatalf("ruta sin contrato: %s", key)
 		}
 		t.Run(key, func(t *testing.T) {
-			path := strings.NewReplacer(":attachmentId", "33333333-3333-4333-8333-333333333333", ":sharedNoteId", "44444444-4444-4444-8444-444444444444", ":id", "11111111-1111-4111-8111-111111111111").Replace(route.Path)
+			path := strings.NewReplacer(":attachmentId", "33333333-3333-4333-8333-333333333333", ":sharedNoteId", "44444444-4444-4444-8444-444444444444", ":conversationId", "55555555-5555-4555-8555-555555555555", ":id", "11111111-1111-4111-8111-111111111111").Replace(route.Path)
 			w := httptest.NewRecorder()
 			r.ServeHTTP(w, httptest.NewRequest(route.Method, path, nil))
 			want := 401

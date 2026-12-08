@@ -184,6 +184,22 @@ func runServer(pool *pgxpool.Pool, driveClient drive.Client, cfg *config.Config)
 	} else {
 		svc.SetDriveLocationStore(locationStore)
 	}
+	if err := repository.VerifyTutorConversationSchema(context.Background(), pool); err != nil {
+		log.Printf("notes: historial del tutor IA desactivado (aplicar migración 008): %v", err)
+	} else {
+		tutorConversationStore = service.NewPGTutorConversationStore(pool)
+		log.Print("notes: historial del tutor IA activado (notes.ai_conversations)")
+	}
+	if err := repository.VerifyTutorConsentSchema(context.Background(), pool); err != nil {
+		log.Printf("notes: lectura de adjuntos del tutor desactivada (aplicar migración 010): %v", err)
+	} else {
+		tutorConsentStore = service.NewPGTutorConsentStore(pool)
+		// La 010 también añade ai_messages.attachments: estados de adjuntos
+		// en el historial.
+		if r, ok := tutorConversationStore.(interface{ EnableAttachmentMetadata() }); ok {
+			r.EnableAttachmentMetadata()
+		}
+	}
 	driveAccountStore := service.NewPGDriveEmailStore(pool)
 	svc.SetDriveAccountResolver(driveAccountStore)
 	svc.SetAccountDeletionRepository(deletionRepo)
@@ -211,6 +227,8 @@ func runServerMemory(driveClient drive.Client, cfg *config.Config) {
 	svc := service.NewNoteService(noteStore, attStore, savedStore, likeStore, sharedStore, driveClient, social)
 	injectIdentityProfiles(svc, cfg)
 	svc.SetMemberDirectory(members)
+	tutorConversationStore = service.NewMemoryTutorConversationStore()
+	tutorConsentStore = service.NewMemoryTutorConsentStore()
 	startServers(svc, cfg, nil)
 }
 
@@ -286,6 +304,20 @@ func newHTTPRouter(svc *service.NoteService, cfg *config.Config, authMw *middlew
 		protected.GET("/notes/:id/stats", h.Stats)
 		// Tutor de IA sobre el apunte (5_4_3): permisos de Notes + IA interna.
 		protected.POST("/notes/:id/ai/ask", tutor.Ask)
+		// Cuota del tutor del usuario (no consume cupo).
+		protected.GET("/notes/:id/ai/quota", tutor.Quota)
+		// Tutor multimodal: qué adjuntos usaría una pregunta (sin IA) y
+		// consentimiento por usuario para enviar PDF e imágenes a Gemini.
+		protected.POST("/notes/:id/ai/attachments/preview", tutor.PreviewAttachments)
+		protected.GET("/notes/:id/ai/attachments/status", tutor.AttachmentStatus)
+		protected.GET("/notes/ai/attachment-consent", tutor.GetConsent)
+		protected.PUT("/notes/ai/attachment-consent", tutor.GrantConsent)
+		protected.DELETE("/notes/ai/attachment-consent", tutor.RevokeConsent)
+		// Historial persistente del tutor (migración notes 008).
+		protected.GET("/notes/:id/ai/conversations", tutor.ListConversations)
+		protected.POST("/notes/:id/ai/conversations", tutor.CreateConversation)
+		protected.GET("/notes/:id/ai/conversations/:conversationId", tutor.GetConversation)
+		protected.DELETE("/notes/:id/ai/conversations/:conversationId", tutor.DeleteConversation)
 		protected.POST("/notes/:id/copy", h.Copy)
 		protected.POST("/notes/:id/like", h.Like)
 		protected.DELETE("/notes/:id/like", h.Unlike)
@@ -310,6 +342,27 @@ func newHTTPRouter(svc *service.NoteService, cfg *config.Config, authMw *middlew
 func newNoteTutorService(svc *service.NoteService, cfg *config.Config) *service.NoteTutorService {
 	limits := service.DefaultNoteTutorLimits()
 	limits.MaxContextChars = cfg.AITutorMaxContextChars
+	if cfg.AITutorMaxAttachments > 0 {
+		limits.MaxAttachments = cfg.AITutorMaxAttachments
+	}
+	if cfg.AITutorMaxAttachmentBytes > 0 {
+		limits.MaxAttachmentBytes = cfg.AITutorMaxAttachmentBytes
+	}
+	if cfg.AITutorMaxTotalAttachmentBytes > 0 {
+		limits.MaxTotalAttachmentBytes = cfg.AITutorMaxTotalAttachmentBytes
+	}
+	if cfg.AITutorMaxPDFPages > 0 {
+		limits.MaxPDFPages = cfg.AITutorMaxPDFPages
+	}
+	if cfg.AITutorAttachmentFetchTimeout > 0 {
+		limits.AttachmentFetchTimeout = cfg.AITutorAttachmentFetchTimeout
+	}
+	if cfg.AITutorAttachmentCacheTTL > 0 {
+		limits.AttachmentCacheTTL = cfg.AITutorAttachmentCacheTTL
+	}
+	if cfg.AITutorAttachmentCacheBytes > 0 {
+		limits.AttachmentCacheBytes = cfg.AITutorAttachmentCacheBytes
+	}
 	var client aitutor.Client
 	if c := aitutor.NewHTTPClient(cfg.AIServiceURL, cfg.InternalAPIKey, cfg.AITutorTimeout); c != nil {
 		client = c
@@ -317,8 +370,28 @@ func newNoteTutorService(svc *service.NoteService, cfg *config.Config) *service.
 	} else {
 		log.Print("notes: tutor IA desactivado (AI_SERVICE_URL vacía)")
 	}
-	return service.NewNoteTutorService(svc, client, limits)
+	tutor := service.NewNoteTutorService(svc, client, limits)
+	if tutorConversationStore != nil {
+		tutor.SetConversationStore(tutorConversationStore)
+	}
+	if tutorConsentStore != nil {
+		tutor.SetConsentStore(tutorConsentStore)
+		log.Printf("notes: tutor IA lee PDF e imágenes con consentimiento (máx. %d adjuntos, %d MB c/u, %d MB en total, %d páginas por PDF)",
+			limits.MaxAttachments, limits.MaxAttachmentBytes>>20, limits.MaxTotalAttachmentBytes>>20, limits.MaxPDFPages)
+	} else {
+		log.Print("notes: tutor IA sin lectura de adjuntos (aplicar migración 010)")
+	}
+	return tutor
 }
+
+// tutorConversationStore: historial persistente del tutor. Lo fija runServer
+// solo si la migración notes 008 está aplicada; sin él, el tutor responde
+// 503 ai_history_unavailable sin afectar al resto de Notes.
+var tutorConversationStore service.TutorConversationStore
+
+// tutorConsentStore: consentimiento de adjuntos del tutor (migración 010).
+// nil = el tutor nunca envía adjuntos a Gemini.
+var tutorConsentStore service.TutorConsentStore
 
 // startServers levanta en paralelo el HTTP (Gin, :PORT) y el gRPC
 // (NotesService, :NOTES_GRPC_PORT) con un apagado gracioso coordinado por
