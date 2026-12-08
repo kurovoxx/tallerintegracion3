@@ -57,7 +57,9 @@ const (
 	ErrCopyInProgress = "copy_in_progress"
 	// ErrCannotSaveOwn: el autor intenta guardar su propio apunte (409). Sus
 	// apuntes ya están en «Mis apuntes»; guardarlos no tiene sentido.
-	ErrCannotSaveOwn     = "cannot_save_own_note"
+	ErrCannotSaveOwn = "cannot_save_own_note"
+	// ErrNoteNotPublic: el autor intenta crear un enlace público de un apunte privado.
+	ErrNoteNotPublic     = "note_not_public"
 	ErrFileTooLarge      = "file_too_large"
 	ErrInvalidAccessMode = "invalid_access_mode"
 	ErrRateLimited       = "rate_limited"
@@ -105,6 +107,8 @@ func MessageForCode(code string) string {
 		return "Ya estamos copiando este apunte; aparecerá en tus apuntes al terminar"
 	case ErrCannotSaveOwn:
 		return "No puedes guardar tus propios apuntes"
+	case ErrNoteNotPublic:
+		return "Solo los apuntes públicos pueden compartirse por enlace"
 	case ErrFileTooLarge:
 		return "Archivo muy grande"
 	case ErrRateLimited:
@@ -128,7 +132,7 @@ func StatusForCode(code string) int {
 		return http.StatusForbidden
 	case ErrNotFound, ErrNoteUnavailable:
 		return http.StatusNotFound
-	case ErrConflict, ErrAlreadySaved, ErrAlreadyLiked, ErrAlreadyShared, ErrAlreadyCopied, ErrCannotSaveOwn, ErrCopyInProgress:
+	case ErrConflict, ErrAlreadySaved, ErrAlreadyLiked, ErrAlreadyShared, ErrAlreadyCopied, ErrCannotSaveOwn, ErrCopyInProgress, ErrNoteNotPublic:
 		return http.StatusConflict
 	case ErrNoteDeleted:
 		return http.StatusGone

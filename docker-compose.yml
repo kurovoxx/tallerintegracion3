@@ -71,6 +71,7 @@ services:
       - "8082:8082" # HTTP (Gin): API pública de Notes
       - "9082:9082" # gRPC (NotesService): servicio-a-servicio (Social)
     environment:
+      PUBLIC_NOTES_VIEWER_URL: ${PUBLIC_NOTES_VIEWER_URL:-}
       DATABASE_URL: ${DOCKER_DATABASE_URL:-postgresql://postgres:esomeprazol2002@postgres:5432/postgres?sslmode=disable}
       DIRECT_URL: ${DOCKER_DATABASE_URL:-postgresql://postgres:esomeprazol2002@postgres:5432/postgres?sslmode=disable}
       JWT_SECRET: ${JWT_SECRET}

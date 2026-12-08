@@ -963,6 +963,48 @@ func (h *NoteHandler) Share(c *gin.Context) {
 	c.JSON(http.StatusCreated, gin.H{"shared_note_id": shared.ID})
 }
 
+// POST /notes/{id}/share-link
+// Crea un enlace público inmutable para un apunte público del autor.
+func (h *NoteHandler) CreatePublicShareLink(c *gin.Context) {
+	defer traceNotesOperation(c, "/notes/:id/share-link")()
+	userID, ok := middleware.GetUserID(c)
+	if !ok {
+		respondNotesError(c, http.StatusUnauthorized, utils.ErrUnauthorized, utils.MessageForCode(utils.ErrUnauthorized))
+		return
+	}
+	noteID := c.Param("id")
+	if !validateNoteID(c, noteID) {
+		return
+	}
+	link, err := h.svc.CreatePublicShareLink(c.Request.Context(), userID, noteID)
+	if err != nil {
+		handleServiceError(c, err)
+		return
+	}
+	c.JSON(http.StatusCreated, gin.H{
+		"token":      link.Token,
+		"url":        link.URL,
+		"created_at": link.CreatedAt.UTC().Format(time.RFC3339),
+	})
+}
+
+// GET /public/notes/{token}
+// Sirve el snapshot congelado sin autenticación. CORS abierto: el visor vive
+// en otro origen (Cloudflare Pages) y el contenido ya es público.
+func (h *NoteHandler) GetPublicSnapshot(c *gin.Context) {
+	defer traceNotesOperation(c, "/public/notes/:token")()
+	c.Header("Access-Control-Allow-Origin", "*")
+	c.Header("Access-Control-Allow-Methods", "GET, OPTIONS")
+	c.Header("Access-Control-Allow-Headers", "Accept, Content-Type")
+	c.Header("Cache-Control", "public, max-age=300")
+	snapshot, err := h.svc.GetPublicSnapshot(c.Request.Context(), c.Param("token"))
+	if err != nil {
+		handleServiceError(c, err)
+		return
+	}
+	c.JSON(http.StatusOK, snapshot)
+}
+
 // DELETE /notes/shared/{sharedNoteId}
 func (h *NoteHandler) Unshare(c *gin.Context) {
 	defer traceNotesOperation(c, "/notes/shared/:id")()

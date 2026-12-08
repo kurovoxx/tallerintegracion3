@@ -2803,6 +2803,7 @@ class AllNotesScreenState extends State<AllNotesScreen> {
       context: context,
       noteId: remoteId,
       noteTitle: note.title,
+      isPublic: note.visibility == 'public',
     );
   }
 

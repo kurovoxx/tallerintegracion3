@@ -1,10 +1,12 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 
 import '../../core/models/social_models.dart';
 import '../../core/services/notes_sharing_service.dart';
 import '../../core/services/social_service.dart';
 import '../../core/theme/app_theme.dart';
 import '../../core/widgets/neobrutalism.dart';
+import 'notes_api.dart' as notes;
 
 enum _ShareDestination { group, link }
 
@@ -12,14 +14,50 @@ Future<void> showNoteShareFlow({
   required BuildContext context,
   required String noteId,
   required String noteTitle,
+  bool isPublic = false,
   SocialService? socialService,
   NotesSharingService? sharingService,
+  notes.NotesApi? notesApi,
 }) async {
   final destination = await showNeobrutalistDialog<_ShareDestination>(
     context: context,
     dialog: const _ShareDestinationDialog(),
   );
-  if (destination != _ShareDestination.group || !context.mounted) return;
+  if (destination == null || !context.mounted) return;
+  if (destination == _ShareDestination.link) {
+    if (!isPublic) {
+      _snack(
+        context,
+        'Solo puedes generar un enlace público de apuntes públicos.',
+        error: true,
+      );
+      return;
+    }
+    final ownsNotesApi = notesApi == null;
+    final api = notesApi ?? notes.NotesApi();
+    try {
+      final link = await api.createPublicShareLink(noteId: noteId);
+      if (!context.mounted) return;
+      final copied = await showNeobrutalistDialog<bool>(
+        context: context,
+        dialog: _PublicLinkDialog(
+          url: link.url.isEmpty ? '/n/${link.token}' : link.url,
+        ),
+      );
+      if (copied == true && context.mounted) {
+        _snack(context, 'Enlace público copiado.');
+      }
+    } on notes.NotesApiException catch (e) {
+      if (!context.mounted) return;
+      _snack(context, e.message, error: true);
+    } catch (_) {
+      if (!context.mounted) return;
+      _snack(context, 'No se pudo crear el enlace público.', error: true);
+    } finally {
+      if (ownsNotesApi) api.dispose();
+    }
+    return;
+  }
 
   final ownsSocial = socialService == null;
   final social = socialService ?? SocialService();
@@ -338,6 +376,46 @@ class _SharePermissionDialog extends StatelessWidget {
           onPressed: () => Navigator.of(context).pop(),
         ),
       ],
+    );
+  }
+}
+
+class _PublicLinkDialog extends StatelessWidget {
+  const _PublicLinkDialog({required this.url});
+
+  final String url;
+
+  @override
+  Widget build(BuildContext context) {
+    return NeobrutalistDialog(
+      title: 'Enlace público',
+      cancelLabel: 'Cerrar',
+      content: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          const Text(
+            'Cualquier persona con este enlace puede ver una copia congelada '
+            'del apunte, aunque luego cambies su privacidad.',
+            style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700),
+          ),
+          const SizedBox(height: AppDimens.spaceMd),
+          SelectableText(
+            url,
+            style: const TextStyle(fontWeight: FontWeight.w800),
+          ),
+          const SizedBox(height: AppDimens.spaceMd),
+          NeobrutalistButton(
+            label: 'Copiar enlace',
+            icon: Icons.copy_rounded,
+            expand: true,
+            onPressed: () async {
+              await Clipboard.setData(ClipboardData(text: url));
+              if (context.mounted) Navigator.of(context).pop(true);
+            },
+          ),
+        ],
+      ),
     );
   }
 }

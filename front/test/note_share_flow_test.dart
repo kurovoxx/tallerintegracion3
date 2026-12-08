@@ -6,6 +6,8 @@ import 'package:taller_integracion_front/core/services/notes_sharing_service.dar
 import 'package:taller_integracion_front/core/services/social_service.dart';
 import 'package:taller_integracion_front/core/theme/app_theme.dart';
 import 'package:taller_integracion_front/features/notes/note_share_dialog.dart';
+import 'package:taller_integracion_front/features/notes/notes_api.dart'
+    as notes;
 
 class _FakeSocialService extends SocialService {
   _FakeSocialService(this.groups);
@@ -14,6 +16,28 @@ class _FakeSocialService extends SocialService {
 
   @override
   Future<List<MyGroup>> listMyGroups() async => groups;
+
+  @override
+  void dispose() {}
+}
+
+class _FakeNotesApi extends notes.NotesApi {
+  _FakeNotesApi({this.error});
+
+  final notes.NotesApiException? error;
+  int calls = 0;
+
+  @override
+  Future<notes.PublicShareLink> createPublicShareLink({
+    required String noteId,
+  }) async {
+    calls++;
+    if (error != null) throw error!;
+    return const notes.PublicShareLink(
+      token: 'abc123token',
+      url: 'https://apuntes.test/n/abc123token',
+    );
+  }
 
   @override
   void dispose() {}
@@ -41,6 +65,8 @@ class _FakeSharingService extends NotesSharingService {
 Widget _harness({
   required SocialService social,
   required NotesSharingService sharing,
+  bool isPublic = false,
+  notes.NotesApi? notesApi,
 }) {
   return MaterialApp(
     theme: AppTheme.light,
@@ -52,8 +78,10 @@ Widget _harness({
               context: context,
               noteId: 'note-1',
               noteTitle: 'Apunte de prueba',
+              isPublic: isPublic,
               socialService: social,
               sharingService: sharing,
+              notesApi: notesApi,
             ),
             child: const Text('abrir'),
           ),
@@ -118,6 +146,52 @@ void main() {
         'Actualmente no tienes permiso para compartir apuntes a este grupo',
       ),
       findsNothing,
+    );
+  });
+
+  testWidgets('crea y muestra el enlace público de un apunte público', (
+    tester,
+  ) async {
+    final api = _FakeNotesApi();
+    await tester.pumpWidget(
+      _harness(
+        social: _FakeSocialService(const []),
+        sharing: _FakeSharingService(),
+        isPublic: true,
+        notesApi: api,
+      ),
+    );
+
+    await tester.tap(find.text('abrir'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('LINK'));
+    await tester.pumpAndSettle();
+
+    expect(api.calls, 1);
+    expect(find.text('ENLACE PÚBLICO'), findsOneWidget);
+    expect(find.text('https://apuntes.test/n/abc123token'), findsOneWidget);
+    expect(find.text('COPIAR ENLACE'), findsOneWidget);
+  });
+
+  testWidgets('no crea enlace para un apunte privado', (tester) async {
+    final api = _FakeNotesApi();
+    await tester.pumpWidget(
+      _harness(
+        social: _FakeSocialService(const []),
+        sharing: _FakeSharingService(),
+        notesApi: api,
+      ),
+    );
+
+    await tester.tap(find.text('abrir'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('LINK'));
+    await tester.pumpAndSettle();
+
+    expect(api.calls, 0);
+    expect(
+      find.text('Solo puedes generar un enlace público de apuntes públicos.'),
+      findsOneWidget,
     );
   });
 
