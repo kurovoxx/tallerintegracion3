@@ -255,7 +255,7 @@ void main() {
     );
 
     // Un solo punto de alta.
-    expect(find.text('NUEVA TAREA'), findsOneWidget);
+    expect(find.byKey(const ValueKey('create-sprint-task')), findsOneWidget);
     expect(find.text('AGREGAR TAREA'), findsNothing);
     expect(find.text('Agregar tarea'), findsNothing);
     // Tarea real con responsable por nombre y horas usadas.

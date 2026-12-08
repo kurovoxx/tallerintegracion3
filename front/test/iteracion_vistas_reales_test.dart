@@ -374,8 +374,8 @@ void main() {
       );
       expect(find.text('HOJA DE SPRINT'), findsWidgets);
       expect(find.text('Aún no hay sprints configurados.'), findsOneWidget);
-      // Un solo NUEVA TAREA arriba.
-      expect(find.text('NUEVA TAREA'), findsOneWidget);
+      // Un único botón de alta, representado con el icono +.
+      expect(find.byKey(const ValueKey('create-sprint-task')), findsOneWidget);
       expect(find.text('AGREGAR TAREA'), findsNothing);
       expect(tester.takeException(), isNull);
     });
@@ -984,7 +984,7 @@ void main() {
       );
       expect(find.text('Aún no hay sprints configurados.'), findsOneWidget);
       expect(find.text('Sin tareas por ahora.'), findsNothing);
-      expect(find.text('NUEVA TAREA'), findsOneWidget);
+      expect(find.byKey(const ValueKey('create-sprint-task')), findsOneWidget);
       expect(find.text('RECARGAR'), findsOneWidget);
       expect(tester.takeException(), isNull);
     });
