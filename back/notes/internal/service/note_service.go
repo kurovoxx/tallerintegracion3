@@ -617,6 +617,9 @@ type NoteService struct {
 	driveEmails    DriveEmailDirectory
 	driveLocations DriveLocationStore
 	driveAccount   DriveAccountResolver
+	// publicSnapshots sirve enlaces públicos inmutables (visor estático).
+	publicSnapshots PublicSnapshotStore
+	publicViewerURL string
 	// La idempotencia de Create/Copy/Update vive en notes.idempotency_keys
 	// (durable, compartida entre réplicas): no hay caché en memoria que perder
 	// ante un crash ni que purgar por TTL. idemClaimTTL actúa como lease de

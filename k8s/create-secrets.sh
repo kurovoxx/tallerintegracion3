@@ -31,6 +31,13 @@ kubectl create secret generic ti3-secrets -n student-brojas \
   --from-literal=SMTP_FROM_NAME="Sigma Academy" \
   --dry-run=client -o yaml | kubectl apply -f -
 
+
+# Secreto compartido con el Worker Cloudflare "ti3-notes-proxy" para enlaces
+# públicos. Debe coincidir con `wrangler secret put UPDATE_SECRET` del Worker.
+kubectl create secret generic notes-tunnel -n student-brojas \
+  --from-literal=UPDATE_SECRET="<openssl rand -hex 32; el mismo valor en el Worker Cloudflare>" \
+  --dry-run=client -o yaml | kubectl apply -f -
+
 # Con tu propio PAT GitHub (scope read:packages), para que el cluster baje las imágenes privadas:
 kubectl create secret docker-registry ghcr-cred -n student-brojas \
   --docker-server=ghcr.io \

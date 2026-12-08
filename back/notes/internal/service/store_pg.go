@@ -60,6 +60,22 @@ func (p *PGNoteStore) GetPendingSyncNotes(ctx context.Context) ([]*model.Note, e
 	return p.repo.GetPendingSyncNotes(ctx, nil)
 }
 
+type PGPublicSnapshotStore struct {
+	repo *repository.PublicSnapshotRepository
+}
+
+func NewPGPublicSnapshotStore(pool *pgxpool.Pool) *PGPublicSnapshotStore {
+	return &PGPublicSnapshotStore{repo: repository.NewPublicSnapshotRepository(pool)}
+}
+
+func (p *PGPublicSnapshotStore) Create(ctx context.Context, snapshot *model.PublicNoteSnapshot) error {
+	return p.repo.Create(ctx, snapshot)
+}
+
+func (p *PGPublicSnapshotStore) GetByToken(ctx context.Context, token string) (*model.PublicNoteSnapshot, error) {
+	return p.repo.GetByToken(ctx, token)
+}
+
 type PGAttachmentStore struct {
 	repo *repository.AttachmentRepository
 }

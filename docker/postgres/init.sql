@@ -564,6 +564,26 @@ CREATE TABLE notes.shared_notes (
     CONSTRAINT shared_notes_note_id_group_id_key UNIQUE (note_id, group_id)
 );
 
+-- Enlaces públicos inmutables. Cada fila es una copia congelada del apunte
+-- (Markdown + adjuntos embebidos como data URLs) para que el visor estático
+-- de Cloudflare Pages no dependa de Drive ni de la sesión del autor. El token
+-- es opaco e impredecible; note_id/author_id son referencias lógicas sin FK
+-- para que el enlace sobreviva a cambios de visibilidad o al borrado local.
+CREATE TABLE notes.public_note_snapshots (
+    token text PRIMARY KEY,
+    note_id uuid NOT NULL,
+    author_id uuid NOT NULL,
+    title varchar(300) NOT NULL,
+    content text NOT NULL,
+    attachments jsonb NOT NULL DEFAULT '[]'::jsonb,
+    created_at timestamptz NOT NULL DEFAULT now()
+);
+
+CREATE INDEX idx_public_note_snapshots_note_id
+    ON notes.public_note_snapshots (note_id);
+CREATE INDEX idx_public_note_snapshots_author_id
+    ON notes.public_note_snapshots (author_id);
+
 -- Tombstones block old JWTs after Notes finishes access cleanup. Note content
 -- is intentionally retained pending a product decision about account erasure.
 CREATE TABLE notes.account_deletion_users (

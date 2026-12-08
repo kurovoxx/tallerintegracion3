@@ -45,6 +45,9 @@ type Config struct {
 	SocialTimeout time.Duration
 	// InternalAPIKey autentica llamadas servicio-a-servicio (header X-Internal-Key).
 	InternalAPIKey string
+	// PublicViewerURL es la base del visor estático de enlaces públicos
+	// (Cloudflare Pages). Vacío => el backend devuelve solo el token.
+	PublicViewerURL string
 }
 
 func Load() *Config {
@@ -84,6 +87,7 @@ func Load() *Config {
 		IdentityGRPCAddr:   strings.TrimSpace(os.Getenv("IDENTITY_GRPC_ADDR")),
 		SocialTimeout:      5 * time.Second,
 		InternalAPIKey:     strings.TrimSpace(os.Getenv("INTERNAL_API_KEY")),
+		PublicViewerURL:    strings.TrimSpace(os.Getenv("PUBLIC_NOTES_VIEWER_URL")),
 	}
 	if cfg.SocialServiceURL == "" {
 		cfg.SocialServiceURL = "http://social:8083"

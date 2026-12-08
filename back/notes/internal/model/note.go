@@ -51,6 +51,38 @@ type PublicNote struct {
 	UpdatedAt  time.Time `json:"updated_at"`
 }
 
+// PublicSnapshotAttachment es un adjunto congelado dentro de un enlace
+// público. DataURL contiene el binario embebido para que el visor no dependa
+// de Google Drive ni de la sesión del autor.
+type PublicSnapshotAttachment struct {
+	ID            string `json:"id"`
+	FileName      string `json:"file_name,omitempty"`
+	FileType      string `json:"file_type"`
+	FileSizeBytes int    `json:"file_size_bytes,omitempty"`
+	IsInline      bool   `json:"is_inline"`
+	DataURL       string `json:"data_url"`
+}
+
+// PublicNoteSnapshot es la copia inmutable que sirve un enlace público. No
+// guarda referencias al apunte vivo: cambios posteriores de título, contenido
+// o visibilidad no afectan a los enlaces ya creados.
+type PublicNoteSnapshot struct {
+	Token       string                     `json:"-"`
+	NoteID      string                     `json:"-"`
+	AuthorID    string                     `json:"-"`
+	Title       string                     `json:"title"`
+	Content     string                     `json:"content"`
+	Attachments []PublicSnapshotAttachment `json:"attachments"`
+	CreatedAt   time.Time                  `json:"created_at"`
+}
+
+// PublicShareLink es la respuesta de crear un enlace público.
+type PublicShareLink struct {
+	Token     string    `json:"token"`
+	URL       string    `json:"url,omitempty"`
+	CreatedAt time.Time `json:"created_at"`
+}
+
 type Attachment struct {
 	ID             string  `json:"id"`
 	NoteID         string  `json:"note_id"`

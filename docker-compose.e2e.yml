@@ -74,6 +74,7 @@ services:
     ports:
       - "18082:8082"
     environment:
+      PUBLIC_NOTES_VIEWER_URL: ${PUBLIC_NOTES_VIEWER_URL:-}
       DATABASE_URL: postgresql://postgres:ti3_e2e_pw_2026@postgres:5432/postgres?sslmode=disable
       DIRECT_URL: postgresql://postgres:ti3_e2e_pw_2026@postgres:5432/postgres?sslmode=disable
       JWT_SECRET: ti3-e2e-jwt-secret-not-for-deploy

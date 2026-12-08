@@ -172,10 +172,13 @@ func runServer(pool *pgxpool.Pool, driveClient drive.Client, cfg *config.Config)
 	savedStore := service.NewPGSavedStore(pool)
 	likeStore := service.NewPGLikeStore(pool)
 	sharedStore := service.NewPGSharedStore(pool)
+	publicSnapshotStore := service.NewPGPublicSnapshotStore(pool)
 	deletionRepo := repository.NewAccountDeletionRepository(pool)
 	defer deletionRepo.Close()
 	social, members := newSocialAdapters(cfg)
 	svc := service.NewNoteService(noteStore, attStore, savedStore, likeStore, sharedStore, driveClient, social)
+	svc.SetPublicSnapshotStore(publicSnapshotStore)
+	svc.SetPublicViewerBaseURL(cfg.PublicViewerURL)
 	injectIdentityProfiles(svc, cfg)
 	locationStore := service.NewPGDriveLocationStore(pool)
 	if err := locationStore.EnsureSchema(context.Background()); err != nil {
@@ -208,6 +211,8 @@ func runServerMemory(driveClient drive.Client, cfg *config.Config) {
 	social, members := newSocialAdapters(cfg)
 
 	svc := service.NewNoteService(noteStore, attStore, savedStore, likeStore, sharedStore, driveClient, social)
+	svc.SetPublicSnapshotStore(service.NewMemoryPublicSnapshotStore())
+	svc.SetPublicViewerBaseURL(cfg.PublicViewerURL)
 	injectIdentityProfiles(svc, cfg)
 	svc.SetMemberDirectory(members)
 	startServers(svc, cfg, nil)
@@ -264,6 +269,13 @@ func newHTTPRouter(svc *service.NoteService, cfg *config.Config, authMw *middlew
 		c.JSON(http.StatusOK, gin.H{"storage_mode": cfg.StorageMode})
 	})
 
+	// Enlaces públicos: fuera de auth y solo GET/OPTIONS. El CORS lo agrega
+	// el gateway del front para evitar cabeceras duplicadas.
+	r.GET("/public/notes/:token", h.GetPublicSnapshot)
+	r.OPTIONS("/public/notes/:token", func(c *gin.Context) {
+		c.Status(http.StatusNoContent)
+	})
+
 	// rutas protegidas - estáticas primero para evitar conflicto con :id
 	protected := r.Group("")
 	protected.Use(authMw.RequireAuth())
@@ -286,6 +298,7 @@ func newHTTPRouter(svc *service.NoteService, cfg *config.Config, authMw *middlew
 		protected.POST("/notes/:id/like", h.Like)
 		protected.DELETE("/notes/:id/like", h.Unlike)
 		protected.POST("/notes/:id/share", h.Share)
+		protected.POST("/notes/:id/share-link", h.CreatePublicShareLink)
 		protected.PATCH("/notes/:id", h.Patch)
 		protected.DELETE("/notes/:id", h.Delete)
 		protected.GET("/notes/:id", h.Get)

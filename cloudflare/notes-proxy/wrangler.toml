@@ -1,0 +1,8 @@
+name = "ti3-notes-proxy"
+main = "src/index.js"
+compatibility_date = "2026-12-08"
+workers_dev = true
+
+[[kv_namespaces]]
+binding = "NOTES_TUNNELS"
+id = "06371f8c77304e578d10dd4f5af23f21"
