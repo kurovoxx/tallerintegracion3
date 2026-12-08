@@ -5,6 +5,7 @@ import (
 	"crypto/rand"
 	"encoding/base64"
 	"fmt"
+	"log"
 	"strings"
 	"time"
 
@@ -78,11 +79,12 @@ func (s *NoteService) CreatePublicShareLink(ctx context.Context, userID, noteID 
 		NoteID:      note.ID,
 		AuthorID:    note.UserID,
 		Title:       note.Title,
-		Content:     sanitizeMarkdown(*full.Content),
+		Content:     sanitizeSnapshotText(sanitizeMarkdown(*full.Content)),
 		Attachments: attachments,
 		CreatedAt:   now,
 	}
 	if err := s.publicSnapshots.Create(ctx, snapshot); err != nil {
+		log.Printf("[NOTES] ERROR public snapshot create | note_id=%s content_len=%d attachments=%d error=%v", note.ID, len(snapshot.Content), len(snapshot.Attachments), err)
 		return nil, ErrInternalDatabase
 	}
 	link := &model.PublicShareLink{Token: token, CreatedAt: now}
@@ -155,6 +157,11 @@ func (s *NoteService) snapshotAttachments(ctx context.Context, userID, noteID st
 		})
 	}
 	return out, nil
+}
+
+func sanitizeSnapshotText(value string) string {
+	value = strings.ToValidUTF8(value, "\uFFFD")
+	return strings.ReplaceAll(value, "\x00", "")
 }
 
 func newPublicSnapshotToken() (string, error) {
