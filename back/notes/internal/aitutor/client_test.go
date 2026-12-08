@@ -35,7 +35,7 @@ func TestAskEnviaCabecerasYCuerpo(t *testing.T) {
 	}))
 	defer srv.Close()
 	c := NewHTTPClient(srv.URL+"/", "clave", time.Second)
-	resp, err := c.Ask(context.Background(), "Bearer tok-usuario", Request{NoteContent: "apunte", Question: "¿qué?", History: []Turn{{"user", "a"}, {"assistant", "b"}}})
+	resp, err := c.Ask(context.Background(), "Bearer tok-usuario", Request{NoteContent: "apunte", Question: "¿qué?", History: []Turn{{Role: "user", Content: "a"}, {Role: "assistant", Content: "b"}}})
 	if err != nil || resp.Answer != "hola" || resp.Remaining != 7 {
 		t.Fatalf("resp=%+v err=%v", resp, err)
 	}
@@ -53,6 +53,7 @@ func TestAskClasificaErrores(t *testing.T) {
 		{429, `{}`, "30", KindRateLimited, 30},
 		{504, `{}`, "", KindTimeout, 0},
 		{503, `{}`, "", KindUnavailable, 0},
+		{503, `{"error":{"code":"ai_overloaded"}}`, "", KindUnavailable, 0},
 		{502, `{}`, "", KindProvider, 0},
 		{400, `{"error":{"code":"question_too_long"}}`, "", KindInvalid, 0},
 		{401, `{}`, "", KindUnavailable, 0},
