@@ -1858,8 +1858,11 @@ class _CourseSections extends StatelessWidget {
             icon: Icons.menu_book_rounded,
             label: 'Ver Unidades',
             variant: NeobrutalistButtonVariant.secondary,
-            builder: (_) =>
-                UnitsWindow(subjectId: subjectId, subjectName: name),
+            builder: (_) => UnitsWindow(
+              subjectId: subjectId,
+              subjectName: name,
+              subjectCode: code,
+            ),
           ),
           (
             icon: Icons.description_rounded,

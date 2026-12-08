@@ -141,7 +141,9 @@ class AllNotesScreen extends StatefulWidget {
     this.initialSubjectId,
     this.initialSubjectName,
     this.autoOpenCreate = false,
+    this.noteToOpen,
     this.showBackButton = false,
+    this.onNoteCreated,
     this.onOpenProfile,
     this.driveStatusChecker,
   });
@@ -160,9 +162,15 @@ class AllNotesScreen extends StatefulWidget {
   /// Abre el diálogo de crear al iniciar (con el prefijo de materia).
   final bool autoOpenCreate;
 
+  /// Abre el detalle de este apunte al terminar de cargar la lista.
+  final LocalNote? noteToOpen;
+
   /// Muestra back en el header (UX consolidar: volver a Materiales al
   /// navegar desde academic; en el shell va false).
   final bool showBackButton;
+
+  /// Se invoca con el id local al guardar, antes de completar la sincronización.
+  final Future<void> Function(String noteId)? onNoteCreated;
 
   /// Lleva a la tarjeta «Google Drive» del perfil. Si se entrega (shell
   /// principal), se muestra la sugerencia de conectar Drive cuando la cuenta
@@ -385,6 +393,14 @@ class AllNotesScreenState extends State<AllNotesScreen> {
     NoteCopyRunner.completed.addListener(_onNoteCopyCompleted);
     DriveSyncSignal.requests.addListener(_onDriveSyncRequested);
     DriveSyncSignal.localRefreshes.addListener(_onLocalNotesRefreshRequested);
+    final noteToOpen = widget.noteToOpen;
+    if (noteToOpen != null) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        _notesFuture.then((_) {
+          if (mounted) unawaited(_openNoteViewer(noteToOpen));
+        });
+      });
+    }
     if (widget.autoOpenCreate) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (mounted) {
@@ -3153,6 +3169,7 @@ class AllNotesScreenState extends State<AllNotesScreen> {
           _noteTags[note.id] = visibility == 'public' ? 'General' : 'Privado';
           final tempId = note.id;
           var persistedAttachments = false;
+          var persistedLocally = false;
           if (_useMemoryFallback) {
             setState(() {
               _memoryFallback.insert(0, note);
@@ -3188,6 +3205,7 @@ class AllNotesScreenState extends State<AllNotesScreen> {
                   );
                 }
               });
+              persistedLocally = true;
               if (!persistedAttachments) {
                 _notifySnack(
                   'No hay espacio offline para guardar estos adjuntos en el '
@@ -3206,6 +3224,24 @@ class AllNotesScreenState extends State<AllNotesScreen> {
                 _likesCount[note.id] = 0;
               });
               _applySearch(_currentQuery);
+            }
+          }
+          if (widget.onNoteCreated != null) {
+            if (persistedLocally) {
+              try {
+                await widget.onNoteCreated!(note.id);
+              } catch (error) {
+                debugPrint('[Notes] onNoteCreated para $tempId falló: $error');
+                _notifySnack(
+                  'El apunte se creó, pero no se pudo asociar a la unidad.',
+                  ok: false,
+                );
+              }
+            } else {
+              _notifySnack(
+                'El apunte quedó solo en memoria y no se pudo asociar a la unidad.',
+                ok: false,
+              );
             }
           }
           // Pipeline completo registrado: abrir la nota espera este Future

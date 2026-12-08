@@ -127,9 +127,25 @@ class LocalNotesRepository {
         ownerUserId: temp.ownerUserId ?? existing?.ownerUserId,
         needsSync: edited,
       );
+      final unitLinks = await (db.select(
+        db.unitNoteLinks,
+      )..where((t) => t.noteId.equals(tempId))).get();
       await (db.update(db.pendingNoteAttachments)
             ..where((t) => t.noteId.equals(tempId)))
           .write(PendingNoteAttachmentsCompanion(noteId: Value(realId)));
+      for (final link in unitLinks) {
+        await db
+            .into(db.unitNoteLinks)
+            .insertOnConflictUpdate(
+              UnitNoteLinksCompanion.insert(
+                unitContentId: link.unitContentId,
+                noteId: realId,
+              ),
+            );
+      }
+      await (db.delete(
+        db.unitNoteLinks,
+      )..where((t) => t.noteId.equals(tempId))).go();
       await (db.delete(db.localNotes)..where((t) => t.id.equals(tempId))).go();
       await db
           .into(db.localNotes)
@@ -280,6 +296,53 @@ class LocalNotesRepository {
     return query.get();
   }
 
+  /// Lista los apuntes asociados a una unidad, sin exponer apuntes de otra
+  /// cuenta aunque el dispositivo conserve datos de varias sesiones.
+  Future<List<LocalNote>> getNotesForUnit(
+    String unitContentId, {
+    String? ownerId,
+  }) async {
+    final query =
+        db.select(db.localNotes).join([
+            innerJoin(
+              db.unitNoteLinks,
+              db.unitNoteLinks.noteId.equalsExp(db.localNotes.id),
+            ),
+          ])
+          ..where(db.unitNoteLinks.unitContentId.equals(unitContentId))
+          ..where(_ownerFilter(db.localNotes, ownerId))
+          ..orderBy([OrderingTerm.desc(db.localNotes.updatedAt)]);
+    final rows = await query.get();
+    return rows.map((row) => row.readTable(db.localNotes)).toList();
+  }
+
+  /// Vincula un apunte existente con una unidad. Repetir el vínculo es seguro.
+  Future<void> linkNoteToUnit({
+    required String unitContentId,
+    required String noteId,
+  }) async {
+    await db
+        .into(db.unitNoteLinks)
+        .insertOnConflictUpdate(
+          UnitNoteLinksCompanion.insert(
+            unitContentId: unitContentId,
+            noteId: noteId,
+          ),
+        );
+  }
+
+  /// Quita solo la asociación; conserva el apunte.
+  Future<void> unlinkNoteFromUnit({
+    required String unitContentId,
+    required String noteId,
+  }) async {
+    await (db.delete(db.unitNoteLinks)..where(
+          (t) =>
+              t.unitContentId.equals(unitContentId) & t.noteId.equals(noteId),
+        ))
+        .go();
+  }
+
   /// Elimina una nota por id (útil para sincronización).
   /// Opera sobre `local_notes`; el trigger AFTER DELETE limpia el índice FTS.
   Future<void> deleteNote(String id) async {
@@ -290,6 +353,9 @@ class LocalNotesRepository {
     await db.transaction(() async {
       await (db.delete(
         db.pendingNoteAttachments,
+      )..where((t) => t.noteId.equals(id))).go();
+      await (db.delete(
+        db.unitNoteLinks,
       )..where((t) => t.noteId.equals(id))).go();
       await (db.delete(db.localNotes)..where((t) => t.id.equals(id))).go();
     });
