@@ -35,6 +35,10 @@ dependencies:
   # Use with the CupertinoIcons class for iOS style icons.
   cupertino_icons: ^1.0.8
   http: ^1.6.0
+  # Lectura de .xlsx (zip + XML) para importar tareas a la Hoja de Sprint.
+  # Ya venían como dependencias transitivas: no agregan descargas nuevas.
+  archive: ^4.3.0
+  xml: ^7.0.1
   crypto: ^3.0.7
   drift: ^2.34.0
   sqlite3: ^3.5.0
