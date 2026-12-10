@@ -98,6 +98,9 @@ void main() {
     await pumpGroups(tester, const Size(1440, 900), service: service);
 
     expect(find.text('MIS GRUPOS'), findsOneWidget);
+    // La etiqueta decorativa sobre el encabezado fue retirada.
+    expect(find.text('CARPETAS DE PROYECTO'), findsNothing);
+    expect(find.byIcon(Icons.folder_special_rounded), findsNothing);
     expect(find.text('Cálculo II - Grupo Alpha'), findsOneWidget);
     expect(find.text('MAT1002'), findsOneWidget);
     expect(find.text('INF220'), findsOneWidget);

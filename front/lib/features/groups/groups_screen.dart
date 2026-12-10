@@ -1,6 +1,6 @@
 // Ruta: front/lib/features/groups/groups_screen.dart
 //
-// 'Credenciales / Carpetas de Proyecto': tarjetas de grupo con datos REALES
+// 'Mis grupos': tarjetas de grupo con datos REALES
 // de GET /me/overview (Benjamín). Ver:
 // - back/social/internal/handler/http/view_handler.go:29 MyOverview
 // - back/social/internal/model/views.go:36-42 MyOverview/GroupCard
@@ -436,11 +436,6 @@ class _GroupsScreenState extends State<GroupsScreen> {
     final titleColumn = Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        const _FolderStamp(
-          label: 'Carpetas de proyecto',
-          icon: Icons.folder_special_rounded,
-        ),
-        const SizedBox(height: AppDimens.spaceSm),
         Text(
           'MIS GRUPOS',
           style: TextStyle(
