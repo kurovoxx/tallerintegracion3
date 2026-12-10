@@ -8,6 +8,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'package:taller_integracion_front/features/academic/academic_api.dart';
 import 'package:taller_integracion_front/features/academic/academic_models.dart';
 import 'package:taller_integracion_front/features/academic/academic_mappers.dart';
+import 'package:taller_integracion_front/core/services/friendly_error.dart';
 import 'package:taller_integracion_front/core/services/session_manager.dart';
 
 void main() {
@@ -259,7 +260,9 @@ void main() {
       );
       expect(first.createdIds, hasLength(1));
       expect(first.failed.keys, [3]);
-      expect(first.failed[3], contains('boom'));
+      // El mensaje al usuario ya no es el texto crudo del backend.
+      expect(first.failed[3], kErrorServidor);
+      expect(first.failed[3], isNot(contains('boom')));
 
       // Reintento: verifica por GET, omite el día 1, no duplica.
       posts = 0;

@@ -331,6 +331,16 @@ void main() {
     expect(h.purged, ['user-a']);
   });
 
+  // La vista no expone el código HTTP: cada fallo se explica en palabras.
+  const detallePorStatus = {
+    403: 'No se pudo completar la solicitud. Inténtalo de nuevo.',
+    409: 'No se pudo completar la solicitud. Inténtalo de nuevo.',
+    500: 'Tuvimos un problema al procesar la solicitud. Inténtalo en unos '
+        'minutos.',
+    503: 'El servicio de cuentas no está disponible en este momento. '
+        'Inténtalo más tarde.',
+  };
+
   for (final status in [403, 409, 500, 503]) {
     testWidgets(
       '$status sin inicio confirmado conserva todo y permite reintentar',
@@ -348,7 +358,8 @@ void main() {
         await tester.pumpAndSettle();
 
         expect(find.text('NO SE ELIMINÓ LA CUENTA'), findsOneWidget);
-        expect(find.textContaining('($status)'), findsOneWidget);
+        expect(find.textContaining(detallePorStatus[status]!), findsOneWidget);
+        expect(find.textContaining('($status)'), findsNothing);
         expect(h.identity.deletes, 1);
         expect(h.identity.statusChecks, 1);
         expect(h.purged, isEmpty);

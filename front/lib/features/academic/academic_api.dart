@@ -12,6 +12,7 @@ import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:http/http.dart' as http;
 
 import '../../core/services/authed_client.dart';
+import '../../core/services/friendly_error.dart';
 import '../../core/services/session_manager.dart';
 import 'academic_mappers.dart';
 import 'academic_models.dart';
@@ -144,42 +145,11 @@ class AcademicApi {
   }
 
   AcademicApiException _toError(http.Response res, String fallback) {
-    String message = fallback;
-    String? code;
-    try {
-      if (res.body.isNotEmpty) {
-        final body = jsonDecode(utf8.decode(res.bodyBytes));
-        if (body is Map) {
-          final err = body['error'];
-          if (err is Map) {
-            code = err['code']?.toString();
-            message = err['message']?.toString() ?? err.toString();
-          } else if (err is String) {
-            message = err;
-          } else if (body['message'] is String) {
-            message = body['message'] as String;
-          }
-        }
-      }
-    } catch (_) {}
-    if (res.statusCode == 401) {
-      message = 'No autorizado (401). Revisa tu sesión.';
-      code ??= 'unauthorized';
-    }
-    if (res.statusCode == 403) {
-      message = 'Acceso denegado (403).';
-      code ??= 'forbidden';
-    }
-    if (res.statusCode == 404) {
-      message = 'No encontrado (404).';
-      code ??= 'not_found';
-    }
-    if (res.statusCode == 503) {
-      message = 'Servicio no disponible (503). Intenta más tarde.';
-      code ??= 'unavailable';
-    }
+    // El mensaje se traduce con el catálogo común: al usuario nunca le llega
+    // el status ni el código, solo una frase entendible (ver friendly_error).
+    final code = codigoDeError(res.bodyBytes) ?? codigoPorStatus(res.statusCode);
     return AcademicApiException(
-      message,
+      mensajeHumanoDe(res.statusCode, code, generico: fallback),
       statusCode: res.statusCode,
       code: code,
     );

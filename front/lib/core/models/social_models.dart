@@ -7,21 +7,24 @@
 // - GET /groups/:id/sprint-sheet -> sprintTaskToJSON
 // No inventa campos que el backend no entregue (ej. subject, avatares).
 
+import '../../core/services/friendly_error.dart';
 import 'profile_models.dart' show normalizePublicId;
 
-class SocialApiException implements Exception {
+class SocialApiException implements Exception, ApiFailure {
   SocialApiException(this.message, {this.statusCode, this.code});
 
   final String message;
+  @override
   final int? statusCode;
-  final String? code;
 
   @override
-  String toString() {
-    final c = code ?? 'error';
-    final s = statusCode?.toString() ?? '?';
-    return '[$c:$s] $message';
-  }
+  final String? code;
+
+  /// Para logs: conserva código y status fuera de la vista del usuario.
+  String get debugLabel => '[${code ?? 'error'}:${statusCode ?? '?'}] $message';
+
+  @override
+  String toString() => message;
 }
 
 String _str(Map<String, dynamic> j, String key, [String fallback = '']) {

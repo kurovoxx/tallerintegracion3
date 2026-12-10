@@ -6,6 +6,7 @@ import 'dart:typed_data';
 import 'package:http/http.dart' as http;
 
 import 'api_config.dart';
+import 'friendly_error.dart';
 import 'session_manager.dart';
 
 // Cliente para el microservicio IA (desplegado en cluster externo).
@@ -61,7 +62,8 @@ class AiService {
           msg.contains('failed to fetch') ||
           msg.contains('SSL')) {
         throw AiApiException(
-          'No se pudo conectar con el servicio de IA. El certificado SSL del servidor no es válido para el navegador. Contacta al administrador para configurar un certificado SSL válido en ia-hlepio.dev.censei.cl.',
+          'No pudimos conectar con el asistente por un problema de seguridad '
+          'del servidor. Inténtalo más tarde o avisa al administrador.',
           statusCode: 0,
           code: 'ssl_certificate_invalid',
         );
@@ -70,13 +72,15 @@ class AiService {
           msg.contains('Connection closed') ||
           msg.contains('ClientException')) {
         throw AiApiException(
-          'La conexión con el servidor de IA se cerró antes de recibir la respuesta. Esto suele deberse a que el archivo excede el tamaño permitido en el servidor (intenta con un PDF más pequeño) o a que el servidor tardó demasiado en responder. Contacta al administrador de ia-hlepio.dev.censei.cl.',
+          'La conexión con el asistente se cortó antes de recibir la '
+          'respuesta. Si el archivo es muy grande, prueba con uno más '
+          'pequeño e inténtalo de nuevo.',
           statusCode: 0,
           code: 'connection_closed',
         );
       }
       throw AiApiException(
-        'Error de red al conectar con el servicio de IA: $e',
+        kErrorIaNoDisponible,
         statusCode: 0,
         code: 'network_error',
       );
@@ -84,25 +88,12 @@ class AiService {
   }
 
   AiApiException _toError(http.Response res) {
-    String message = 'Error HTTP ${res.statusCode}';
-    String? code;
-    try {
-      if (res.body.isNotEmpty) {
-        final body = jsonDecode(utf8.decode(res.bodyBytes));
-        if (body is Map) {
-          final err = body['error'];
-          if (err is Map) {
-            code = err['code']?.toString();
-            message = err['message']?.toString() ?? err.toString();
-          } else if (err is String) {
-            message = err;
-          } else if (body['message'] is String) {
-            message = body['message'] as String;
-          }
-        }
-      }
-    } catch (_) {}
-    return AiApiException(message, statusCode: res.statusCode, code: code);
+    final code = codigoDeError(res.bodyBytes) ?? codigoPorStatus(res.statusCode);
+    return AiApiException(
+      mensajeHumanoDe(res.statusCode, code, generico: kErrorIaNoDisponible),
+      statusCode: res.statusCode,
+      code: code,
+    );
   }
 
   void dispose() {
@@ -124,13 +115,19 @@ class AiConversionResult {
   final String provider;
 }
 
-class AiApiException implements Exception {
+class AiApiException implements Exception, ApiFailure {
   AiApiException(this.message, {this.statusCode, this.code});
 
   final String message;
+  @override
   final int? statusCode;
-  final String? code;
 
   @override
-  String toString() => 'AiApiException: $message (status: $statusCode, code: $code)';
+  final String? code;
+
+  /// Para logs: conserva código y status fuera de la vista del usuario.
+  String get debugLabel => '[${code ?? 'error'}:${statusCode ?? '?'}] $message';
+
+  @override
+  String toString() => message;
 }

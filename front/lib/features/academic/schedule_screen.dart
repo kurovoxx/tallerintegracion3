@@ -11,6 +11,7 @@ import 'package:flutter/material.dart';
 
 import '../../core/common_widgets.dart';
 import '../../core/models/social_models.dart';
+import '../../core/services/friendly_error.dart';
 import '../../core/services/social_service.dart';
 import '../../core/theme/app_theme.dart';
 import '../../core/widgets/neobrutalism.dart';
@@ -634,9 +635,9 @@ class _ScheduleScreenState extends State<ScheduleScreen> {
         }
       }
     } on AcademicApiException catch (e) {
-      errors.add('No se pudieron cargar tus evaluaciones: ${e.message}');
+      errors.add(conCausa('No se pudieron cargar tus evaluaciones.', e));
     } catch (e) {
-      errors.add('No se pudieron cargar tus evaluaciones: $e');
+      errors.add(conCausa('No se pudieron cargar tus evaluaciones.', e));
     }
     out.sort((a, b) => a.date.compareTo(b.date));
     if (!mounted) return;
@@ -689,7 +690,9 @@ class _ScheduleScreenState extends State<ScheduleScreen> {
         );
       }
     } catch (error) {
-      errors.add('No se pudieron cargar tus eventos personales: $error');
+      errors.add(
+        conCausa('No se pudieron cargar tus eventos personales.', error),
+      );
     }
 
     try {
@@ -707,14 +710,16 @@ class _ScheduleScreenState extends State<ScheduleScreen> {
             );
           } catch (error) {
             errors.add(
-              '${group.name}: no se pudieron cargar las reuniones ($error).',
+              '${group.name}: '
+              '${conCausa('No se pudieron cargar las reuniones.', error)}',
             );
           }
           try {
             sprintSheets = await _socialService.listSprintSheets(group.groupId);
           } catch (error) {
             errors.add(
-              '${group.name}: no se pudieron cargar los sprints ($error).',
+              '${group.name}: '
+              '${conCausa('No se pudieron cargar los sprints.', error)}',
             );
           }
           return _CalendarGroupEvents(
@@ -762,7 +767,9 @@ class _ScheduleScreenState extends State<ScheduleScreen> {
         }
       }
     } catch (error) {
-      errors.add('No se pudieron cargar las reuniones y sprints: $error');
+      errors.add(
+        conCausa('No se pudieron cargar las reuniones y sprints.', error),
+      );
     }
 
     events.sort((a, b) => a.dateTime.compareTo(b.dateTime));
@@ -952,7 +959,9 @@ class _ScheduleScreenState extends State<ScheduleScreen> {
       if (mounted) await _loadCalendarEvents();
     } catch (error) {
       if (!mounted) return;
-      setState(() => _calendarError = 'No se pudo eliminar el evento: $error');
+      setState(
+        () => _calendarError = conCausa('No se pudo eliminar el evento.', error),
+      );
     }
   }
 
@@ -4184,7 +4193,7 @@ class _CalendarEventEditorState extends State<_CalendarEventEditor> {
     } catch (error) {
       if (mounted) {
         setState(() {
-          _error = 'No se pudo guardar el evento: $error';
+          _error = conCausa('No se pudo guardar el evento.', error);
           _saving = false;
         });
       }

@@ -3,6 +3,8 @@
 // - back/infacadem/cmd/server/main.go (rutas /curricula, /subjects, /schedules)
 // - back/infacadem/internal/model/{curriculum,subject,schedule}.go (tags json)
 // - back/infacadem/internal/handler/http/present.go (horas "15:04:05")
+import '../../core/services/friendly_error.dart';
+
 class AcademicCalendarEvent {
   AcademicCalendarEvent({
     required this.id,
@@ -189,19 +191,21 @@ class AcademicScheduleSlot {
   }
 }
 
-class AcademicApiException implements Exception {
+class AcademicApiException implements Exception, ApiFailure {
   AcademicApiException(this.message, {this.statusCode, this.code});
 
   final String message;
+  @override
   final int? statusCode;
-  final String? code;
 
   @override
-  String toString() {
-    final c = code ?? 'error';
-    final s = statusCode?.toString() ?? '?';
-    return '[$c:$s] $message';
-  }
+  final String? code;
+
+  /// Para logs: conserva código y status fuera de la vista del usuario.
+  String get debugLabel => '[${code ?? 'error'}:${statusCode ?? '?'}] $message';
+
+  @override
+  String toString() => message;
 }
 
 // Nota con score en escala backend (10-70, null = pendiente) y peso como

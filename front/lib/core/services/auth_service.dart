@@ -2,6 +2,7 @@ import 'dart:convert';
 import 'package:http/http.dart' as http;
 
 import 'api_config.dart';
+import 'friendly_error.dart';
 
 class AuthService {
   AuthService({http.Client? client}) : _client = client ?? http.Client();
@@ -322,15 +323,14 @@ class AuthService {
               return msg;
           }
         }
-        if (code is String && code.isNotEmpty) return code;
+        if (code is String && code.isNotEmpty) {
+          return mensajeHumanoDe(statusCode, code, generico: kErrorGenerico);
+        }
       }
       if (err is String && err.isNotEmpty) return err;
     }
-    // Fallback genérico por status
-    if (statusCode == 409) return 'Conflicto: recurso ya existe.';
-    if (statusCode == 401) return 'No autorizado.';
-    if (statusCode == 400) return 'Datos inválidos.';
-    return 'No fue posible completar la solicitud. Código HTTP: $statusCode';
+    // Fallback genérico por status, sin exponer el código HTTP.
+    return mensajeHumanoDe(statusCode, null, generico: kErrorGenerico);
   }
 
   /// `error.code` del contrato `{ "error": { "code", "message" } }`, o null.

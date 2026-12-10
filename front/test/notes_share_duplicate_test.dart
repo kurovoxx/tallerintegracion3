@@ -107,6 +107,6 @@ void main() {
       contains('no tienes permiso'),
     );
     expect(notesFriendlyMessage(429, 'rate_limited'), contains('copias'));
-    expect(notesFriendlyMessage(-1, null), contains('Sin conexión'));
+    expect(notesFriendlyMessage(-1, null), contains('conectar'));
   });
 }

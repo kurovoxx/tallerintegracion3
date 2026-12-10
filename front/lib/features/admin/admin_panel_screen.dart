@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 
 import '../../core/common_widgets.dart';
 import '../../core/services/session_manager.dart';
+import '../../core/services/friendly_error.dart';
 import '../../core/theme/app_theme.dart';
 import '../../core/widgets/neobrutalism.dart';
 import 'admin_api.dart';
@@ -168,7 +169,7 @@ class _OverviewTabState extends State<_OverviewTab> {
     } catch (e) {
       if (!mounted) return;
       setState(() {
-        _error = 'No se pudieron cargar las métricas: $e';
+        _error = conCausa('No se pudieron cargar las métricas.', e);
         _loading = false;
       });
     }
@@ -348,9 +349,9 @@ class _UsersTabState extends State<_UsersTab> {
         _loading = false;
         _loadingMore = false;
         if (more) {
-          _snack(context, 'No se pudieron cargar más usuarios: $e');
+          _snack(context, conCausa('No se pudieron cargar más usuarios.', e));
         } else {
-          _error = 'No se pudieron cargar los usuarios: $e';
+          _error = conCausa('No se pudieron cargar los usuarios.', e);
         }
       });
     }
@@ -678,7 +679,7 @@ class _ResourcesTabState extends State<_ResourcesTab> {
     } catch (e) {
       if (!mounted) return;
       setState(() {
-        _error = 'No se pudieron cargar los recursos: $e';
+        _error = conCausa('No se pudieron cargar los recursos.', e);
         _loading = false;
       });
     }

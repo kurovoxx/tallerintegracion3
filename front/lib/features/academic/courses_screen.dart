@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import '../../core/common_widgets.dart';
 import '../../core/services/courses_service.dart';
+import '../../core/services/friendly_error.dart';
 import '../../core/theme/app_theme.dart';
 import '../../core/widgets/neobrutalism.dart';
 import 'academic_api.dart';
@@ -1453,7 +1454,7 @@ class _CourseDetailScreenState extends State<CourseDetailScreen> {
       setState(() => _deleting = false);
       messenger.showSnackBar(
         SnackBar(
-          content: Text('No se pudo eliminar el curso: $e'),
+          content: Text(conCausa('No se pudo eliminar el curso.', e)),
           backgroundColor: AppColors.border,
         ),
       );

@@ -5,6 +5,7 @@ import '../../core/database/app_database.dart';
 import '../../core/database/app_database_manager.dart';
 import '../../core/database/local_unit_grades_repository.dart';
 import '../../core/database/local_notes_repository.dart';
+import '../../core/services/friendly_error.dart';
 import '../../core/services/session_manager.dart';
 import '../../core/theme/app_theme.dart';
 import '../../core/widgets/neobrutalism.dart';
@@ -387,7 +388,7 @@ class _ContentsTabState extends State<ContentsTab> {
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
-          content: Text('No se pudieron actualizar los apuntes: $error'),
+          content: Text(conCausa('No se pudieron actualizar los apuntes.', error)),
           backgroundColor: AppColors.error,
         ),
       );
@@ -515,7 +516,7 @@ class _ContentsTabState extends State<ContentsTab> {
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
-          content: Text('No se pudo asociar la evaluación: $error'),
+          content: Text(conCausa('No se pudo asociar la evaluación.', error)),
           backgroundColor: AppColors.errorDeep,
         ),
       );
@@ -539,7 +540,7 @@ class _ContentsTabState extends State<ContentsTab> {
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
-          content: Text('No se pudo quitar la evaluación: $error'),
+          content: Text(conCausa('No se pudo quitar la evaluación.', error)),
           backgroundColor: AppColors.errorDeep,
         ),
       );
@@ -584,7 +585,7 @@ class _ContentsTabState extends State<ContentsTab> {
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
-          content: Text('No se pudo actualizar la nota: $error'),
+          content: Text(conCausa('No se pudo actualizar la nota.', error)),
           backgroundColor: AppColors.errorDeep,
         ),
       );
@@ -602,7 +603,7 @@ class _ContentsTabState extends State<ContentsTab> {
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
-          content: Text('No se pudo quitar el apunte: $error'),
+          content: Text(conCausa('No se pudo quitar el apunte.', error)),
           backgroundColor: AppColors.error,
         ),
       );

@@ -4,18 +4,25 @@ import 'package:http/http.dart' as http;
 
 import 'api_config.dart';
 import 'authed_client.dart';
+import 'friendly_error.dart';
 import 'session_manager.dart';
 
 /// Error human-readable de la API de notas compartidas (Notes HTTP).
-class NotesApiException implements Exception {
+class NotesApiException implements Exception, ApiFailure {
   NotesApiException(this.message, {this.statusCode, this.code});
 
   final String message;
+  @override
   final int? statusCode;
-  final String? code;
 
   @override
-  String toString() => '[${code ?? 'error'}:${statusCode ?? '?'}] $message';
+  final String? code;
+
+  /// Para logs: conserva código y status fuera de la vista del usuario.
+  String get debugLabel => '[${code ?? 'error'}:${statusCode ?? '?'}] $message';
+
+  @override
+  String toString() => message;
 }
 
 /// Nota compartida con un grupo tal como la devuelve
@@ -144,46 +151,11 @@ class NotesSharingService {
   }
 
   NotesApiException _toError(http.Response res) {
-    String message = 'Error HTTP ${res.statusCode}';
-    String? code;
-    try {
-      if (res.body.isNotEmpty) {
-        final body = jsonDecode(utf8.decode(res.bodyBytes));
-        if (body is Map) {
-          final err = body['error'];
-          if (err is Map) {
-            code = err['code']?.toString();
-            message = err['message']?.toString() ?? err.toString();
-          } else if (err is String) {
-            message = err;
-          }
-        }
-      }
-    } catch (_) {}
-    switch (res.statusCode) {
-      case 401:
-        message = 'Tu sesión venció. Vuelve a iniciar sesión.';
-        code ??= 'unauthorized';
-        break;
-      case 403:
-        message = 'No tienes permiso (403). Debes ser miembro del grupo.';
-        code ??= 'forbidden';
-        break;
-      case 404:
-        message = 'No encontrado (404).';
-        code ??= 'not_found';
-        break;
-      case 409:
-        // already_shared: la nota ya tiene vínculo con este grupo (UNIQUE
-        // note_id+group_id en el backend). Mensaje claro, no "Conflicto".
-        if (code == 'already_shared') {
-          message = 'Este apunte ya está compartido en este grupo.';
-        } else {
-          message = 'Conflicto (409).';
-          code ??= 'conflict';
-        }
-        break;
-    }
+    final code = codigoDeError(res.bodyBytes) ?? codigoPorStatus(res.statusCode);
+    // En compartir con grupos, 403 = no ser miembro del grupo.
+    final message = res.statusCode == 403
+        ? kErrorNoMiembro
+        : mensajeHumanoDe(res.statusCode, code);
     return NotesApiException(message, statusCode: res.statusCode, code: code);
   }
 

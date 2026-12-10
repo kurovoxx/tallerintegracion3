@@ -6,6 +6,7 @@ import 'package:http/http.dart' as http;
 import '../models/social_models.dart';
 import 'api_config.dart';
 import 'authed_client.dart';
+import 'friendly_error.dart';
 import 'session_manager.dart';
 
 // Cliente SOLO para Social (grupos/workspace/todo/sprint/meetings).
@@ -43,43 +44,13 @@ class SocialService {
   }
 
   SocialApiException _toError(http.Response res) {
-    String message = 'Error HTTP ${res.statusCode}';
-    String? code;
-    try {
-      if (res.body.isNotEmpty) {
-        final body = jsonDecode(utf8.decode(res.bodyBytes));
-        if (body is Map) {
-          final err = body['error'];
-          if (err is Map) {
-            code = err['code']?.toString();
-            message = err['message']?.toString() ?? err.toString();
-          } else if (err is String) {
-            message = err;
-          } else if (body['message'] is String) {
-            message = body['message'] as String;
-          }
-        }
-      }
-    } catch (_) {}
-    if (res.statusCode == 401) {
-      message = 'No autorizado (401). Revisa tu sesión.';
-      code ??= 'unauthorized';
-    }
-    if (res.statusCode == 403) {
-      code ??= 'forbidden';
-      if (code == 'forbidden') {
-        message = 'Acceso denegado (403). Debes ser miembro del grupo.';
-      }
-    }
-    if (res.statusCode == 404) {
-      message = 'No encontrado (404). Revisa el ID del grupo.';
-      code ??= 'not_found';
-    }
-    if (res.statusCode == 503) {
-      message = 'Servicio no disponible (503). Intenta más tarde.';
-      code ??= 'unavailable';
-    }
-    return SocialApiException(message, statusCode: res.statusCode, code: code);
+    // Catálogo común: el usuario ve una frase, no "Error HTTP 404".
+    final code = codigoDeError(res.bodyBytes) ?? codigoPorStatus(res.statusCode);
+    return SocialApiException(
+      mensajeHumanoDe(res.statusCode, code),
+      statusCode: res.statusCode,
+      code: code,
+    );
   }
 
   // GET /me/overview — vista principal global + sidebar.

@@ -1,3 +1,5 @@
+import '../services/friendly_error.dart';
+
 /// Identificador público del perfil: 12 caracteres Crockford Base32 en
 /// minúsculas (60 bits). Excluye i, l, o y u para evitar confusiones al
 /// transcribir. Es lo único que se comparte; nunca el UUID interno.
@@ -194,19 +196,21 @@ String? imageDataUrlOrNull(String? value) {
   return v;
 }
 
-class ProfileApiException implements Exception {
+class ProfileApiException implements Exception, ApiFailure {
   ProfileApiException(this.message, {this.statusCode, this.code});
 
   final String message;
+  @override
   final int? statusCode;
-  final String? code;
 
   @override
-  String toString() {
-    final c = code ?? 'error';
-    final s = statusCode?.toString() ?? '?';
-    return '[$c:$s] $message';
-  }
+  final String? code;
+
+  /// Para logs: conserva código y status fuera de la vista del usuario.
+  String get debugLabel => '[${code ?? 'error'}:${statusCode ?? '?'}] $message';
+
+  @override
+  String toString() => message;
 }
 
 /// Estado de "seguir" respecto a un perfil público.

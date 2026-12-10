@@ -6,6 +6,7 @@ import 'package:http/http.dart' as http;
 import '../models/profile_models.dart';
 import 'api_config.dart';
 import 'authed_client.dart';
+import 'friendly_error.dart';
 import 'session_manager.dart';
 
 // Cliente SOLO para Perfil (Auth/Identity).
@@ -68,27 +69,12 @@ class ProfileService {
   }
 
   ProfileApiException _toError(http.Response res) {
-    String message = 'Error HTTP ${res.statusCode}';
-    String? code;
-    try {
-      if (res.body.isNotEmpty) {
-        final body = jsonDecode(utf8.decode(res.bodyBytes));
-        if (body is Map) {
-          final err = body['error'];
-          if (err is Map) {
-            code = err['code']?.toString();
-            message = err['message']?.toString() ?? err.toString();
-          } else if (err is String) {
-            message = err;
-          }
-        }
-      }
-    } catch (_) {}
-    if (res.statusCode == 401) {
-      message = 'No autorizado (401). Revisa tu sesión.';
-      code ??= 'unauthorized';
-    }
-    return ProfileApiException(message, statusCode: res.statusCode, code: code);
+    final code = codigoDeError(res.bodyBytes) ?? codigoPorStatus(res.statusCode);
+    return ProfileApiException(
+      mensajeHumanoDe(res.statusCode, code),
+      statusCode: res.statusCode,
+      code: code,
+    );
   }
 
   // GET /profile/me -> 200 {display_name, photo_url, phone, institution, description, visibility}

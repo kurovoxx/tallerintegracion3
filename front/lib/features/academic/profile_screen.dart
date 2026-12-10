@@ -18,6 +18,7 @@ import '../../core/services/account_deletion_service.dart';
 import '../../core/services/api_config.dart';
 import '../../core/services/auth_service.dart';
 import '../../core/services/profile_service.dart';
+import '../../core/services/friendly_error.dart';
 import '../../core/services/session_expiry_navigation.dart';
 import '../../core/services/session_manager.dart';
 import '../notes/drive_sync_signal.dart';
@@ -689,7 +690,11 @@ class _ProfileScreenState extends State<ProfileScreen> {
         messenger.showSnackBar(
           SnackBar(
             content: Text(
-              'No se desconectó Drive: no se pudieron borrar todos los apuntes ($e).',
+              conCausa(
+                'No se desconectó Drive: no se pudieron borrar todos los '
+                'apuntes.',
+                e,
+              ),
             ),
           ),
         );
@@ -714,7 +719,11 @@ class _ProfileScreenState extends State<ProfileScreen> {
         setState(() => _driveStatus = _DriveStatus.connected);
         final message = e is OfflineAttachmentQuotaException
             ? 'No se desconectó Drive: ${e.toString()}'
-            : 'No se desconectó Drive: no se pudo completar la copia local ($e).';
+            : conCausa(
+                'No se desconectó Drive: no se pudo completar la copia '
+                'local.',
+                e,
+              );
         messenger.showSnackBar(SnackBar(content: Text(message)));
         return;
       }

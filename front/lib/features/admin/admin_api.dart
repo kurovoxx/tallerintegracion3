@@ -4,17 +4,24 @@ import 'package:http/http.dart' as http;
 
 import '../../core/services/api_config.dart';
 import '../../core/services/authed_client.dart';
+import '../../core/services/friendly_error.dart';
 import '../../core/services/session_manager.dart';
 
 // Cliente del panel de administración de plataforma (auth: /admin/*).
 // Contrato: endpointDoc/Auth/Admin/ADMIN-panel.md.
 
-class AdminApiException implements Exception {
+class AdminApiException implements Exception, ApiFailure {
   AdminApiException(this.message, {this.code, this.statusCode});
 
   final String message;
+  @override
   final String? code;
+
+  @override
   final int? statusCode;
+
+  /// Para logs: conserva código y status fuera de la vista del usuario.
+  String get debugLabel => '[${code ?? 'error'}:${statusCode ?? '?'}] $message';
 
   @override
   String toString() => message;
@@ -222,16 +229,12 @@ class AdminApi {
     });
     final text = utf8.decode(res.bodyBytes);
     if (res.statusCode < 200 || res.statusCode >= 300) {
-      String message = 'Error HTTP ${res.statusCode}';
-      String? code;
-      try {
-        final err = (jsonDecode(text) as Map)['error'];
-        if (err is Map) {
-          code = err['code']?.toString();
-          message = err['message']?.toString() ?? message;
-        }
-      } catch (_) {}
-      throw AdminApiException(message, code: code, statusCode: res.statusCode);
+      final code = codigoDeError(res.bodyBytes) ?? codigoPorStatus(res.statusCode);
+      throw AdminApiException(
+        mensajeHumanoDe(res.statusCode, code),
+        code: code,
+        statusCode: res.statusCode,
+      );
     }
     return text.isEmpty ? null : jsonDecode(text);
   }

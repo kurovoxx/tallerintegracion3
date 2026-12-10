@@ -258,13 +258,18 @@ class _AccountDeletionDialogState extends State<AccountDeletionDialog> {
   String _failureDetail(AccountDeletionResult result) {
     final status = result.httpStatus;
     if (status == null) {
-      return 'Sin respuesta del servidor (conexión o tiempo de espera).';
+      return 'No pudimos conectar con el servidor. Revisa tu conexión e '
+          'inténtalo de nuevo.';
     }
     if (status == 503) {
-      return 'El servicio de cuentas no está disponible (503).';
+      return 'El servicio de cuentas no está disponible en este momento. '
+          'Inténtalo más tarde.';
     }
-    if (status >= 500) return 'Error del servidor ($status).';
-    return 'Respuesta inesperada del servidor ($status).';
+    if (status >= 500) {
+      return 'Tuvimos un problema al procesar la solicitud. Inténtalo en unos '
+          'minutos.';
+    }
+    return 'No se pudo completar la solicitud. Inténtalo de nuevo.';
   }
 
   // ---------------------------------------------------------------------

@@ -21,6 +21,7 @@ import '../../core/services/api_config.dart';
 import '../../core/services/authed_client.dart';
 import '../../core/services/profile_service.dart';
 import '../../core/services/session_manager.dart';
+import '../../core/services/friendly_error.dart';
 import '../../core/theme/app_theme.dart';
 import '../../core/common_widgets.dart';
 import '../../core/widgets/neobrutalism.dart';
@@ -481,7 +482,7 @@ class AllNotesScreenState extends State<AllNotesScreen> {
           // Con sesión no se siembran demos nuevas: error real.
           if (mounted) {
             setState(() {
-              _error = 'No se pudo abrir la base local: $e';
+              _error = conCausa('No se pudo abrir la base local.', e);
               _backendError = _error;
               _isLoading = false;
             });
@@ -552,7 +553,7 @@ class AllNotesScreenState extends State<AllNotesScreen> {
           _isLoading = false;
           if (hasSession) {
             // Con sesión: error real, no se oculta tras demo.
-            _error = 'No se pudo cargar tus notas: $e';
+            _error = conCausa('No se pudieron cargar tus notas.', e);
             _backendError = _error;
           } else if (_filtered.isEmpty && _memoryFallback.isEmpty) {
             _useMemoryFallback = true;
@@ -2528,7 +2529,7 @@ class AllNotesScreenState extends State<AllNotesScreen> {
         _convertingWord = null;
       });
       debugPrint('[IA] Error inesperado: $e\n$st');
-      _notifySnack('Error al convertir PDF: $e', ok: false);
+      _notifySnack(conCausa('No se pudo convertir el PDF.', e), ok: false);
     }
   }
 

@@ -5,6 +5,7 @@ import 'package:http/http.dart' as http;
 import '../../core/models/profile_models.dart';
 import '../../core/services/api_config.dart';
 import '../../core/services/authed_client.dart';
+import '../../core/services/friendly_error.dart';
 import '../../core/services/session_manager.dart';
 
 /// Nota remota mínima (GET /notes/me) con materia asociada.
@@ -71,50 +72,21 @@ const String kCopyInProgressMessage =
 
 /// Mensaje claro para el usuario según el status/código del backend de notas.
 /// Centraliza los casos de guardados, likes, copia y búsqueda por ID para que
-/// todas las pantallas digan lo mismo.
+/// todas las pantallas digan lo mismo. Delega en el catálogo común
+/// (`friendly_error.dart`) y conserva los dos textos que son más útiles en
+/// Apuntes por ser accionables.
 String notesFriendlyMessage(int? status, String? code, {String? fallback}) {
-  switch (code) {
-    case 'note_deleted':
-      return 'Apunte no disponible: su autor lo eliminó.';
-    case 'note_unavailable':
-      return 'El contenido del apunte no está disponible en Drive.';
-    case 'already_shared':
-      return 'Este apunte ya está compartido en este grupo.';
-    case 'note_not_public':
-      return 'Solo los apuntes públicos pueden compartirse por enlace.';
-    case 'already_saved':
-      return 'Ya tenías este apunte en tus guardados.';
-    case 'already_liked':
-      return 'Ya le diste like a este apunte.';
-    case 'already_copied':
-      return 'Ya copiaste este apunte a tus apuntes.';
-    case 'drive_not_connected':
-      return kDriveRequiredToCopyMessage;
-    case 'copy_in_progress':
-      return kCopyInProgressMessage;
-    case 'cannot_save_own_note':
-      return 'No puedes guardar tus propios apuntes.';
-    case 'rate_limited':
-      return 'Demasiadas copias seguidas. Espera un minuto e inténtalo de nuevo.';
-  }
-  switch (status) {
-    case -1:
-      return 'Sin conexión con el servidor de apuntes.';
-    case 401:
-      return 'Tu sesión venció. Vuelve a iniciar sesión.';
-    case 403:
-      return 'Conecta o renueva tu Google Drive para continuar.';
-    case 404:
-      return 'El apunte no existe o no tienes permiso para verlo.';
-    case 410:
-      return 'Apunte no disponible: su autor lo eliminó.';
-    case 429:
-      return 'Demasiadas solicitudes. Inténtalo en un momento.';
-    case 502:
-    case 503:
-      return 'Google Drive no respondió. Inténtalo más tarde.';
-  }
-  return fallback ?? 'Ocurrió un error con el servidor de apuntes.';
+  if (code == 'drive_not_connected') return kDriveRequiredToCopyMessage;
+  if (code == 'copy_in_progress') return kCopyInProgressMessage;
+  if (code == 'rate_limited') return kErrorCopiasSeguidas;
+  // En Notes un 403 es Drive sin autorizar (OAuth vencido o apunte en otra
+  // cuenta); el backend no distingue ese caso del "no autorizado" genérico.
+  if (status == 403) return kErrorDriveRequerido;
+  if (status == 404) return kErrorApunteInexistente;
+  if (status == 410) return kErrorApunteEliminado;
+  // 502/503 en Notes significan que el upstream de Drive no respondió.
+  if (status == 502 || status == 503) return kErrorDriveNoRespondio;
+  return mensajeHumanoDe(status, code, generico: fallback);
 }
 
 final RegExp _uuidPattern = RegExp(
@@ -504,19 +476,21 @@ class NoteCopyResult {
       );
 }
 
-class NotesApiException implements Exception {
+class NotesApiException implements Exception, ApiFailure {
   NotesApiException(this.message, {this.statusCode, this.code});
 
   final String message;
+  @override
   final int? statusCode;
-  final String? code;
 
   @override
-  String toString() {
-    final c = code ?? 'error';
-    final s = statusCode?.toString() ?? '?';
-    return '[$c:$s] $message';
-  }
+  final String? code;
+
+  /// Para logs: conserva código y status fuera de la vista del usuario.
+  String get debugLabel => '[${code ?? 'error'}:${statusCode ?? '?'}] $message';
+
+  @override
+  String toString() => message;
 }
 
 /// Cliente mínimo del backend de notas para academic (UX materiales).
@@ -563,34 +537,12 @@ class NotesApi {
   }
 
   NotesApiException _toError(http.Response res, String fallback) {
-    String message = fallback;
-    String? code;
-    try {
-      if (res.body.isNotEmpty) {
-        final body = jsonDecode(utf8.decode(res.bodyBytes));
-        if (body is Map) {
-          final err = body['error'];
-          if (err is Map) {
-            code = err['code']?.toString();
-            message = err['message']?.toString() ?? err.toString();
-          } else if (body['message'] is String) {
-            message = body['message'] as String;
-          }
-        }
-      }
-    } catch (_) {}
-    if (res.statusCode == 401) {
-      message = 'No autorizado (401). Revisa tu sesión.';
-      code ??= 'unauthorized';
-    }
-    if (res.statusCode != 401 &&
-        (code == 'note_deleted' ||
-            code == 'already_shared' ||
-            code == 'rate_limited' ||
-            res.statusCode == 410)) {
-      message = notesFriendlyMessage(res.statusCode, code, fallback: message);
-    }
-    return NotesApiException(message, statusCode: res.statusCode, code: code);
+    final code = codigoDeError(res.bodyBytes) ?? codigoPorStatus(res.statusCode);
+    return NotesApiException(
+      notesFriendlyMessage(res.statusCode, code, fallback: fallback),
+      statusCode: res.statusCode,
+      code: code,
+    );
   }
 
   /// GET /notes/me del usuario con sesión.
