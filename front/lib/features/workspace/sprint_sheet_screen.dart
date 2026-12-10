@@ -10,6 +10,8 @@ import '../../core/theme/app_theme.dart';
 import '../../core/widgets/neobrutalism.dart';
 import '../groups/group_permission_switch.dart';
 import 'sprint_editor_dialog.dart';
+import 'sprint_excel_import.dart';
+import 'sprint_import_dialog.dart';
 
 // ---------------------------------------------------------------------------
 // Modelo de datos (tipeado + store estático en memoria para aguantar el hot
@@ -89,11 +91,18 @@ class _Sprint {
 enum _SprintSheetAction { create, edit, delete }
 
 class SprintSheetScreen extends StatefulWidget {
-  const SprintSheetScreen({super.key, this.groupId, SocialService? service})
-    : _serviceOverride = service;
+  const SprintSheetScreen({
+    super.key,
+    this.groupId,
+    SocialService? service,
+    this.pickSpreadsheet,
+  }) : _serviceOverride = service;
 
   final String? groupId;
   final SocialService? _serviceOverride;
+
+  /// Selector de planilla para «Importar Excel». Null = selector nativo.
+  final SprintSpreadsheetPicker? pickSpreadsheet;
 
   @override
   State<SprintSheetScreen> createState() => _SprintSheetScreenState();
@@ -106,6 +115,7 @@ class _SprintSheetScreenState extends State<SprintSheetScreen> {
   List<SprintTask> _realTasks = const [];
   List<SprintSheetInfo> _realSheets = const [];
   bool _creatingReal = false;
+  bool _importingReal = false;
 
   /// Índice de la hoja real seleccionada en el selector.
   int _realSheetIndex = 0;
@@ -142,6 +152,7 @@ class _SprintSheetScreenState extends State<SprintSheetScreen> {
       _realError = null;
       _loadingReal = false;
       _creatingReal = false;
+      _importingReal = false;
       if (_isRealGroup) _loadReal();
       if (mounted) setState(() {});
     }
@@ -632,6 +643,102 @@ class _SprintSheetScreenState extends State<SprintSheetScreen> {
     } finally {
       if (mounted) setState(() => _creatingReal = false);
     }
+  }
+
+  /// Importa tareas desde un .xlsx/.csv: elegir archivo -> leer filas ->
+  /// validar contra los miembros reales -> vista previa -> crear una a una
+  /// con el mismo endpoint que «Nueva tarea» (POST /groups/:id/sprint-sheet).
+  Future<void> _importRealTasks() async {
+    if (!_isRealGroup || _importingReal || _creatingReal) return;
+    void snack(String text, {bool error = true}) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(text),
+          backgroundColor: error ? AppColors.error : AppColors.border,
+        ),
+      );
+    }
+
+    final PickedSpreadsheet? picked;
+    final List<SpreadsheetRow> sheetRows;
+    try {
+      picked = await (widget.pickSpreadsheet ?? pickSprintSpreadsheet)();
+      if (picked == null) return; // Usuario canceló.
+      sheetRows = readSpreadsheetRows(picked.bytes, picked.name);
+    } on SpreadsheetFormatException catch (e) {
+      snack(e.message);
+      return;
+    } catch (_) {
+      snack('No se pudo leer el archivo seleccionado.');
+      return;
+    }
+    final members = await _loadMembers();
+    if (!mounted || members == null) return;
+    if (members.isEmpty) {
+      snack('El grupo aún no tiene miembros para asignar.');
+      return;
+    }
+    final result = parseSprintImport(sheetRows, members);
+    final confirmed = await showSprintImportPreview(
+      context,
+      fileName: picked.name,
+      result: result,
+    );
+    if (!confirmed || !mounted) return;
+
+    setState(() => _importingReal = true);
+    var created = 0;
+    final failedRows = <int>[];
+    String? fatal;
+    try {
+      var sheet = _activeSheet;
+      if (sheet == null) {
+        // Igual que «Nueva tarea»: grupos sin hoja reciben «Sprint 1».
+        final now = DateTime.now();
+        sheet = await _social.saveSprintSheet(
+          groupId: widget.groupId!.trim(),
+          name: 'Sprint 1',
+          start: _iso(now),
+          end: _iso(now.add(const Duration(days: 4))),
+        );
+        _realSheets = [sheet];
+        _realSheetIndex = 0;
+      }
+      for (final row in result.rows) {
+        try {
+          await _social.createSprintTask(
+            groupId: widget.groupId!.trim(),
+            sheetId: sheet.id,
+            title: row.title,
+            assignedTo: row.member.userId,
+            priority: row.priority,
+            status: row.status,
+            estimatedHours: row.estimatedHours,
+          );
+          created++;
+        } on SocialApiException catch (e) {
+          // Sin permisos o sesión: el resto fallaría igual, se corta aquí.
+          if (e.statusCode == 401 || e.statusCode == 403) {
+            fatal = 'No tienes permisos para crear tareas en este sprint.';
+            break;
+          }
+          failedRows.add(row.rowNumber);
+        }
+      }
+    } on SocialApiException catch (_) {
+      fatal = 'No se pudo preparar la hoja de sprint para importar.';
+    } finally {
+      if (mounted) setState(() => _importingReal = false);
+    }
+    if (!mounted) return;
+    final parts = <String>[
+      '$created ${created == 1 ? 'tarea importada' : 'tareas importadas'}.',
+      if (failedRows.isNotEmpty) 'Fallaron las filas ${failedRows.join(', ')}.',
+      ?fatal,
+    ];
+    snack(parts.join(' '), error: fatal != null || failedRows.isNotEmpty);
+    if (created > 0) await _loadReal();
   }
 
   /// Edición de una fila de la tabla rica con persistencia real.
@@ -1618,7 +1725,18 @@ class _SprintSheetScreenState extends State<SprintSheetScreen> {
       tooltip: _creatingReal ? 'Creando tarea...' : 'Nueva tarea',
       size: 44,
       variant: NeobrutalistButtonVariant.accent,
-      onPressed: _creatingReal ? null : () => _createRealTask(),
+      onPressed: _creatingReal || _importingReal
+          ? null
+          : () => _createRealTask(),
+    );
+    final importTasks = NeobrutalistButton(
+      key: const ValueKey('import-sprint-tasks'),
+      label: _importingReal ? 'Importando...' : 'Importar Excel',
+      icon: Icons.upload_file_rounded,
+      variant: NeobrutalistButtonVariant.secondary,
+      onPressed: _importingReal || _creatingReal || _loadingReal
+          ? null
+          : _importRealTasks,
     );
     final reload = NeobrutalistButton(
       label: 'Recargar',
@@ -1727,6 +1845,7 @@ class _SprintSheetScreenState extends State<SprintSheetScreen> {
     );
     final actions = <Widget>[
       createTask,
+      importTasks,
       reload,
       manageSprint,
       NeobrutalistButton(
