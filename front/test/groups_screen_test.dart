@@ -159,6 +159,9 @@ void main() {
     await tester.tap(find.byType(NeobrutalistFab));
     await tester.pumpAndSettle();
     expect(find.text('CREAR GRUPO'), findsOneWidget);
+    expect(find.text('NUEVA CARPETA DE PROYECTO'), findsNothing);
+    expect(find.byIcon(Icons.create_new_folder_rounded), findsNothing);
+    expect(find.byTooltip('Cerrar'), findsOneWidget);
 
     await tester.enterText(find.byType(TextField).first, 'Equipo Física');
     await tester.tap(find.text('CREAR'));

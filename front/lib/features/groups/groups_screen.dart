@@ -1315,48 +1315,6 @@ class _AvatarBox extends StatelessWidget {
   }
 }
 
-class _FolderStamp extends StatelessWidget {
-  const _FolderStamp({required this.label, required this.icon});
-
-  final String label;
-  final IconData icon;
-
-  @override
-  Widget build(BuildContext context) {
-    return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
-      decoration: BoxDecoration(
-        color: AppColors.surfaceLow,
-        border: Border.all(
-          color: AppColors.outline,
-          width: AppDimens.borderWidth,
-        ),
-        borderRadius: BorderRadius.circular(AppDimens.radius),
-      ),
-      child: Row(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          Icon(icon, size: 16, color: AppColors.text),
-          const SizedBox(width: AppDimens.spaceSm),
-          Flexible(
-            child: Text(
-              label.toUpperCase(),
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-              style: TextStyle(
-                fontSize: 10,
-                fontWeight: FontWeight.w900,
-                letterSpacing: 0.7,
-                color: AppColors.text,
-              ),
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-}
-
 // ---------------------------------------------------------------------------
 // Modal de crear grupo (contrato real: name + description?)
 // ---------------------------------------------------------------------------
@@ -1422,21 +1380,14 @@ class _NewGroupSheetState extends State<_NewGroupSheet> {
               mainAxisSize: MainAxisSize.min,
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
-                Row(
-                  children: [
-                    const Expanded(
-                      child: _FolderStamp(
-                        label: 'Nueva carpeta de proyecto',
-                        icon: Icons.create_new_folder_rounded,
-                      ),
-                    ),
-                    NeobrutalistIconButton(
-                      icon: Icons.close_rounded,
-                      tooltip: 'Cerrar',
-                      size: 36,
-                      onPressed: () => Navigator.of(context).pop(),
-                    ),
-                  ],
+                Align(
+                  alignment: Alignment.centerRight,
+                  child: NeobrutalistIconButton(
+                    icon: Icons.close_rounded,
+                    tooltip: 'Cerrar',
+                    size: 36,
+                    onPressed: () => Navigator.of(context).pop(),
+                  ),
                 ),
                 const SizedBox(height: AppDimens.spaceMd),
                 Text(
