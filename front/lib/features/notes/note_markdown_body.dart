@@ -90,11 +90,8 @@ class NoteMarkdownBody extends StatelessWidget {
     return matches.isEmpty ? null : matches.first;
   }
 
-  static TextStyle get _paragraphStyle => TextStyle(
-    fontSize: 14,
-    height: 1.5,
-    color: AppColors.text,
-  );
+  static TextStyle get _paragraphStyle =>
+      TextStyle(fontSize: 14, height: 1.5, color: AppColors.text);
 
   @override
   Widget build(BuildContext context) {
@@ -178,6 +175,29 @@ class NoteMarkdownBody extends StatelessWidget {
         continue;
       }
 
+      // Tabla GFM: fila de encabezado + fila delimitadora (`| --- | :-: |`).
+      // Las filas siguientes con `|` son el cuerpo; una línea vacía o sin
+      // barras termina la tabla.
+      if (line.contains('|') &&
+          i + 1 < lines.length &&
+          isMarkdownTableDelimiter(lines[i + 1])) {
+        final header = splitMarkdownTableRow(line);
+        final aligns = markdownTableAlignments(lines[i + 1]);
+        if (header.length == aligns.length) {
+          flushParagraph();
+          final rows = <List<String>>[];
+          i += 2;
+          while (i < lines.length) {
+            final rowLine = lines[i].trim();
+            if (rowLine.isEmpty || !rowLine.contains('|')) break;
+            rows.add(_fitRow(splitMarkdownTableRow(rowLine), header.length));
+            i++;
+          }
+          widgets.add(_table(header, aligns, rows));
+          continue;
+        }
+      }
+
       // Encabezados # / ## / ### / #### (H1-H6; H4+ se muestran como
       // subtítulo técnico compacto sin las almohadillas).
       final heading = RegExp(r'^(#{1,6})\s+(.+)$').firstMatch(line);
@@ -242,6 +262,52 @@ class NoteMarkdownBody extends StatelessWidget {
     }
     flushParagraph();
     return widgets;
+  }
+
+  /// Completa con celdas vacías o recorta para que todas las filas tengan
+  /// tantas columnas como el encabezado (regla GFM).
+  static List<String> _fitRow(List<String> cells, int columns) {
+    if (cells.length >= columns) return cells.sublist(0, columns);
+    return [...cells, for (var k = cells.length; k < columns; k++) ''];
+  }
+
+  Widget _table(
+    List<String> header,
+    List<TextAlign> aligns,
+    List<List<String>> rows,
+  ) {
+    Widget cell(String text, int column, {required bool isHeader}) {
+      return Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 7),
+        child: Text.rich(
+          TextSpan(
+            style: TextStyle(
+              fontSize: 13,
+              height: 1.4,
+              fontWeight: isHeader ? FontWeight.w900 : FontWeight.w500,
+              color: AppColors.text,
+            ),
+            children: _parseInlineSpans(text),
+          ),
+          textAlign: aligns[column],
+        ),
+      );
+    }
+
+    return MarkdownTableView(
+      columnCount: header.length,
+      header: [
+        for (var c = 0; c < header.length; c++)
+          cell(header[c], c, isHeader: true),
+      ],
+      rows: [
+        for (final row in rows)
+          [
+            for (var c = 0; c < row.length; c++)
+              cell(row[c], c, isHeader: false),
+          ],
+      ],
+    );
   }
 
   Widget _paragraph(String text) {
@@ -650,11 +716,7 @@ class NoteMarkdownBody extends StatelessWidget {
             ),
             child: Row(
               children: [
-                Icon(
-                  Icons.terminal_rounded,
-                  size: 14,
-                  color: AppColors.text,
-                ),
+                Icon(Icons.terminal_rounded, size: 14, color: AppColors.text),
                 const SizedBox(width: 6),
                 Text(
                   'CÓDIGO',
@@ -979,11 +1041,7 @@ class NoteMarkdownBody extends StatelessWidget {
                 ),
               ),
               const SizedBox(width: 4),
-              Icon(
-                Icons.open_in_new_rounded,
-                size: 12,
-                color: AppColors.text,
-              ),
+              Icon(Icons.open_in_new_rounded, size: 12, color: AppColors.text),
             ],
           ),
         ),
@@ -1098,5 +1156,163 @@ class NoteMarkdownBody extends StatelessWidget {
       // Sin plugin/handler disponible (tests, escritorio sin navegador): el
       // enlace se muestra igual, simplemente no se abre.
     }
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Tablas Markdown (GFM)
+// ---------------------------------------------------------------------------
+
+/// true si [line] es la fila delimitadora de una tabla GFM, p. ej.
+/// `| --- | :---: | ---: |` o `---|---`.
+bool isMarkdownTableDelimiter(String line) {
+  final t = line.trim();
+  // Se exigen barras para no confundir un separador `---` con una tabla.
+  if (!t.contains('-') || !t.contains('|')) return false;
+  final cells = splitMarkdownTableRow(t);
+  final cellPattern = RegExp(r'^:?-+:?$');
+  return cells.every((c) => cellPattern.hasMatch(c.replaceAll(' ', '')));
+}
+
+/// Separa una fila `| a | b |` en celdas recortadas. Respeta `\|` (barra
+/// escapada) y las barras dentro de código inline `` `a|b` ``.
+List<String> splitMarkdownTableRow(String line) {
+  var t = line.trim();
+  if (t.startsWith('|')) t = t.substring(1);
+  if (t.endsWith('|') && !t.endsWith('\\|')) {
+    t = t.substring(0, t.length - 1);
+  }
+  final cells = <String>[];
+  final buf = StringBuffer();
+  var inCode = false;
+  for (var k = 0; k < t.length; k++) {
+    final ch = t[k];
+    if (ch == '\\' && k + 1 < t.length && t[k + 1] == '|') {
+      buf.write('|');
+      k++;
+      continue;
+    }
+    if (ch == '`') inCode = !inCode;
+    if (ch == '|' && !inCode) {
+      cells.add(buf.toString().trim());
+      buf.clear();
+      continue;
+    }
+    buf.write(ch);
+  }
+  cells.add(buf.toString().trim());
+  return cells;
+}
+
+/// Alineación de cada columna según los `:` de la fila delimitadora.
+List<TextAlign> markdownTableAlignments(String delimiterLine) {
+  return [
+    for (final c in splitMarkdownTableRow(delimiterLine))
+      if (c.startsWith(':') && c.endsWith(':') && c.length > 1)
+        TextAlign.center
+      else if (c.endsWith(':'))
+        TextAlign.right
+      else
+        TextAlign.left,
+  ];
+}
+
+/// Tabla neobrutalista con scroll horizontal propio.
+///
+/// Las columnas toman el ancho de su contenido (con un tope para que los
+/// textos largos hagan salto de línea en vez de estirar la tabla sin fin).
+/// Si la tabla es más ancha que el panel, se desplaza horizontalmente dentro
+/// de su propio marco con barra visible, sin desbordar ni empujar el resto
+/// de la nota.
+class MarkdownTableView extends StatefulWidget {
+  const MarkdownTableView({
+    super.key,
+    required this.columnCount,
+    required this.header,
+    required this.rows,
+    this.maxColumnWidth = 280,
+  });
+
+  final int columnCount;
+  final List<Widget> header;
+  final List<List<Widget>> rows;
+
+  /// Ancho máximo de una columna antes de hacer salto de línea.
+  final double maxColumnWidth;
+
+  @override
+  State<MarkdownTableView> createState() => _MarkdownTableViewState();
+}
+
+class _MarkdownTableViewState extends State<MarkdownTableView> {
+  final ScrollController _horizontal = ScrollController();
+
+  @override
+  void dispose() {
+    _horizontal.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final border = BorderSide(color: AppColors.outline, width: 1.5);
+    // Cada columna mide lo que su contenido, con tope en maxColumnWidth.
+    final width = MinColumnWidth(
+      const IntrinsicColumnWidth(),
+      FixedColumnWidth(widget.maxColumnWidth),
+    );
+    return Padding(
+      padding: const EdgeInsets.only(top: 4, bottom: 10),
+      child: Container(
+        key: const Key('note-markdown-table'),
+        decoration: BoxDecoration(
+          color: AppColors.surface,
+          border: Border.all(
+            color: AppColors.outline,
+            width: AppDimens.borderWidth,
+          ),
+          borderRadius: BorderRadius.circular(AppDimens.radius),
+        ),
+        child: ClipRRect(
+          borderRadius: BorderRadius.circular(AppDimens.radius),
+          child: Scrollbar(
+            controller: _horizontal,
+            thumbVisibility: true,
+            child: SingleChildScrollView(
+              key: const Key('note-markdown-table-scroll'),
+              controller: _horizontal,
+              scrollDirection: Axis.horizontal,
+              padding: const EdgeInsets.only(bottom: 10),
+              child: Table(
+                defaultColumnWidth: width,
+                defaultVerticalAlignment: TableCellVerticalAlignment.top,
+                border: TableBorder(
+                  horizontalInside: border,
+                  verticalInside: border,
+                  bottom: border,
+                ),
+                children: [
+                  TableRow(
+                    decoration: BoxDecoration(color: AppColors.surfaceLow),
+                    children: widget.header,
+                  ),
+                  for (var r = 0; r < widget.rows.length; r++)
+                    TableRow(
+                      decoration: r.isOdd
+                          ? BoxDecoration(
+                              color: AppColors.surfaceLow.withValues(
+                                alpha: 0.45,
+                              ),
+                            )
+                          : null,
+                      children: widget.rows[r],
+                    ),
+                ],
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
   }
 }
