@@ -11,7 +11,7 @@ import 'package:taller_integracion_front/core/services/session_manager.dart';
 import 'package:taller_integracion_front/core/widgets/neobrutalism.dart';
 import 'package:taller_integracion_front/features/notes/all_notes_screen.dart';
 
-// El diálogo NUEVA NOTA ocupa casi toda la pantalla y el editor + vista
+// El diálogo NUEVO APUNTE ocupa casi toda la pantalla y el editor + vista
 // previa se estiran con el alto disponible, sin desbordes.
 void main() {
   String jwt() =>
@@ -41,14 +41,14 @@ void main() {
     addTearDown(t.view.resetDevicePixelRatio);
     await t.pumpWidget(MaterialApp(home: AllNotesScreen(database: db)));
     await t.pumpAndSettle();
-    final headerBtn = find.widgetWithText(NeobrutalistButton, 'Nueva nota');
+    final headerBtn = find.widgetWithText(NeobrutalistButton, 'Nuevo apunte');
     if (headerBtn.evaluate().isNotEmpty) {
       await t.tap(headerBtn.first);
     } else {
-      await t.tap(find.text('CREAR PRIMERA NOTA'));
+      await t.tap(find.text('CREAR PRIMER APUNTE'));
     }
     await t.pumpAndSettle();
-    expect(find.text('NUEVA NOTA'), findsWidgets);
+    expect(find.text('NUEVO APUNTE'), findsWidgets);
   }
 
   testWidgets('desktop: diálogo casi pantalla completa y editor alto', (

@@ -316,7 +316,7 @@ void main() {
         await t.ensureVisible(syncButton());
         await t.tap(syncButton());
         await settle(t);
-        expect(find.text('Tus notas están sincronizadas.'), findsOneWidget);
+        expect(find.text('Tus apuntes están sincronizados.'), findsOneWidget);
         expect(find.textContaining('copiad'), findsNothing);
         expect(find.textContaining('Copia guardada'), findsNothing);
         expect(find.text('Apunte ajeno'), findsNothing);

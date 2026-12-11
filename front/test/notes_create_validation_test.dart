@@ -11,7 +11,7 @@ import 'package:taller_integracion_front/core/services/session_manager.dart';
 import 'package:taller_integracion_front/core/widgets/neobrutalism.dart';
 import 'package:taller_integracion_front/features/notes/all_notes_screen.dart';
 
-// 12-15. Título obligatorio en NUEVA NOTA: error inline, sin cerrar,
+// 12-15. Título obligatorio en NUEVO APUNTE: error inline, sin cerrar,
 // se limpia al escribir, crear funciona con título válido.
 void main() {
   String jwt() =>
@@ -55,11 +55,11 @@ void main() {
   }
 
   Future<void> openCreate(WidgetTester t) async {
-    final headerBtn = find.widgetWithText(NeobrutalistButton, 'Nueva nota');
+    final headerBtn = find.widgetWithText(NeobrutalistButton, 'Nuevo apunte');
     if (headerBtn.evaluate().isNotEmpty) {
       await t.tap(headerBtn);
     } else {
-      await t.tap(find.text('CREAR PRIMERA NOTA'));
+      await t.tap(find.text('CREAR PRIMER APUNTE'));
     }
     await t.pumpAndSettle();
   }
@@ -77,7 +77,7 @@ void main() {
     await tapGuardar(t);
     expect(find.text('El título es obligatorio.'), findsOneWidget);
     // Modal sigue abierto y no se llamó al backend.
-    expect(find.text('NUEVA NOTA'), findsWidgets);
+    expect(find.text('NUEVO APUNTE'), findsWidgets);
     expect(calls.where((c) => c == 'POST /notes'), isEmpty);
     await t.pumpWidget(const SizedBox());
   });
@@ -88,7 +88,7 @@ void main() {
     await t.enterText(find.widgetWithText(TextField, 'Título'), '   ');
     await tapGuardar(t);
     expect(find.text('El título es obligatorio.'), findsOneWidget);
-    expect(find.text('NUEVA NOTA'), findsWidgets);
+    expect(find.text('NUEVO APUNTE'), findsWidgets);
     expect(calls.where((c) => c == 'POST /notes'), isEmpty);
     await t.pumpWidget(const SizedBox());
   });

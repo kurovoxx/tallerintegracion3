@@ -506,10 +506,10 @@ void main() {
     addTearDown(service.dispose);
 
     await _pumpTab(tester, service);
-    expect(find.text('COMPARTIR UNA NOTA'), findsOneWidget);
+    expect(find.text('COMPARTIR UN APUNTE'), findsOneWidget);
 
     // Abrir diálogo de compartir (carga mis notas) y confirmar en modo LINK.
-    await tester.tap(find.text('COMPARTIR UNA NOTA'));
+    await tester.tap(find.text('COMPARTIR UN APUNTE'));
     await tester.pumpAndSettle();
     expect(find.text('LINK'), findsOneWidget);
     expect(find.text('RESTRICTED'), findsOneWidget);

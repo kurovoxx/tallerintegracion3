@@ -74,7 +74,7 @@ void main() {
       ),
     );
     await tester.pump(const Duration(milliseconds: 300));
-    expect(find.text('NOTAS REDES'), findsOneWidget);
+    expect(find.text('APUNTES REDES'), findsOneWidget);
     expect(find.byTooltip('Volver'), findsOneWidget);
   });
 }

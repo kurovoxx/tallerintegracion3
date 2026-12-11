@@ -3,6 +3,7 @@ package service
 import (
 	"context"
 	"errors"
+	"slices"
 	"testing"
 
 	"github.com/google/uuid"
@@ -353,6 +354,48 @@ func TestListPublicExcludesOwnAndPrivateAndCanBeSaved(t *testing.T) {
 	items, _, _ = svc.ListPublic(ctx, me, "", "", "", 0)
 	if len(items) != 1 || !items[0].IsSaved || !items[0].IsLiked || items[0].LikesCount != 1 || items[0].SavesCount != 1 {
 		t.Fatalf("estado tras guardar/likear: %+v", items)
+	}
+}
+
+// TestListPublicOrdenaPorMeGusta: el explorador muestra arriba los apuntes
+// con más «me gusta», aunque no sean los más recientes.
+func TestListPublicOrdenaPorMeGusta(t *testing.T) {
+	svc, _, _, _, _, _, _, _ := newTestService()
+	ctx := context.Background()
+	author := uuid.NewString()
+	liker1, liker2, reader := uuid.NewString(), uuid.NewString(), uuid.NewString()
+
+	create := func(title string) *model.Note {
+		n, err := svc.Create(ctx, author, title, nil, "public", stringPtr("x"), "")
+		if err != nil {
+			t.Fatalf("crear %q: %v", title, err)
+		}
+		return n
+	}
+	popular := create("Popular")
+	medio := create("Medio")
+	sinLikes := create("Sin likes")
+
+	for _, liker := range []string{liker1, liker2} {
+		if err := svc.Like(ctx, liker, popular.ID); err != nil {
+			t.Fatalf("like %s: %v", liker, err)
+		}
+	}
+	if err := svc.Like(ctx, liker1, medio.ID); err != nil {
+		t.Fatal(err)
+	}
+
+	items, _, err := svc.ListPublic(ctx, reader, "", "", "", 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := make([]string, 0, len(items))
+	for _, it := range items {
+		got = append(got, it.ID)
+	}
+	want := []string{popular.ID, medio.ID, sinLikes.ID}
+	if !slices.Equal(got, want) {
+		t.Fatalf("orden por me gusta = %v, want %v", got, want)
 	}
 }
 

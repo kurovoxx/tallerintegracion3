@@ -183,6 +183,55 @@ void main() {
     expect(find.text('Redes'), findsOneWidget);
   });
 
+  testWidgets('públicos: ordena por me gusta y reordena al likear', (
+    tester,
+  ) async {
+    final api = await _api(
+      MockClient((req) async {
+        if (req.url.path == '/notes/public') {
+          return _json({
+            'items': [
+              {
+                'id': _a,
+                'user_id': 'autor-uno',
+                'title': 'Pocos',
+                ..._stats(_a, likes: 1),
+              },
+              {
+                'id': _b,
+                'user_id': 'autor-dos',
+                'title': 'Muchos',
+                ..._stats(_b, likes: 3),
+              },
+            ],
+            'next_cursor': '',
+          }, 200);
+        }
+        if (req.url.path == '/notes/$_a/like' && req.method == 'POST') {
+          return _json(_stats(_a, likes: 5, liked: true), 201);
+        }
+        return _json({}, 404);
+      }),
+    );
+    await tester.pumpWidget(MaterialApp(home: PublicNotesScreen(api: api)));
+    await tester.pumpAndSettle();
+
+    // El backend ya los manda por fecha; la pantalla debe ordenarlos por
+    // «me gusta»: «Muchos» (3) arriba de «Pocos» (1).
+    expect(
+      tester.getTopLeft(find.text('Muchos')).dy,
+      lessThan(tester.getTopLeft(find.text('Pocos')).dy),
+    );
+
+    // Al likear sin recargar la página, «Pocos» (5) sube.
+    await tester.tap(find.byKey(const Key('like-$_a')));
+    await tester.pumpAndSettle();
+    expect(
+      tester.getTopLeft(find.text('Pocos')).dy,
+      lessThan(tester.getTopLeft(find.text('Muchos')).dy),
+    );
+  });
+
   group('NotesApi perfil público', () {
     const publicId = 'a8kp92mqwx7r';
 
