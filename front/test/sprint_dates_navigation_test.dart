@@ -193,7 +193,12 @@ void main() {
     expect(find.byKey(const ValueKey('create-sprint-task')), findsOneWidget);
     // Importar Excel también funciona sin sprints (crea «Sprint 1»).
     expect(find.byKey(const ValueKey('import-sprint-tasks')), findsOneWidget);
-    expect(find.byType(NeobrutalistButton), findsNWidgets(3));
+    // La plantilla de ejemplo se puede descargar aunque no haya sprints.
+    expect(
+      find.byKey(const ValueKey('download-sprint-template')),
+      findsOneWidget,
+    );
+    expect(find.byType(NeobrutalistButton), findsNWidgets(4));
     expect(find.byIcon(Icons.chevron_left_rounded), findsNothing);
     expect(find.byIcon(Icons.chevron_right_rounded), findsNothing);
     expect(t.takeException(), isNull);
