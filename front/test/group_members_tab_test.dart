@@ -354,7 +354,7 @@ void main() {
 
       // El miembro no tiene permiso propio, pero el grupo lo habilita.
       expect(find.text('REUNIONES'), findsOneWidget);
-      expect(find.text('NOTAS'), findsNothing);
+      expect(find.text('Apuntes'), findsNothing);
 
       await tester.tap(find.text('PERMISOS'));
       await tester.pumpAndSettle();
@@ -374,7 +374,7 @@ void main() {
       // Habilitado por el grupo, pero se puede retirar a este integrante.
       expect(meetings.onChanged, isNotNull);
       final notes = tester.widget<CheckboxListTile>(
-        find.widgetWithText(CheckboxListTile, 'Enviar notas al grupo'),
+        find.widgetWithText(CheckboxListTile, 'Enviar apuntes al grupo'),
       );
       expect(notes.value, isFalse);
       expect(notes.onChanged, isNotNull);

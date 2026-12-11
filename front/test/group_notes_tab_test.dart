@@ -403,7 +403,7 @@ void main() {
           );
           await tester.pumpAndSettle();
           expect(
-            find.text('Aún no hay notas compartidas con este grupo.'),
+            find.text('Aún no hay apuntes compartidos con este grupo.'),
             findsOneWidget,
           );
           expect(tester.takeException(), isNull);
@@ -434,7 +434,7 @@ void main() {
             find.widgetWithText(NeobrutalistButton, 'CERRAR').last,
           );
           await tester.pumpAndSettle();
-          await tester.tap(find.text('COMPARTIR UNA NOTA'));
+          await tester.tap(find.text('COMPARTIR UN APUNTE'));
           await tester.pumpAndSettle();
           // A 200 % el botón queda bajo la barra de acciones: se desplaza
           // el contenido como haría el usuario antes de tocarlo.
@@ -463,7 +463,7 @@ void main() {
 
     await _pumpTab(tester, service);
 
-    expect(find.text('NOTAS COMPARTIDAS'), findsOneWidget);
+    expect(find.text('APUNTES COMPARTIDOS'), findsOneWidget);
     expect(find.text('Nota compartida'), findsOneWidget);
     expect(find.text('ABRIR'), findsOneWidget);
     expect(tester.takeException(), isNull);
@@ -477,10 +477,10 @@ void main() {
     await _pumpTab(tester, service);
 
     expect(
-      find.text('Aún no hay notas compartidas con este grupo.'),
+      find.text('Aún no hay apuntes compartidos con este grupo.'),
       findsOneWidget,
     );
-    expect(find.text('COMPARTIR UNA NOTA'), findsOneWidget);
+    expect(find.text('COMPARTIR UN APUNTE'), findsOneWidget);
   });
 
   testWidgets('error de carga muestra REINTENTAR y recupera', (tester) async {
@@ -529,7 +529,7 @@ void main() {
 
     expect(find.text('Nota compartida'), findsNothing);
     expect(
-      find.text('Aún no hay notas compartidas con este grupo.'),
+      find.text('Aún no hay apuntes compartidos con este grupo.'),
       findsOneWidget,
     );
   });
@@ -573,7 +573,7 @@ void main() {
     );
     addTearDown(service.dispose);
     await _pumpTab(tester, service);
-    await tester.tap(find.text('COMPARTIR UNA NOTA'));
+    await tester.tap(find.text('COMPARTIR UN APUNTE'));
     await tester.pumpAndSettle();
 
     final sharedTile = find.byKey(const Key('share-note-tile-$_noteId'));
