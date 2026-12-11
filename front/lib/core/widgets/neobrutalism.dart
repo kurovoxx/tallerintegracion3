@@ -287,6 +287,7 @@ class NeobrutalistIconButton extends StatefulWidget {
     this.onPressed,
     this.tooltip,
     this.size = 44,
+    this.iconSize = 20,
     this.borderWidth = AppDimens.borderWidth,
     this.variant = NeobrutalistButtonVariant.secondary,
     this.focusNode,
@@ -296,6 +297,10 @@ class NeobrutalistIconButton extends StatefulWidget {
   final VoidCallback? onPressed;
   final String? tooltip;
   final double size;
+
+  /// Tamaño del glifo. Se reduce junto con [size] en acciones compactas
+  /// (p. ej. la «x» de un diálogo).
+  final double iconSize;
   final double borderWidth;
   final NeobrutalistButtonVariant variant;
   final FocusNode? focusNode;
@@ -370,7 +375,7 @@ class _NeobrutalistIconButtonState extends State<NeobrutalistIconButton> {
             ? const <BoxShadow>[]
             : AppShadows.button,
       ),
-      child: Icon(widget.icon, size: 20, color: _foreground),
+      child: Icon(widget.icon, size: widget.iconSize, color: _foreground),
     );
 
     final interactive = MouseRegion(
@@ -582,6 +587,7 @@ class NeobrutalistDialog extends StatelessWidget {
     this.confirmVariant = NeobrutalistButtonVariant.accent,
     this.closeOnConfirm = true,
     this.maxWidth = 480,
+    this.onClose,
     this.actions,
     this.expandContent = false,
   });
@@ -598,6 +604,11 @@ class NeobrutalistDialog extends StatelessWidget {
 
   /// Ancho máximo del marco (480 formularios; visor de imagen usa ~960).
   final double maxWidth;
+
+  /// Muestra una «x» en la esquina superior derecha que ejecuta este callback
+  /// (normalmente `Navigator.pop(context)`). Sustituye a «CANCELAR» cuando el
+  /// diálogo solo debe ofrecer acciones reales.
+  final VoidCallback? onClose;
 
   /// Acciones propias del pie (reemplazan a cancelar/confirmar). Sirve cuando
   /// el diálogo cambia de estado y debe bloquear o variar sus botones, p. ej.
@@ -628,15 +639,34 @@ class NeobrutalistDialog extends StatelessWidget {
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: <Widget>[
             Padding(
-              padding: const EdgeInsets.fromLTRB(20, 18, 20, 14),
-              child: Text(
-                title.toUpperCase(),
-                style: TextStyle(
-                  fontSize: 15,
-                  fontWeight: FontWeight.w900,
-                  letterSpacing: 0.6,
-                  color: AppColors.text,
-                ),
+              padding: onClose == null
+                  ? const EdgeInsets.fromLTRB(20, 18, 20, 14)
+                  : const EdgeInsets.fromLTRB(20, 12, 12, 12),
+              child: Row(
+                children: <Widget>[
+                  Expanded(
+                    child: Text(
+                      title.toUpperCase(),
+                      style: TextStyle(
+                        fontSize: 15,
+                        fontWeight: FontWeight.w900,
+                        letterSpacing: 0.6,
+                        color: AppColors.text,
+                      ),
+                    ),
+                  ),
+                  if (onClose != null) ...<Widget>[
+                    const SizedBox(width: AppDimens.spaceSm),
+                    NeobrutalistIconButton(
+                      key: const Key('dialog-close'),
+                      icon: Icons.close_rounded,
+                      tooltip: 'Cerrar',
+                      size: 32,
+                      iconSize: 18,
+                      onPressed: onClose,
+                    ),
+                  ],
+                ],
               ),
             ),
             Divider(

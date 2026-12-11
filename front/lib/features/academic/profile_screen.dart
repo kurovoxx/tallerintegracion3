@@ -626,35 +626,49 @@ class _ProfileScreenState extends State<ProfileScreen> {
       context: context,
       dialog: NeobrutalistDialog(
         title: 'Desconectar Google Drive',
+        // Más ancho que un formulario: las tres acciones llevan texto largo.
+        maxWidth: 620,
+        // Sin «CANCELAR»: la «x» de la esquina sale del procedimiento.
+        onClose: () => Navigator.pop(context),
         content: const Text(
           'Puedes guardar una copia local de tus apuntes y adjuntos antes de desconectar. '
           'Esa copia se conservará en este dispositivo y se sincronizará al conectar Drive nuevamente.',
         ),
         actions: [
-          NeobrutalistButton(
-            label: 'CANCELAR',
-            variant: NeobrutalistButtonVariant.secondary,
-            onPressed: () => Navigator.pop(context, 'cancel'),
-          ),
-          NeobrutalistButton(
-            label: 'DESCONECTAR',
-            variant: NeobrutalistButtonVariant.secondary,
-            onPressed: () => Navigator.pop(context, 'disconnect'),
-          ),
-          NeobrutalistButton(
-            label: 'BORRAR TODOS LOS APUNTES',
-            variant: NeobrutalistButtonVariant.danger,
-            onPressed: () => Navigator.pop(context, 'delete_all'),
-          ),
-          NeobrutalistButton(
-            label: 'GUARDAR COPIA LOCAL Y DESCONECTAR',
-            variant: NeobrutalistButtonVariant.accent,
-            onPressed: () => Navigator.pop(context, 'backup'),
+          SizedBox(
+            width: double.infinity,
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                NeobrutalistButton(
+                  label: 'GUARDAR COPIA LOCAL Y DESCONECTAR',
+                  variant: NeobrutalistButtonVariant.accent,
+                  expand: true,
+                  onPressed: () => Navigator.pop(context, 'backup'),
+                ),
+                const SizedBox(height: AppDimens.spaceSm),
+                NeobrutalistButton(
+                  label: 'DESCONECTAR',
+                  variant: NeobrutalistButtonVariant.secondary,
+                  expand: true,
+                  onPressed: () => Navigator.pop(context, 'disconnect'),
+                ),
+                // Separación extra: la acción irreversible no debe quedar
+                // pegada a la desconexión normal.
+                const SizedBox(height: AppDimens.spaceMd),
+                NeobrutalistButton(
+                  label: 'BORRAR TODOS LOS APUNTES',
+                  variant: NeobrutalistButtonVariant.danger,
+                  expand: true,
+                  onPressed: () => Navigator.pop(context, 'delete_all'),
+                ),
+              ],
+            ),
           ),
         ],
       ),
     );
-    if (!mounted || choice == null || choice == 'cancel') return;
+    if (!mounted || choice == null) return;
     if (choice == 'delete_all') {
       final confirmedDelete = await showNeobrutalistDialog<bool>(
         context: context,
