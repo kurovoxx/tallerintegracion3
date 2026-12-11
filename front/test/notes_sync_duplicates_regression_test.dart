@@ -477,11 +477,11 @@ void main() {
 
       await pumpScreen(t, db);
       await t.pumpAndSettle();
-      final headerBtn = find.widgetWithText(NeobrutalistButton, 'Nueva nota');
+      final headerBtn = find.widgetWithText(NeobrutalistButton, 'Nuevo apunte');
       if (headerBtn.evaluate().isNotEmpty) {
         await t.tap(headerBtn);
       } else {
-        await t.tap(find.text('CREAR PRIMERA NOTA'));
+        await t.tap(find.text('CREAR PRIMER APUNTE'));
       }
       await t.pumpAndSettle();
       await t.enterText(find.widgetWithText(TextField, 'Título'), 'En vuelo');
@@ -547,11 +547,11 @@ void main() {
 
       await pumpScreen(t, db);
       await t.pumpAndSettle();
-      final headerBtn = find.widgetWithText(NeobrutalistButton, 'Nueva nota');
+      final headerBtn = find.widgetWithText(NeobrutalistButton, 'Nuevo apunte');
       if (headerBtn.evaluate().isNotEmpty) {
         await t.tap(headerBtn);
       } else {
-        await t.tap(find.text('CREAR PRIMERA NOTA'));
+        await t.tap(find.text('CREAR PRIMER APUNTE'));
       }
       await t.pumpAndSettle();
       await t.enterText(find.widgetWithText(TextField, 'Título'), 'Offline');
@@ -920,11 +920,11 @@ void main() {
       var repo = LocalNotesRepository(db);
       await pumpScreen(t, db);
       await t.pumpAndSettle();
-      final headerBtn = find.widgetWithText(NeobrutalistButton, 'Nueva nota');
+      final headerBtn = find.widgetWithText(NeobrutalistButton, 'Nuevo apunte');
       if (headerBtn.evaluate().isNotEmpty) {
         await t.tap(headerBtn);
       } else {
-        await t.tap(find.text('CREAR PRIMERA NOTA'));
+        await t.tap(find.text('CREAR PRIMER APUNTE'));
       }
       await t.pumpAndSettle();
       await t.enterText(

@@ -100,7 +100,7 @@ void main() {
   ) async {
     await pumpNotes(tester, const Size(1440, 900));
 
-    expect(find.text('TODAS LAS NOTAS'), findsOneWidget);
+    expect(find.text('TODOS LOS APUNTES'), findsOneWidget);
     expect(find.byTooltip('Vista grilla'), findsOneWidget);
 
     await tester.tap(find.byTooltip('Vista grilla'), warnIfMissed: false);
@@ -118,7 +118,7 @@ void main() {
   ) async {
     await pumpNotes(tester, const Size(360, 800));
 
-    expect(find.text('TODAS LAS NOTAS'), findsOneWidget);
+    expect(find.text('TODOS LOS APUNTES'), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
 
@@ -128,7 +128,7 @@ void main() {
       await pumpNotes(tester, const Size(1440, 900));
 
       final noteFinder = find.text(
-        'Nota con Adjuntos de Prueba (Conejita y PDF)',
+        'Apunte con Adjuntos de Prueba (Conejita y PDF)',
       );
       expect(noteFinder, findsOneWidget);
 
@@ -156,7 +156,7 @@ void main() {
   ) async {
     await pumpNotes(tester, const Size(1440, 900));
 
-    await tester.tap(find.text('Nota con Adjuntos de Prueba (Conejita y PDF)'));
+    await tester.tap(find.text('Apunte con Adjuntos de Prueba (Conejita y PDF)'));
     await tester.pump(const Duration(milliseconds: 300));
     await tester.pump(const Duration(milliseconds: 300));
 
@@ -176,7 +176,7 @@ void main() {
     await pumpNotes(tester, const Size(320, 800));
 
     final noteFinder = find.text(
-      'Nota con Adjuntos de Prueba (Conejita y PDF)',
+      'Apunte con Adjuntos de Prueba (Conejita y PDF)',
     );
     await tester.scrollUntilVisible(
       noteFinder,
@@ -199,7 +199,7 @@ void main() {
   ) async {
     await pumpNotes(tester, const Size(1440, 900));
 
-    await tester.tap(find.text('Nota con Adjuntos de Prueba (Conejita y PDF)'));
+    await tester.tap(find.text('Apunte con Adjuntos de Prueba (Conejita y PDF)'));
     await tester.pump(const Duration(milliseconds: 300));
     await tester.pump(const Duration(milliseconds: 300));
     // Deja avanzar la decodificación real de la imagen intercalando pumps.
@@ -231,7 +231,7 @@ void main() {
   ) async {
     await pumpNotes(tester, const Size(1440, 900));
 
-    await tester.tap(find.text('Nota con Adjuntos de Prueba (Conejita y PDF)'));
+    await tester.tap(find.text('Apunte con Adjuntos de Prueba (Conejita y PDF)'));
     await tester.pump(const Duration(milliseconds: 300));
     await tester.pump(const Duration(milliseconds: 300));
 
@@ -271,7 +271,7 @@ void main() {
     (tester) async {
       await pumpNotes(tester, const Size(1440, 900));
 
-      final newNoteBtn = find.widgetWithText(NeobrutalistButton, 'NUEVA NOTA');
+      final newNoteBtn = find.widgetWithText(NeobrutalistButton, 'NUEVO APUNTE');
       expect(newNoteBtn, findsOneWidget);
 
       await tester.tap(newNoteBtn);
@@ -280,7 +280,7 @@ void main() {
       expect(
         find.descendant(
           of: find.byType(NeobrutalistDialog),
-          matching: find.text('NUEVA NOTA'),
+          matching: find.text('NUEVO APUNTE'),
         ),
         findsOneWidget,
       );
@@ -317,7 +317,7 @@ void main() {
   ) async {
     await pumpNotes(tester, const Size(1440, 900));
 
-    await tester.tap(find.text('Nota con Adjuntos de Prueba (Conejita y PDF)'));
+    await tester.tap(find.text('Apunte con Adjuntos de Prueba (Conejita y PDF)'));
     await tester.pump(const Duration(milliseconds: 300));
     await tester.pump(const Duration(milliseconds: 300));
 
@@ -397,7 +397,7 @@ void main() {
     WidgetTester tester, {
     required String kind,
   }) async {
-    await tester.tap(find.widgetWithText(NeobrutalistButton, 'NUEVA NOTA'));
+    await tester.tap(find.widgetWithText(NeobrutalistButton, 'NUEVO APUNTE'));
     await tester.pump(const Duration(milliseconds: 300));
     await tester.tap(find.text(kind));
     await tester.pump(const Duration(milliseconds: 300));

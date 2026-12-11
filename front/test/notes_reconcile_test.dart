@@ -146,7 +146,7 @@ void main() {
     expect(calls, contains('POST /notes/reconcile'));
     expect(calls.where((c) => c.startsWith('PATCH')), isEmpty);
     expect(calls, contains('GET /notes/me'));
-    expect(find.text('Tus notas están sincronizadas.'), findsOneWidget);
+    expect(find.text('Tus apuntes están sincronizados.'), findsOneWidget);
     expect(find.text('Editar'), findsNothing);
     await t.pumpWidget(const SizedBox());
   });

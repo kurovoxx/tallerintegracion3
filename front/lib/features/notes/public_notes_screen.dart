@@ -79,7 +79,15 @@ class _PublicNotesScreenState extends State<PublicNotesScreen> {
       );
       if (!mounted || seq != _seq) return;
       setState(() {
-        _items = more ? [..._items, ...page.items] : page.items;
+        // El backend ya ordena por «me gusta», pero se reordena también aquí:
+        // al acumular páginas o al likear sin recargar, el orden no debe
+        // quedar a merced del orden de llegada. Se deduplica por id porque un
+        // like entre dos páginas puede repetir una nota del borde (el keyset
+        // usa likes_count, que es mutable).
+        final merged = more ? [..._items, ...page.items] : page.items;
+        _items = _sortedByLikes({
+          for (final it in merged) it.id: it,
+        }.values);
         _cursor = page.nextCursor;
       });
     } on NotesApiException catch (e) {
@@ -105,7 +113,7 @@ class _PublicNotesScreenState extends State<PublicNotesScreen> {
 
   void _updateItem(PublicNoteSummary item, NoteInteractions state) {
     setState(() {
-      _items = [
+      _items = _sortedByLikes([
         for (final it in _items)
           if (it.id == item.id)
             PublicNoteSummary(
@@ -113,13 +121,41 @@ class _PublicNotesScreenState extends State<PublicNotesScreen> {
               authorPublicId: it.authorPublicId,
               title: it.title,
               subjectId: it.subjectId,
+              createdAt: it.createdAt,
               updatedAt: it.updatedAt,
               interactions: state,
             )
           else
             it,
-      ];
+      ]);
     });
+  }
+
+  /// Más «me gusta» arriba. Empate: el más reciente primero y, si persiste,
+  /// el id (orden estable entre páginas). Replica el ORDER BY del backend.
+  List<PublicNoteSummary> _sortedByLikes(
+    Iterable<PublicNoteSummary> items,
+  ) {
+    final out = items.toList();
+    out.sort((a, b) {
+      final byLikes = b.interactions.likesCount.compareTo(
+        a.interactions.likesCount,
+      );
+      if (byLikes != 0) return byLikes;
+      // Mismo desempate que el backend: creación, no edición.
+      final aDate = a.createdAt;
+      final bDate = b.createdAt;
+      if (aDate != null && bDate != null) {
+        final byDate = bDate.compareTo(aDate);
+        if (byDate != 0) return byDate;
+      } else if (aDate != null) {
+        return -1;
+      } else if (bDate != null) {
+        return 1;
+      }
+      return b.id.compareTo(a.id);
+    });
+    return out;
   }
 
   List<PublicNoteSummary> get _visible {

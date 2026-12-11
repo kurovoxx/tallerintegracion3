@@ -298,6 +298,7 @@ class PublicNoteSummary {
     required this.title,
     required this.interactions,
     this.subjectId,
+    this.createdAt,
     this.updatedAt,
     this.authorPublicId,
   });
@@ -309,6 +310,9 @@ class PublicNoteSummary {
   final String? authorPublicId;
   final String title;
   final String? subjectId;
+
+  /// Orden del backend: likes desc y, en empate, más reciente primero.
+  final DateTime? createdAt;
   final DateTime? updatedAt;
   final NoteInteractions interactions;
 
@@ -319,6 +323,7 @@ class PublicNoteSummary {
       authorPublicId: authorPublicIdFromJson(j),
       title: (j['title'] as String?) ?? 'Sin título',
       subjectId: j['subject_id'] as String?,
+      createdAt: DateTime.tryParse(j['created_at']?.toString() ?? ''),
       updatedAt: DateTime.tryParse(j['updated_at']?.toString() ?? ''),
       interactions: NoteInteractions.fromJson(j, id),
     );

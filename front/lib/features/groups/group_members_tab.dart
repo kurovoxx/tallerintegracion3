@@ -349,7 +349,7 @@ class _GroupMembersTabState extends State<GroupMembersTab> {
               CheckboxListTile(
                 contentPadding: EdgeInsets.zero,
                 controlAffinity: ListTileControlAffinity.leading,
-                title: const Text('Enviar notas al grupo'),
+                title: const Text('Enviar apuntes al grupo'),
                 subtitle: inherited.canShareNotes ? _inheritedNote : null,
                 value: share,
                 onChanged: (v) => setDialogState(() => share = v ?? false),
@@ -616,7 +616,7 @@ class _GroupMembersTabState extends State<GroupMembersTab> {
                             ),
                           if (!isAdmin && m.sharesNotesWith(_groupDefaults))
                             const NeobrutalistBadge(
-                              label: 'Notas',
+                              label: 'Apuntes',
                               tone: NeobrutalistTone.neutral,
                               icon: Icons.note_add_rounded,
                             ),
