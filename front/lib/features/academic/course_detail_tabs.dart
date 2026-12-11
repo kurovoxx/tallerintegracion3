@@ -7,6 +7,7 @@ import '../../core/database/local_unit_grades_repository.dart';
 import '../../core/database/local_notes_repository.dart';
 import '../../core/services/session_manager.dart';
 import '../../core/theme/app_theme.dart';
+import '../../core/widgets/app_error_dialog.dart';
 import '../../core/widgets/neobrutalism.dart';
 import '../notes/all_notes_screen.dart';
 import 'academic_api.dart';
@@ -385,11 +386,9 @@ class _ContentsTabState extends State<ContentsTab> {
       if (mounted) await _loadUnitNotes(unit);
     } catch (error) {
       if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text('No se pudieron actualizar los apuntes: $error'),
-          backgroundColor: AppColors.error,
-        ),
+      showAppErrorDialog(
+        context,
+        message: 'No se pudieron actualizar los apuntes: $error',
       );
     }
   }
@@ -513,11 +512,9 @@ class _ContentsTabState extends State<ContentsTab> {
       await _loadUnitGrades(unit);
     } catch (error) {
       if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text('No se pudo asociar la evaluación: $error'),
-          backgroundColor: AppColors.errorDeep,
-        ),
+      showAppErrorDialog(
+        context,
+        message: 'No se pudo asociar la evaluación: $error',
       );
     }
   }
@@ -537,11 +534,9 @@ class _ContentsTabState extends State<ContentsTab> {
       await _loadUnitGrades(unit);
     } catch (error) {
       if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text('No se pudo quitar la evaluación: $error'),
-          backgroundColor: AppColors.errorDeep,
-        ),
+      showAppErrorDialog(
+        context,
+        message: 'No se pudo quitar la evaluación: $error',
       );
     }
   }
@@ -557,8 +552,9 @@ class _ContentsTabState extends State<ContentsTab> {
     if (submitted == null || !mounted) return;
     final parsed = parseGradeInput(submitted);
     if (parsed.blocks) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text(parsed.error ?? gradeFormatMessage)),
+      showAppErrorDialog(
+        context,
+        message: parsed.error ?? gradeFormatMessage,
       );
       return;
     }
@@ -582,11 +578,9 @@ class _ContentsTabState extends State<ContentsTab> {
       );
     } catch (error) {
       if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text('No se pudo actualizar la nota: $error'),
-          backgroundColor: AppColors.errorDeep,
-        ),
+      showAppErrorDialog(
+        context,
+        message: 'No se pudo actualizar la nota: $error',
       );
     }
   }
@@ -600,11 +594,9 @@ class _ContentsTabState extends State<ContentsTab> {
       await _loadUnitNotes(unit);
     } catch (error) {
       if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text('No se pudo quitar el apunte: $error'),
-          backgroundColor: AppColors.error,
-        ),
+      showAppErrorDialog(
+        context,
+        message: 'No se pudo quitar el apunte: $error',
       );
     }
   }
@@ -722,19 +714,12 @@ class _ContentsTabState extends State<ContentsTab> {
       await _load();
     } on AcademicApiException catch (e) {
       if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text('No se pudo guardar: ${e.message}'),
-          backgroundColor: AppColors.border,
-        ),
-      );
+      showAppErrorDialog(context, message: 'No se pudo guardar: ${e.message}');
     } catch (_) {
       if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text('No se pudo guardar: error inesperado'),
-          backgroundColor: AppColors.border,
-        ),
+      showAppErrorDialog(
+        context,
+        message: 'No se pudo guardar: error inesperado',
       );
     }
   }
@@ -766,19 +751,12 @@ class _ContentsTabState extends State<ContentsTab> {
       await _load();
     } on AcademicApiException catch (e) {
       if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text('No se pudo eliminar: ${e.message}'),
-          backgroundColor: AppColors.border,
-        ),
-      );
+      showAppErrorDialog(context, message: 'No se pudo eliminar: ${e.message}');
     } catch (_) {
       if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text('No se pudo eliminar: error inesperado'),
-          backgroundColor: AppColors.border,
-        ),
+      showAppErrorDialog(
+        context,
+        message: 'No se pudo eliminar: error inesperado',
       );
     }
   }
@@ -790,19 +768,15 @@ class _ContentsTabState extends State<ContentsTab> {
       await _load();
     } on AcademicApiException catch (e) {
       if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text('No se pudo actualizar: ${e.message}'),
-          backgroundColor: AppColors.border,
-        ),
+      showAppErrorDialog(
+        context,
+        message: 'No se pudo actualizar: ${e.message}',
       );
     } catch (_) {
       if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text('No se pudo actualizar: error inesperado'),
-          backgroundColor: AppColors.border,
-        ),
+      showAppErrorDialog(
+        context,
+        message: 'No se pudo actualizar: error inesperado',
       );
     }
   }
@@ -1471,8 +1445,12 @@ class _EvaluationsTabState extends State<EvaluationsTab> {
     }
   }
 
-  void _showSnack(String message) {
+  void _showSnack(String message, {bool error = false}) {
     if (!mounted) return;
+    if (error) {
+      showAppErrorDialog(context, message: message);
+      return;
+    }
     ScaffoldMessenger.of(context).showSnackBar(
       SnackBar(content: Text(message), backgroundColor: AppColors.border),
     );
@@ -1491,9 +1469,9 @@ class _EvaluationsTabState extends State<EvaluationsTab> {
       if (mounted) setState(() => _gradesVersion++);
       _showSnack(success);
     } on AcademicApiException catch (e) {
-      _showSnack('$failure: ${e.message}');
+      _showSnack('$failure: ${e.message}', error: true);
     } catch (_) {
-      _showSnack('$failure: error inesperado');
+      _showSnack('$failure: error inesperado', error: true);
     }
   }
 
@@ -1603,11 +1581,9 @@ class _EvaluationsTabState extends State<EvaluationsTab> {
     ctrl.dispose();
     if (name == null || !mounted) return;
     if (name.isEmpty) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text('El nombre no puede estar vacío'),
-          backgroundColor: AppColors.border,
-        ),
+      showAppErrorDialog(
+        context,
+        message: 'El nombre no puede estar vacío',
       );
       return;
     }
@@ -1616,19 +1592,15 @@ class _EvaluationsTabState extends State<EvaluationsTab> {
       await _load();
     } on AcademicApiException catch (e) {
       if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text('No se pudo renombrar: ${e.message}'),
-          backgroundColor: AppColors.border,
-        ),
+      showAppErrorDialog(
+        context,
+        message: 'No se pudo renombrar: ${e.message}',
       );
     } catch (_) {
       if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text('No se pudo renombrar: error inesperado'),
-          backgroundColor: AppColors.border,
-        ),
+      showAppErrorDialog(
+        context,
+        message: 'No se pudo renombrar: error inesperado',
       );
     }
   }

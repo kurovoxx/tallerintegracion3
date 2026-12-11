@@ -7,6 +7,7 @@ import '../../core/common_widgets.dart';
 import '../../core/models/social_models.dart';
 import '../../core/services/social_service.dart';
 import '../../core/theme/app_theme.dart';
+import '../../core/widgets/app_error_dialog.dart';
 import '../../core/widgets/neobrutalism.dart';
 import '../../core/widgets/user_avatar.dart';
 import '../academic/profile_photo_crop.dart';
@@ -173,12 +174,10 @@ class _GroupDetailScreenState extends State<GroupDetailScreen>
                 return;
               }
               if (bytes.length > 12 * 1024 * 1024) {
-                ScaffoldMessenger.of(context).showSnackBar(
-                  const SnackBar(
-                    content: Text(
+                showAppErrorDialog(
+                  context,
+                  message:
                       'La imagen supera 12 MB. Elige una foto más liviana.',
-                    ),
-                  ),
                 );
                 setD(() => picking = false);
                 return;
@@ -197,13 +196,9 @@ class _GroupDetailScreenState extends State<GroupDetailScreen>
               });
             } catch (_) {
               if (!context.mounted) return;
-              ScaffoldMessenger.of(context).showSnackBar(
-                SnackBar(
-                  content: Text(
-                    'No se pudo procesar la imagen. Prueba con otra foto.',
-                  ),
-                  backgroundColor: AppColors.error,
-                ),
+              showAppErrorDialog(
+                context,
+                message: 'No se pudo procesar la imagen. Prueba con otra foto.',
               );
               setD(() => picking = false);
             }
@@ -215,11 +210,9 @@ class _GroupDetailScreenState extends State<GroupDetailScreen>
           Future<void> save() async {
             final newName = nameCtrl.text.trim();
             if (newName.isEmpty) {
-              ScaffoldMessenger.of(context).showSnackBar(
-                SnackBar(
-                  content: Text('El nombre no puede estar vacío.'),
-                  backgroundColor: AppColors.error,
-                ),
+              showAppErrorDialog(
+                context,
+                message: 'El nombre no puede estar vacío.',
               );
               return;
             }
@@ -240,11 +233,9 @@ class _GroupDetailScreenState extends State<GroupDetailScreen>
               if (context.mounted) Navigator.of(context).pop(true);
             } on SocialApiException catch (_) {
               if (!mounted) return;
-              ScaffoldMessenger.of(this.context).showSnackBar(
-                SnackBar(
-                  content: Text('No se pudo editar el grupo.'),
-                  backgroundColor: AppColors.error,
-                ),
+              showAppErrorDialog(
+                this.context,
+                message: 'No se pudo editar el grupo.',
               );
               setD(() => saving = false);
             }
@@ -407,9 +398,8 @@ class _GroupDetailScreenState extends State<GroupDetailScreen>
   }
 
   /// Texto secundario de la cabecera (sobre marino en modo UCT).
-  Color get _headerMuted => AppThemeController.isUct
-      ? AppColors.onPrimaryMuted
-      : AppColors.muted;
+  Color get _headerMuted =>
+      AppThemeController.isUct ? AppColors.onPrimaryMuted : AppColors.muted;
 
   Widget _buildHeaderTitle(String? groupId) {
     // Sin UUID: solo datos de navegación.
@@ -569,10 +559,7 @@ class _GroupDetailScreenState extends State<GroupDetailScreen>
         elevation: 0,
         scrolledUnderElevation: 0,
         shape: Border(
-          bottom: BorderSide(
-            color: AppColors.appBarBorder,
-            width: uct ? 3 : 2,
-          ),
+          bottom: BorderSide(color: AppColors.appBarBorder, width: uct ? 3 : 2),
         ),
         leading: IconButton(
           icon: Icon(Icons.arrow_back_rounded, color: AppColors.appBarFg),
@@ -825,15 +812,11 @@ class _GroupDiscordTabState extends State<GroupDiscordTab> {
     try {
       final opened = await launchUrl(uri, mode: LaunchMode.platformDefault);
       if (!opened) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(content: Text('No se pudo abrir la invitación.')),
-        );
+        showAppErrorDialog(context, message: 'No se pudo abrir la invitación.');
       }
       return opened;
     } catch (_) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('No se pudo abrir la invitación.')),
-      );
+      showAppErrorDialog(context, message: 'No se pudo abrir la invitación.');
       return false;
     }
   }
@@ -897,12 +880,10 @@ class _GroupDiscordTabState extends State<GroupDiscordTab> {
                   final server = serverCtrl.text.trim();
                   final invite = inviteCtrl.text.trim();
                   if (server.isEmpty || invite.isEmpty) {
-                    ScaffoldMessenger.of(context).showSnackBar(
-                      const SnackBar(
-                        content: Text(
+                    showAppErrorDialog(
+                      context,
+                      message:
                           'Completa el nombre del servidor y la invitación.',
-                        ),
-                      ),
                     );
                     return;
                   }
@@ -928,11 +909,9 @@ class _GroupDiscordTabState extends State<GroupDiscordTab> {
                     if (ctx.mounted) Navigator.of(ctx).pop(true);
                   } on SocialApiException catch (_) {
                     if (!mounted) return;
-                    ScaffoldMessenger.of(context).showSnackBar(
-                      SnackBar(
-                        content: Text('No se pudo guardar la integración.'),
-                        backgroundColor: AppColors.error,
-                      ),
+                    showAppErrorDialog(
+                      context,
+                      message: 'No se pudo guardar la integración.',
                     );
                     setD(() => saving = false);
                   }
@@ -1000,9 +979,7 @@ class _GroupDiscordTabState extends State<GroupDiscordTab> {
                 decoration: BoxDecoration(
                   color: AppColors.discord,
                   border: Border.all(color: AppColors.outline, width: 3),
-                  boxShadow: [
-                    AppShadows.hard6,
-                  ],
+                  boxShadow: [AppShadows.hard6],
                 ),
                 child: Column(
                   children: [
@@ -1079,10 +1056,11 @@ class _GroupDiscordTabState extends State<GroupDiscordTab> {
                                 ),
                                 decoration: BoxDecoration(
                                   color: AppColors.surface,
-                                  border: Border.all(color: AppColors.outline, width: 2),
-                                  boxShadow: [
-                                    AppShadows.hard3,
-                                  ],
+                                  border: Border.all(
+                                    color: AppColors.outline,
+                                    width: 2,
+                                  ),
+                                  boxShadow: [AppShadows.hard3],
                                 ),
                                 child: Row(
                                   mainAxisSize: MainAxisSize.min,
@@ -1112,10 +1090,11 @@ class _GroupDiscordTabState extends State<GroupDiscordTab> {
                                 padding: const EdgeInsets.all(12),
                                 decoration: BoxDecoration(
                                   color: AppColors.surface,
-                                  border: Border.all(color: AppColors.outline, width: 2),
-                                  boxShadow: [
-                                    AppShadows.hard3,
-                                  ],
+                                  border: Border.all(
+                                    color: AppColors.outline,
+                                    width: 2,
+                                  ),
+                                  boxShadow: [AppShadows.hard3],
                                 ),
                                 child: Icon(
                                   Icons.copy_rounded,

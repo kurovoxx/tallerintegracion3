@@ -12,6 +12,7 @@ import '../../core/common_widgets.dart';
 import '../../core/models/social_models.dart';
 import '../../core/services/social_service.dart';
 import '../../core/theme/app_theme.dart';
+import '../../core/widgets/app_error_dialog.dart';
 import '../../core/widgets/neobrutalism.dart';
 import '../groups/group_permission_switch.dart';
 
@@ -164,10 +165,9 @@ class _ScheduleMeetingScreenState extends State<ScheduleMeetingScreen> {
     if (uri == null) return;
     final opened = await launchUrl(uri, mode: LaunchMode.externalApplication);
     if (opened || !mounted) return;
-    ScaffoldMessenger.of(context).showSnackBar(
-      const SnackBar(
-        content: Text('No se pudo abrir el enlace de la reunión.'),
-      ),
+    showAppErrorDialog(
+      context,
+      message: 'No se pudo abrir el enlace de la reunión.',
     );
   }
 
@@ -178,9 +178,9 @@ class _ScheduleMeetingScreenState extends State<ScheduleMeetingScreen> {
       firstDate: DateTime.now(),
       lastDate: DateTime.now().add(const Duration(days: 365)),
       builder: (context, child) => Theme(
-        data: Theme.of(context).copyWith(
-          colorScheme: ColorScheme.light(primary: AppColors.border),
-        ),
+        data: Theme.of(
+          context,
+        ).copyWith(colorScheme: ColorScheme.light(primary: AppColors.border)),
         child: child!,
       ),
     );
@@ -192,9 +192,9 @@ class _ScheduleMeetingScreenState extends State<ScheduleMeetingScreen> {
       context: context,
       initialTime: _selectedTime,
       builder: (context, child) => Theme(
-        data: Theme.of(context).copyWith(
-          colorScheme: ColorScheme.light(primary: AppColors.border),
-        ),
+        data: Theme.of(
+          context,
+        ).copyWith(colorScheme: ColorScheme.light(primary: AppColors.border)),
         child: child!,
       ),
     );
@@ -247,18 +247,20 @@ class _ScheduleMeetingScreenState extends State<ScheduleMeetingScreen> {
       );
     } on SocialApiException catch (e) {
       if (!mounted) return;
-      setState(
-        () => _submitError = e.message.contains('invalid attendee email')
-            ? 'Ingresa un correo válido.'
-            : e.message.contains('too many attendees')
-            ? 'Puedes invitar hasta 50 personas.'
-            : e.message.contains('meeting link is too long')
-            ? 'El enlace es demasiado largo (máximo 500 caracteres).'
-            : 'No se pudo agendar la reunión.',
-      );
+      final message = e.statusCode == 403
+          ? 'No tienes permiso para agendar reuniones. Pide a un '
+                'administrador del grupo que habilite «Crear reuniones».'
+          : e.message.contains('invalid attendee email')
+          ? 'Ingresa un correo válido.'
+          : e.message.contains('too many attendees')
+          ? 'Puedes invitar hasta 50 personas.'
+          : e.message.contains('meeting link is too long')
+          ? 'El enlace es demasiado largo (máximo 500 caracteres).'
+          : 'No se pudo agendar la reunión.';
+      showAppErrorDialog(context, message: message);
     } catch (_) {
       if (!mounted) return;
-      setState(() => _submitError = 'No se pudo agendar la reunión.');
+      showAppErrorDialog(context, message: 'No se pudo agendar la reunión.');
     } finally {
       if (mounted) setState(() => _isSubmitting = false);
     }
@@ -932,11 +934,7 @@ class _GuestStickerChip extends StatelessWidget {
       child: Row(
         mainAxisSize: MainAxisSize.min,
         children: [
-          Icon(
-            Icons.mail_outline_rounded,
-            size: 13,
-            color: AppColors.text,
-          ),
+          Icon(Icons.mail_outline_rounded, size: 13, color: AppColors.text),
           const SizedBox(width: AppDimens.spaceXs),
           Flexible(
             child: Text(

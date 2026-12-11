@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import '../../core/common_widgets.dart';
 import '../../core/theme/app_theme.dart';
+import '../../core/widgets/app_error_dialog.dart';
 import 'academic_api.dart';
 import 'academic_mappers.dart';
 import 'academic_models.dart';
@@ -393,9 +394,7 @@ class _AttendanceScreenState extends State<AttendanceScreen> {
         );
       } on AcademicApiException catch (e) {
         if (!mounted) return;
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('No se pudo guardar: ${e.message}'), backgroundColor: AppColors.border),
-        );
+        showAppErrorDialog(context, message: 'No se pudo guardar: ${e.message}');
         await _loadData();
         return;
       }
@@ -585,15 +584,11 @@ class _AttendanceScreenState extends State<AttendanceScreen> {
           );
         } on AcademicApiException catch (e) {
           if (!mounted) return;
-          ScaffoldMessenger.of(context).showSnackBar(
-            SnackBar(
-              content: Text(
-                e.code == 'conflict'
-                    ? 'Ya existe una inasistencia en esa fecha'
-                    : 'No se pudo registrar: ${e.message}',
-              ),
-              backgroundColor: AppColors.border,
-            ),
+          showAppErrorDialog(
+            context,
+            message: e.code == 'conflict'
+                ? 'Ya existe una inasistencia en esa fecha'
+                : 'No se pudo registrar: ${e.message}',
           );
           return;
         }
@@ -638,8 +633,9 @@ class _AttendanceScreenState extends State<AttendanceScreen> {
         await _academicApi.patchAbsence(absenceId, {'justified': value});
       } on AcademicApiException catch (e) {
         if (!mounted) return;
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('No se pudo actualizar: ${e.message}'), backgroundColor: AppColors.border),
+        showAppErrorDialog(
+          context,
+          message: 'No se pudo actualizar: ${e.message}',
         );
         return;
       }
@@ -667,8 +663,9 @@ class _AttendanceScreenState extends State<AttendanceScreen> {
         await _academicApi.deleteAbsence(absenceId);
       } on AcademicApiException catch (e) {
         if (!mounted) return;
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('No se pudo eliminar: ${e.message}'), backgroundColor: AppColors.border),
+        showAppErrorDialog(
+          context,
+          message: 'No se pudo eliminar: ${e.message}',
         );
         return;
       }

@@ -5,6 +5,7 @@ import 'package:flutter/services.dart';
 
 import '../../core/common_widgets.dart';
 import '../../core/theme/app_theme.dart';
+import '../../core/widgets/app_error_dialog.dart';
 import '../../core/widgets/neobrutalism.dart';
 import 'academic_api.dart';
 import 'academic_mappers.dart';
@@ -494,9 +495,7 @@ class _GradeCalculatorScreenState extends State<GradeCalculatorScreen> {
           _backendAverageStatus = null;
           _backendError = e.message;
         });
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text(e.message), backgroundColor: AppColors.border),
-        );
+        showAppErrorDialog(context, message: e.message);
         return;
       }
       setState(() {
@@ -633,8 +632,12 @@ class _GradeCalculatorScreenState extends State<GradeCalculatorScreen> {
     return null;
   }
 
-  void _showSaveSnack(String message) {
+  void _showSaveSnack(String message, {bool error = false}) {
     if (!mounted) return;
+    if (error) {
+      showAppErrorDialog(context, message: message);
+      return;
+    }
     ScaffoldMessenger.of(context).showSnackBar(
       SnackBar(content: Text(message), backgroundColor: AppColors.border),
     );
@@ -653,13 +656,13 @@ class _GradeCalculatorScreenState extends State<GradeCalculatorScreen> {
     final scoreError = _scoreError();
     if (scoreError != null) {
       setState(() => _backendError = scoreError);
-      _showSaveSnack('No se guardó: $scoreError');
+      _showSaveSnack('No se guardó: $scoreError', error: true);
       return;
     }
     final weightError = _weightErrorForSave();
     if (weightError != null) {
       setState(() => _backendError = weightError);
-      _showSaveSnack('No se guardó: $weightError');
+      _showSaveSnack('No se guardó: $weightError', error: true);
       return;
     }
     setState(() {
@@ -719,11 +722,12 @@ class _GradeCalculatorScreenState extends State<GradeCalculatorScreen> {
         problems.isEmpty
             ? 'Notas guardadas correctamente'
             : 'Guardado parcial: ${problems.join(' · ')}',
+        error: problems.isNotEmpty,
       );
     } on AcademicApiException catch (e) {
       if (!mounted) return;
       setState(() => _backendError = e.message);
-      _showSaveSnack('No se pudo guardar: ${e.message}');
+      _showSaveSnack('No se pudo guardar: ${e.message}', error: true);
     } finally {
       if (mounted) setState(() => _isSavingBackend = false);
     }
@@ -1435,6 +1439,7 @@ class _GradeCalculatorScreenState extends State<GradeCalculatorScreen> {
       _calculatedIds.clear();
       _calcReached = true;
     });
+    showAppErrorDialog(context, message: message);
   }
 
   // ---------------------------------------------------------------------

@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import '../../core/models/social_models.dart';
 import '../../core/services/social_service.dart';
 import '../../core/theme/app_theme.dart';
+import '../../core/widgets/app_error_dialog.dart';
 
 /// Qué permiso de grupo controla el switch.
 enum GroupPermission { shareNotes, createMeetings, editKanban }
@@ -111,15 +112,11 @@ class _GroupPermissionSwitchState extends State<GroupPermissionSwitch> {
     } catch (e) {
       notifier.value = previous;
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text(
-              e is SocialApiException
-                  ? e.message
-                  : 'No se pudo cambiar el permiso.',
-            ),
-            backgroundColor: AppColors.error,
-          ),
+        showAppErrorDialog(
+          context,
+          message: e is SocialApiException
+              ? e.message
+              : 'No se pudo cambiar el permiso.',
         );
       }
     } finally {

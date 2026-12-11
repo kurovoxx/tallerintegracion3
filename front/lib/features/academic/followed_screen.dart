@@ -15,6 +15,7 @@ import '../../core/models/social_models.dart';
 import '../../core/services/profile_service.dart';
 import '../../core/services/social_service.dart';
 import '../../core/theme/app_theme.dart';
+import '../../core/widgets/app_error_dialog.dart';
 import '../../core/widgets/neobrutalism.dart';
 import '../notes/notes_api.dart';
 import 'public_profile_screen.dart';
@@ -80,12 +81,11 @@ class _FollowedScreenState extends State<FollowedScreen> {
 
   void _snack(String message, {bool error = false}) {
     if (!mounted) return;
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(
-        content: Text(message),
-        backgroundColor: error ? AppColors.errorDeep : null,
-      ),
-    );
+    if (error) {
+      showAppErrorDialog(context, message: message);
+      return;
+    }
+    ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(message)));
   }
 
   Future<void> _load() async {

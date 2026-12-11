@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import '../../core/common_widgets.dart';
 import '../../core/services/session_manager.dart';
 import '../../core/theme/app_theme.dart';
+import '../../core/widgets/app_error_dialog.dart';
 import '../../core/widgets/neobrutalism.dart';
 import 'admin_api.dart';
 
@@ -125,7 +126,11 @@ Widget _errorBox(String message, VoidCallback onRetry) {
   );
 }
 
-void _snack(BuildContext context, String message) {
+void _snack(BuildContext context, String message, {bool error = false}) {
+  if (error) {
+    showAppErrorDialog(context, message: message);
+    return;
+  }
   ScaffoldMessenger.of(context)
     ..hideCurrentSnackBar()
     ..showSnackBar(SnackBar(content: Text(message)));
@@ -348,7 +353,7 @@ class _UsersTabState extends State<_UsersTab> {
         _loading = false;
         _loadingMore = false;
         if (more) {
-          _snack(context, 'No se pudieron cargar más usuarios: $e');
+          _snack(context, 'No se pudieron cargar más usuarios: $e', error: true);
         } else {
           _error = 'No se pudieron cargar los usuarios: $e';
         }
@@ -401,7 +406,7 @@ class _UsersTabState extends State<_UsersTab> {
       });
       _snack(context, 'Cambios guardados para ${updated.label}.');
     } catch (e) {
-      if (mounted) _snack(context, e.toString());
+      if (mounted) _snack(context, e.toString(), error: true);
     } finally {
       if (mounted) setState(() => _busy.remove(user.id));
     }
@@ -709,7 +714,7 @@ class _ResourcesTabState extends State<_ResourcesTab> {
       _snack(context, '${r.ownerLabel} fue suspendido.');
       await _load();
     } catch (e) {
-      if (mounted) _snack(context, e.toString());
+      if (mounted) _snack(context, e.toString(), error: true);
     }
   }
 

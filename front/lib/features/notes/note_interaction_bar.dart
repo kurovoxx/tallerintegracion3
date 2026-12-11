@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import '../../core/theme/app_theme.dart';
+import '../../core/widgets/app_error_dialog.dart';
 import '../../core/widgets/neobrutalism.dart';
 import 'notes_api.dart';
 
@@ -110,18 +111,7 @@ class _NoteLikeSaveBarState extends State<NoteLikeSaveBar> {
     final message = e is NotesApiException
         ? e.message
         : notesFriendlyMessage(-1, null);
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(
-        backgroundColor: AppColors.errorDeep,
-        content: Text(
-          message,
-          style: TextStyle(
-            color: AppColors.surface,
-            fontWeight: FontWeight.w800,
-          ),
-        ),
-      ),
-    );
+    showAppErrorDialog(context, message: message);
   }
 
   Future<void> _toggleLike() async {

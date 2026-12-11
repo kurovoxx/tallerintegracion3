@@ -507,6 +507,8 @@ void main() {
           findsWidgets,
           reason: bad,
         );
+        await tester.tap(find.text('OK'));
+        await tester.pumpAndSettle();
         // El texto del usuario no se pierde.
         expect(scoreText(tester, 'g2'), bad);
       }

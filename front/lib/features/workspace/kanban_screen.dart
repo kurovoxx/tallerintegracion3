@@ -10,10 +10,22 @@ import '../../core/common_widgets.dart';
 import '../../core/models/social_models.dart';
 import '../../core/services/social_service.dart';
 import '../../core/theme/app_theme.dart';
+import '../../core/widgets/app_error_dialog.dart';
 import '../../core/widgets/neobrutalism.dart';
 import '../groups/group_permission_switch.dart';
 
 const List<String> _kAssignees = ['Tú', 'Sofía', 'Matías', 'Ana'];
+
+String _kanbanErrorText(Object error, String fallback) {
+  if (error is SocialApiException) {
+    if (error.statusCode == 403) {
+      return 'No tienes permiso para editar el tablero. Pide a un '
+          'administrador del grupo que habilite «Editar kanban» para ti o '
+          'para todo el grupo.';
+    }
+  }
+  return fallback;
+}
 
 enum _TaskPriority {
   alta('Alta'),
@@ -170,11 +182,9 @@ class _KanbanScreenState extends State<KanbanScreen> {
       if (!mounted) return;
       if (keepBoard) {
         // Refresco en segundo plano: se conserva el tablero ya visible.
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text('No se pudo actualizar el tablero.'),
-            backgroundColor: AppColors.error,
-          ),
+        showAppErrorDialog(
+          context,
+          message: 'No se pudo actualizar el tablero.',
         );
         return;
       }
@@ -227,11 +237,9 @@ class _KanbanScreenState extends State<KanbanScreen> {
       return await _social.listMembers(widget.groupId!.trim());
     } on SocialApiException catch (_) {
       if (!mounted) return null;
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text('No se pudieron cargar los miembros del grupo.'),
-          backgroundColor: AppColors.error,
-        ),
+      showAppErrorDialog(
+        context,
+        message: 'No se pudieron cargar los miembros del grupo.',
       );
       return null;
     }
@@ -316,13 +324,11 @@ class _KanbanScreenState extends State<KanbanScreen> {
         ),
       );
       await _loadReal(silent: true);
-    } on SocialApiException catch (_) {
+    } on SocialApiException catch (e) {
       if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text('No se pudo crear la tarea.'),
-          backgroundColor: AppColors.error,
-        ),
+      showAppErrorDialog(
+        context,
+        message: _kanbanErrorText(e, 'No se pudo crear la tarea.'),
       );
     } finally {
       if (mounted) setState(() => _creatingReal = false);
@@ -398,13 +404,11 @@ class _KanbanScreenState extends State<KanbanScreen> {
         ),
       );
       await _loadReal(silent: true);
-    } on SocialApiException catch (_) {
+    } on SocialApiException catch (e) {
       if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text('No se pudo actualizar la tarea.'),
-          backgroundColor: AppColors.error,
-        ),
+      showAppErrorDialog(
+        context,
+        message: _kanbanErrorText(e, 'No se pudo actualizar la tarea.'),
       );
     }
   }
@@ -437,13 +441,11 @@ class _KanbanScreenState extends State<KanbanScreen> {
         ),
       );
       await _loadReal(silent: true);
-    } on SocialApiException catch (_) {
+    } on SocialApiException catch (e) {
       if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text('No se pudo eliminar la tarea.'),
-          backgroundColor: AppColors.error,
-        ),
+      showAppErrorDialog(
+        context,
+        message: _kanbanErrorText(e, 'No se pudo eliminar la tarea.'),
       );
     }
   }
@@ -466,18 +468,16 @@ class _KanbanScreenState extends State<KanbanScreen> {
       );
       if (!mounted) return;
       await _loadReal(silent: true);
-    } on SocialApiException catch (_) {
+    } on SocialApiException catch (e) {
       if (!mounted) return;
       setState(() {
         _realTodo = before.$1;
         _realDoing = before.$2;
         _realDone = before.$3;
       });
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text('No se pudo mover la tarea.'),
-          backgroundColor: AppColors.error,
-        ),
+      showAppErrorDialog(
+        context,
+        message: _kanbanErrorText(e, 'No se pudo mover la tarea.'),
       );
       await _loadReal(silent: true);
     }
@@ -1422,11 +1422,7 @@ class _TaskGhost extends StatelessWidget {
       ),
       child: Row(
         children: [
-          Icon(
-            Icons.drag_indicator_rounded,
-            size: 15,
-            color: AppColors.muted,
-          ),
+          Icon(Icons.drag_indicator_rounded, size: 15, color: AppColors.muted),
           const SizedBox(width: AppDimens.spaceSm),
           Expanded(
             child: Text(
@@ -1752,11 +1748,7 @@ class _EmptyPlate extends StatelessWidget {
       child: Column(
         mainAxisSize: MainAxisSize.min,
         children: [
-          Icon(
-            Icons.layers_clear_rounded,
-            size: 26,
-            color: AppColors.muted,
-          ),
+          Icon(Icons.layers_clear_rounded, size: 26, color: AppColors.muted),
           const SizedBox(height: AppDimens.spaceSm),
           Text(
             'PLACA LIBRE',

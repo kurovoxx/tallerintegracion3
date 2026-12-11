@@ -86,6 +86,7 @@ class _ClosingClient extends http.BaseClient {
 Future<void> _pumpApp(WidgetTester tester, NotesApi Function() api) async {
   await tester.pumpWidget(
     MaterialApp(
+      navigatorKey: appNavigatorKey,
       scaffoldMessengerKey: appScaffoldMessengerKey,
       home: Builder(
         builder: (context) => Scaffold(

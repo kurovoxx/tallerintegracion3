@@ -5,6 +5,7 @@ import '../../core/models/social_models.dart';
 import '../../core/services/notes_sharing_service.dart';
 import '../../core/services/social_service.dart';
 import '../../core/theme/app_theme.dart';
+import '../../core/widgets/app_error_dialog.dart';
 import '../../core/widgets/neobrutalism.dart';
 import 'notes_api.dart' as notes;
 
@@ -108,9 +109,13 @@ Future<void> showNoteShareFlow({
 
 void _snack(BuildContext context, String message, {bool error = false}) {
   if (!context.mounted) return;
+  if (error) {
+    showAppErrorDialog(context, message: message);
+    return;
+  }
   ScaffoldMessenger.of(context).showSnackBar(
     SnackBar(
-      backgroundColor: error ? AppColors.errorDeep : AppColors.border,
+      backgroundColor: AppColors.border,
       content: Text(
         message,
         style: TextStyle(color: AppColors.surface, fontWeight: FontWeight.w800),

@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import '../../core/models/profile_models.dart';
 import '../../core/services/profile_service.dart';
 import '../../core/theme/app_theme.dart';
+import '../../core/widgets/app_error_dialog.dart';
 import '../../core/widgets/neobrutalism.dart';
 import '../notes/note_interaction_bar.dart';
 import '../notes/notes_api.dart';
@@ -199,11 +200,9 @@ class _PublicProfileScreenState extends State<PublicProfileScreen> {
       }
     } catch (_) {
       if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text('No se pudo actualizar el seguimiento. Inténtalo de nuevo.'),
-          backgroundColor: AppColors.error,
-        ),
+      showAppErrorDialog(
+        context,
+        message: 'No se pudo actualizar el seguimiento. Inténtalo de nuevo.',
       );
     } finally {
       if (!mounted) return;

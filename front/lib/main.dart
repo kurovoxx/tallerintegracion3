@@ -13,9 +13,6 @@ import 'core/widgets/main_shell.dart';
 import 'features/auth/login_screen.dart';
 import 'features/notes/note_copy_runner.dart';
 
-/// Navegación global para expiración de sesión (ver AuthedHttp).
-final GlobalKey<NavigatorState> appNavigatorKey = GlobalKey<NavigatorState>();
-
 Future<void> main() async {
   // Confianza por huella del certificado de Pillán en desktop/móvil.
   // En web el navegador valida TLS. Debe ir antes de cualquier http.Client.

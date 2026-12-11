@@ -185,6 +185,16 @@ void main() {
           calls.indexOf('PATCH /notes/$note'),
           lessThan(calls.indexOf('DELETE /notes/$note/attachments/$image')),
         );
+        if (failure == 'attachment') {
+          expect(
+            find.text(
+              'No se pudo quitar el archivo. Puedes volver a intentarlo.',
+            ),
+            findsOneWidget,
+          );
+          await t.tap(find.text('OK'));
+          await t.pumpAndSettle();
+        }
         await edit();
         expect(
           find.byKey(const ValueKey('remove-$image')),

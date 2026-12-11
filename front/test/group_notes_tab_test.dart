@@ -248,7 +248,7 @@ void main() {
       await tester.pumpAndSettle();
       expect(api.liked, isFalse);
       expect(find.descendant(of: likeKey, matching: find.text('3')), findsOne);
-      expect(find.byType(SnackBar), findsOneWidget);
+      expect(find.byType(NeobrutalistDialog), findsOneWidget);
     });
 
     testWidgets('el like sigue visible al cambiar de pestaña y volver', (

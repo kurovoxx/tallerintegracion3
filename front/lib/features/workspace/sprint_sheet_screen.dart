@@ -7,6 +7,7 @@ import '../../core/common_widgets.dart';
 import '../../core/models/social_models.dart';
 import '../../core/services/social_service.dart';
 import '../../core/theme/app_theme.dart';
+import '../../core/widgets/app_error_dialog.dart';
 import '../../core/widgets/neobrutalism.dart';
 import '../groups/group_permission_switch.dart';
 import 'sprint_editor_dialog.dart';
@@ -17,6 +18,17 @@ import 'sprint_import_dialog.dart';
 // Modelo de datos (tipeado + store estático en memoria para aguantar el hot
 // reload sin perder el trabajo del usuario).
 // ---------------------------------------------------------------------------
+
+String _sprintErrorText(Object error, String fallback) {
+  if (error is SocialApiException) {
+    if (error.statusCode == 403) {
+      return 'No tienes permiso para editar el sprint. Pide a un '
+          'administrador del grupo que habilite «Editar kanban» para ti o '
+          'para todo el grupo.';
+    }
+  }
+  return fallback;
+}
 
 class _SprintTask {
   _SprintTask({
@@ -264,12 +276,10 @@ class _SprintSheetScreenState extends State<SprintSheetScreen> {
       await _loadReal(selectId: saved.id);
     } catch (_) {
       if (!mounted || groupId != widget.groupId?.trim()) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(
-          content: Text(
+      showAppErrorDialog(
+        context,
+        message:
             'No se pudo guardar el sprint. Revisa las fechas e inténtalo de nuevo.',
-          ),
-        ),
       );
     }
   }
@@ -315,11 +325,9 @@ class _SprintSheetScreenState extends State<SprintSheetScreen> {
     } on SocialApiException catch (error) {
       if (!mounted) return;
       setState(() => _loadingReal = false);
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text(error.message),
-          backgroundColor: AppColors.error,
-        ),
+      showAppErrorDialog(
+        context,
+        message: _sprintErrorText(error, 'No se pudo eliminar el sprint.'),
       );
     }
   }
@@ -482,11 +490,9 @@ class _SprintSheetScreenState extends State<SprintSheetScreen> {
       return await _social.listMembers(widget.groupId!.trim());
     } on SocialApiException catch (_) {
       if (!mounted) return null;
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text('No se pudieron cargar los miembros del grupo.'),
-          backgroundColor: AppColors.error,
-        ),
+      showAppErrorDialog(
+        context,
+        message: 'No se pudieron cargar los miembros del grupo.',
       );
       return null;
     }
@@ -498,11 +504,9 @@ class _SprintSheetScreenState extends State<SprintSheetScreen> {
     if (!mounted) return;
     if (members == null || members.isEmpty) {
       if (members != null) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text('El grupo aún no tiene miembros para asignar.'),
-            backgroundColor: AppColors.error,
-          ),
+        showAppErrorDialog(
+          context,
+          message: 'El grupo aún no tiene miembros para asignar.',
         );
       }
       return;
@@ -592,11 +596,9 @@ class _SprintSheetScreenState extends State<SprintSheetScreen> {
     estimateCtrl.dispose();
     if (ok != true || !mounted) return;
     if (title.isEmpty || selectedUserId == null) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text('Título y responsable son requeridos.'),
-          backgroundColor: AppColors.error,
-        ),
+      showAppErrorDialog(
+        context,
+        message: 'Título y responsable son requeridos.',
       );
       return;
     }
@@ -632,13 +634,11 @@ class _SprintSheetScreenState extends State<SprintSheetScreen> {
         ),
       );
       await _loadReal();
-    } on SocialApiException catch (_) {
+    } on SocialApiException catch (e) {
       if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text('No se pudo crear la tarea.'),
-          backgroundColor: AppColors.error,
-        ),
+      showAppErrorDialog(
+        context,
+        message: _sprintErrorText(e, 'No se pudo crear la tarea.'),
       );
     } finally {
       if (mounted) setState(() => _creatingReal = false);
@@ -652,11 +652,12 @@ class _SprintSheetScreenState extends State<SprintSheetScreen> {
     if (!_isRealGroup || _importingReal || _creatingReal) return;
     void snack(String text, {bool error = true}) {
       if (!mounted) return;
+      if (error) {
+        showAppErrorDialog(context, message: text);
+        return;
+      }
       ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text(text),
-          backgroundColor: error ? AppColors.error : AppColors.border,
-        ),
+        SnackBar(content: Text(text), backgroundColor: AppColors.border),
       );
     }
 
@@ -838,21 +839,14 @@ class _SprintSheetScreenState extends State<SprintSheetScreen> {
     estimateCtrl.dispose();
     if (ok != true || !mounted) return;
     if (title.isEmpty || selectedUserId == null) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text('Título y responsable son requeridos.'),
-          backgroundColor: AppColors.error,
-        ),
+      showAppErrorDialog(
+        context,
+        message: 'Título y responsable son requeridos.',
       );
       return;
     }
     if (estimate == null || !estimate.isFinite || estimate < 0) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text('Horas asignadas inválidas.'),
-          backgroundColor: AppColors.error,
-        ),
-      );
+      showAppErrorDialog(context, message: 'Horas asignadas inválidas.');
       return;
     }
     try {
@@ -873,13 +867,11 @@ class _SprintSheetScreenState extends State<SprintSheetScreen> {
         ),
       );
       await _loadReal();
-    } on SocialApiException catch (_) {
+    } on SocialApiException catch (e) {
       if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text('No se pudo actualizar la tarea.'),
-          backgroundColor: AppColors.error,
-        ),
+      showAppErrorDialog(
+        context,
+        message: _sprintErrorText(e, 'No se pudo actualizar la tarea.'),
       );
     }
   }
@@ -912,13 +904,11 @@ class _SprintSheetScreenState extends State<SprintSheetScreen> {
         ),
       );
       await _loadReal();
-    } on SocialApiException catch (_) {
+    } on SocialApiException catch (e) {
       if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text('No se pudo eliminar la tarea.'),
-          backgroundColor: AppColors.error,
-        ),
+      showAppErrorDialog(
+        context,
+        message: _sprintErrorText(e, 'No se pudo eliminar la tarea.'),
       );
     }
   }
@@ -1251,11 +1241,9 @@ class _SprintSheetScreenState extends State<SprintSheetScreen> {
   Future<void> _imputeRealHours(_SprintTask task, String day) async {
     final iso = day;
     if (iso.isEmpty) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text('No se pudo determinar la fecha de la columna.'),
-          backgroundColor: AppColors.error,
-        ),
+      showAppErrorDialog(
+        context,
+        message: 'No se pudo determinar la fecha de la columna.',
       );
       return;
     }
@@ -1284,13 +1272,11 @@ class _SprintSheetScreenState extends State<SprintSheetScreen> {
         ),
       );
       await _loadReal();
-    } on SocialApiException catch (_) {
+    } on SocialApiException catch (e) {
       if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text('No se pudieron registrar las horas.'),
-          backgroundColor: AppColors.error,
-        ),
+      showAppErrorDialog(
+        context,
+        message: _sprintErrorText(e, 'No se pudieron registrar las horas.'),
       );
     }
   }
@@ -1332,13 +1318,11 @@ class _SprintSheetScreenState extends State<SprintSheetScreen> {
       );
       if (!mounted) return;
       await _loadReal();
-    } on SocialApiException catch (_) {
+    } on SocialApiException catch (e) {
       if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text('No se pudo actualizar la tarea.'),
-          backgroundColor: AppColors.error,
-        ),
+      showAppErrorDialog(
+        context,
+        message: _sprintErrorText(e, 'No se pudo actualizar la tarea.'),
       );
       await _loadReal();
     }

@@ -23,6 +23,7 @@ import '../../core/services/profile_service.dart';
 import '../../core/services/session_manager.dart';
 import '../../core/theme/app_theme.dart';
 import '../../core/common_widgets.dart';
+import '../../core/widgets/app_error_dialog.dart';
 import '../../core/widgets/neobrutalism.dart';
 import '../academic/academic_mappers.dart';
 import '../ai_assistant/note_tutor_screen.dart';
@@ -974,6 +975,10 @@ class AllNotesScreenState extends State<AllNotesScreen> {
   /// de alto contraste. Se usa para el resultado de la sincronización.
   void _notifySnack(String message, {bool ok = true}) {
     if (!mounted) return;
+    if (!ok) {
+      showAppErrorDialog(context, message: message);
+      return;
+    }
     ScaffoldMessenger.of(context).showSnackBar(
       SnackBar(
         backgroundColor: ok ? AppColors.surface : AppColors.accentYellow,
@@ -1823,12 +1828,10 @@ class AllNotesScreenState extends State<AllNotesScreen> {
           }
         } else {
           if (mounted) {
-            ScaffoldMessenger.of(context).showSnackBar(
-              SnackBar(
-                content: Text(
+            showAppErrorDialog(
+              context,
+              message:
                   'La nota se conservó, pero no se pudo vincular ${att.fileName ?? 'el archivo'}.',
-                ),
-              ),
             );
           }
           debugPrint(
@@ -1837,12 +1840,10 @@ class AllNotesScreenState extends State<AllNotesScreen> {
         }
       } catch (e) {
         if (mounted) {
-          ScaffoldMessenger.of(context).showSnackBar(
-            SnackBar(
-              content: Text(
+          showAppErrorDialog(
+            context,
+            message:
                 'La nota se conservó, pero no se pudo vincular ${att.fileName ?? 'el archivo'}.',
-              ),
-            ),
           );
         }
       }
@@ -3378,19 +3379,16 @@ class AllNotesScreenState extends State<AllNotesScreen> {
         _noteSyncState[tempId] = _NoteSyncState.error;
         setState(() {});
         debugPrint('[Notes] CREATE temp=$tempId state=error');
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text(
-              attachmentsPersisted
-                  // Los bytes ya están en SQLite: pedir que los vuelva a
-                  // seleccionar provocaría adjuntos duplicados.
-                  ? 'La nota y sus archivos quedaron guardados en este equipo; '
-                        'se subirán al recuperar la conexión.'
-                  : 'La nota quedó guardada localmente. No se pudieron subir '
-                        'sus archivos; vuelve a seleccionarlos cuando se '
-                        'recupere la conexión.',
-            ),
-          ),
+        showAppErrorDialog(
+          context,
+          message: attachmentsPersisted
+              // Los bytes ya están en SQLite: pedir que los vuelva a
+              // seleccionar provocaría adjuntos duplicados.
+              ? 'La nota y sus archivos quedaron guardados en este equipo; '
+                    'se subirán al recuperar la conexión.'
+              : 'La nota quedó guardada localmente. No se pudieron subir '
+                    'sus archivos; vuelve a seleccionarlos cuando se '
+                    'recupere la conexión.',
         );
       } else if (revision == SessionManager.revision.value) {
         // POST falló sin adjuntos pendientes: queda solo local.
@@ -5010,18 +5008,7 @@ class _NoteDetailSheetState extends State<_NoteDetailSheet> {
     if (_driveWarning != null &&
         !_remoteNoteUnavailable &&
         !_canManageNoteLocally) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          backgroundColor: AppColors.border,
-          content: Text(
-            _driveWarning!,
-            style: TextStyle(
-              color: AppColors.surface,
-              fontWeight: FontWeight.w800,
-            ),
-          ),
-        ),
-      );
+      showAppErrorDialog(context, message: _driveWarning!);
       return;
     }
     _startEdit();
@@ -5178,19 +5165,11 @@ class _NoteDetailSheetState extends State<_NoteDetailSheet> {
     if (res.ok) {
       Navigator.pop(context);
     } else {
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          backgroundColor: AppColors.border,
-          content: Text(
-            res.status == -1
-                ? 'Sin conexión: no se pudo eliminar.'
-                : 'No se pudo eliminar. Inténtalo más tarde.',
-            style: TextStyle(
-              color: AppColors.surface,
-              fontWeight: FontWeight.w800,
-            ),
-          ),
-        ),
+      showAppErrorDialog(
+        context,
+        message: res.status == -1
+            ? 'Sin conexión: no se pudo eliminar.'
+            : 'No se pudo eliminar. Inténtalo más tarde.',
       );
     }
   }
@@ -5226,19 +5205,7 @@ class _NoteDetailSheetState extends State<_NoteDetailSheet> {
       if (current != null) pending = current.needsSync;
     }
     if (pending) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          key: const Key('note-ask-ai-sync-first'),
-          backgroundColor: AppColors.border,
-          content: Text(
-            kNoteTutorSyncFirstMessage,
-            style: TextStyle(
-              color: AppColors.surface,
-              fontWeight: FontWeight.w800,
-            ),
-          ),
-        ),
-      );
+      showAppErrorDialog(context, message: kNoteTutorSyncFirstMessage);
       return;
     }
     await openNoteTutor(context, noteId: widget.note.id, noteTitle: _title);
@@ -5249,13 +5216,15 @@ class _NoteDetailSheetState extends State<_NoteDetailSheet> {
     final res = await widget.onClone();
     if (!mounted) return;
     setState(() => _cloning = false);
+    if (!res.ok) {
+      showAppErrorDialog(context, message: _cloneErrorText(res));
+      return;
+    }
     ScaffoldMessenger.of(context).showSnackBar(
       SnackBar(
         backgroundColor: AppColors.border,
         content: Text(
-          res.ok
-              ? 'Copia guardada exitosamente en tu Drive'
-              : _cloneErrorText(res),
+          'Copia guardada exitosamente en tu Drive',
           style: TextStyle(
             color: AppColors.surface,
             fontWeight: FontWeight.w800,
@@ -5269,6 +5238,7 @@ class _NoteDetailSheetState extends State<_NoteDetailSheet> {
     final url = (resource['url'] ?? '') as String;
     final info = _ResourceFileInfo.resolve(url);
     String message;
+    var error = false;
     if (info.localFile != null) {
       final dest = await _copyLocalResourceToDownloads(info.localFile!);
       message = dest != null
@@ -5279,10 +5249,16 @@ class _NoteDetailSheetState extends State<_NoteDetailSheet> {
       message = opened
           ? 'Abriendo el archivo…'
           : 'No se pudo abrir el archivo.';
+      error = !opened;
     } else {
       message = 'No se encontró el archivo para descargar: ${resource['name']}';
+      error = true;
     }
     if (!mounted) return;
+    if (error) {
+      showAppErrorDialog(context, message: message);
+      return;
+    }
     ScaffoldMessenger.of(context).showSnackBar(
       SnackBar(
         backgroundColor: AppColors.border,
@@ -5467,12 +5443,9 @@ class _NoteDetailSheetState extends State<_NoteDetailSheet> {
       return true;
     } catch (_) {
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(
-            content: Text(
-              'No se pudo quitar el archivo. Puedes volver a intentarlo.',
-            ),
-          ),
+        showAppErrorDialog(
+          context,
+          message: 'No se pudo quitar el archivo. Puedes volver a intentarlo.',
         );
       }
       return false;
@@ -7682,12 +7655,10 @@ Widget _buildResourceImage({
                 onPressed: () async {
                   final ok = await _openResourceExternally(url);
                   if (!ok && context.mounted) {
-                    ScaffoldMessenger.of(context).showSnackBar(
-                      const SnackBar(
-                        content: Text(
+                    showAppErrorDialog(
+                      context,
+                      message:
                           'No se pudo abrir el archivo. Inténtalo de nuevo.',
-                        ),
-                      ),
                     );
                   }
                 },
@@ -8157,8 +8128,12 @@ class _ResourceViewerDialogState extends State<_ResourceViewerDialog> {
     return content;
   }
 
-  void _snack(BuildContext context, String message) {
+  void _snack(BuildContext context, String message, {bool error = false}) {
     if (!context.mounted) return;
+    if (error) {
+      showAppErrorDialog(context, message: message);
+      return;
+    }
     ScaffoldMessenger.of(context).showSnackBar(
       SnackBar(
         backgroundColor: AppColors.border,
@@ -8190,10 +8165,11 @@ class _ResourceViewerDialogState extends State<_ResourceViewerDialog> {
         ok
             ? 'Abriendo ${content.fileName}…'
             : 'No se pudo abrir el documento. Usa DESCARGAR.',
+        error: !ok,
       );
     } on AttachmentContentException catch (e) {
       if (!context.mounted) return;
-      _snack(context, e.message);
+      _snack(context, e.message, error: true);
     } finally {
       if (mounted) setState(() => _busy = false);
     }
@@ -8216,10 +8192,11 @@ class _ResourceViewerDialogState extends State<_ResourceViewerDialog> {
         dest != null
             ? 'Documento guardado en: $dest'
             : 'No se pudo guardar el documento.',
+        error: dest == null,
       );
     } on AttachmentContentException catch (e) {
       if (!context.mounted) return;
-      _snack(context, e.message);
+      _snack(context, e.message, error: true);
     } finally {
       if (mounted) setState(() => _busy = false);
     }
@@ -8228,13 +8205,19 @@ class _ResourceViewerDialogState extends State<_ResourceViewerDialog> {
   Future<void> _openInSystemViewer(BuildContext context, String url) async {
     final ok = await _openResourceExternally(url);
     if (!context.mounted) return;
+    if (!ok) {
+      showAppErrorDialog(
+        context,
+        message:
+            'No se pudo abrir el archivo. Comprueba tu acceso e inténtalo de nuevo.',
+      );
+      return;
+    }
     ScaffoldMessenger.of(context).showSnackBar(
       SnackBar(
         backgroundColor: AppColors.border,
         content: Text(
-          ok
-              ? 'Abriendo ${resource['name']} en el visor del sistema…'
-              : 'No se pudo abrir el archivo. Comprueba tu acceso e inténtalo de nuevo.',
+          'Abriendo ${resource['name']} en el visor del sistema…',
           style: TextStyle(
             color: AppColors.surface,
             fontWeight: FontWeight.w800,
@@ -8250,6 +8233,7 @@ class _ResourceViewerDialogState extends State<_ResourceViewerDialog> {
       return;
     }
     String message;
+    var error = false;
     if (info.localFile != null) {
       final dest = await _copyLocalResourceToDownloads(info.localFile!);
       message = dest != null
@@ -8260,10 +8244,16 @@ class _ResourceViewerDialogState extends State<_ResourceViewerDialog> {
       message = opened
           ? 'Abriendo el archivo…'
           : 'No se pudo abrir el archivo.';
+      error = !opened;
     } else {
       message = 'No se encontró el archivo para descargar: ${resource['name']}';
+      error = true;
     }
     if (!context.mounted) return;
+    if (error) {
+      showAppErrorDialog(context, message: message);
+      return;
+    }
     ScaffoldMessenger.of(context).showSnackBar(
       SnackBar(
         backgroundColor: AppColors.border,

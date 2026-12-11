@@ -4,6 +4,7 @@ import 'package:url_launcher/url_launcher.dart';
 import '../../core/models/social_models.dart';
 import '../../core/services/social_service.dart';
 import '../../core/theme/app_theme.dart';
+import '../../core/widgets/app_error_dialog.dart';
 import '../../core/widgets/neobrutalism.dart';
 import '../../core/widgets/group_invitation_notifications.dart';
 
@@ -81,16 +82,12 @@ class _NotificationInboxState extends State<NotificationInbox> {
       });
     } on SocialApiException catch (e) {
       if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text(e.message), backgroundColor: AppColors.error),
-      );
+      showAppErrorDialog(context, message: e.message);
     } catch (_) {
       if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text('No se pudo eliminar la notificación.'),
-          backgroundColor: AppColors.error,
-        ),
+      showAppErrorDialog(
+        context,
+        message: 'No se pudo eliminar la notificación.',
       );
     } finally {
       if (mounted) setState(() => _deleting.remove(id));
@@ -133,10 +130,9 @@ class _NotificationInboxState extends State<NotificationInbox> {
     if (uri == null) return;
     final opened = await launchUrl(uri, mode: LaunchMode.externalApplication);
     if (opened || !mounted) return;
-    ScaffoldMessenger.of(context).showSnackBar(
-      const SnackBar(
-        content: Text('No se pudo abrir el enlace de la reunión.'),
-      ),
+    showAppErrorDialog(
+      context,
+      message: 'No se pudo abrir el enlace de la reunión.',
     );
   }
 

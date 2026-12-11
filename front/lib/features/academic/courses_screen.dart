@@ -3,6 +3,7 @@ import 'package:flutter/services.dart';
 import '../../core/common_widgets.dart';
 import '../../core/services/courses_service.dart';
 import '../../core/theme/app_theme.dart';
+import '../../core/widgets/app_error_dialog.dart';
 import '../../core/widgets/neobrutalism.dart';
 import 'academic_api.dart';
 import 'academic_mappers.dart';
@@ -487,11 +488,9 @@ class _CoursesScreenState extends State<CoursesScreen> {
       );
     } on AcademicApiException catch (e) {
       if (!mounted) return;
-      messenger.showSnackBar(
-        SnackBar(
-          content: Text('No se pudo crear el curso: ${e.message}'),
-          backgroundColor: AppColors.border,
-        ),
+      showAppErrorDialog(
+        context,
+        message: 'No se pudo crear el curso: ${e.message}',
       );
       return;
     }
@@ -550,18 +549,22 @@ class _CoursesScreenState extends State<CoursesScreen> {
     if (desiredPrerequisites.isNotEmpty) await _reloadPrerequisites();
     if (!mounted) return;
 
-    messenger.showSnackBar(
-      SnackBar(
-        content: Text(
-          failedDays.isEmpty && prerequisiteFailures.isEmpty
-              ? 'Curso creado correctamente'
-              : 'Curso creado, pero hubo problemas: '
-                    '${[...failedDays.map((d) => 'horario $d'), ...prerequisiteFailures].join('; ')}. '
-                    'Verifica y reintenta.',
+    if (failedDays.isEmpty && prerequisiteFailures.isEmpty) {
+      messenger.showSnackBar(
+        SnackBar(
+          content: Text('Curso creado correctamente'),
+          backgroundColor: AppColors.border,
         ),
-        backgroundColor: AppColors.border,
-      ),
-    );
+      );
+    } else {
+      showAppErrorDialog(
+        messenger.context,
+        message:
+            'Curso creado, pero hubo problemas: '
+            '${[...failedDays.map((d) => 'horario $d'), ...prerequisiteFailures].join('; ')}. '
+            'Verifica y reintenta.',
+      );
+    }
   }
 
   /// Mismo formulario que el alta, precargado con los datos del curso.
@@ -698,11 +701,9 @@ class _CoursesScreenState extends State<CoursesScreen> {
       });
     } on AcademicApiException catch (e) {
       if (!mounted) return;
-      messenger.showSnackBar(
-        SnackBar(
-          content: Text('No se pudo actualizar el curso: ${e.message}'),
-          backgroundColor: AppColors.border,
-        ),
+      showAppErrorDialog(
+        context,
+        message: 'No se pudo actualizar el curso: ${e.message}',
       );
       return;
     }
@@ -715,18 +716,22 @@ class _CoursesScreenState extends State<CoursesScreen> {
           )
         : const <String>[];
     if (!mounted) return;
-    messenger.showSnackBar(
-      SnackBar(
-        content: Text(
-          failed.isEmpty && prerequisiteFailures.isEmpty
-              ? 'Curso actualizado correctamente'
-              : 'Curso actualizado, pero hubo problemas: '
-                    '${[...failed.map((f) => 'horarios $f'), ...prerequisiteFailures].join('; ')}. '
-                    'Verifica y reintenta.',
+    if (failed.isEmpty && prerequisiteFailures.isEmpty) {
+      messenger.showSnackBar(
+        SnackBar(
+          content: Text('Curso actualizado correctamente'),
+          backgroundColor: AppColors.border,
         ),
-        backgroundColor: AppColors.border,
-      ),
-    );
+      );
+    } else {
+      showAppErrorDialog(
+        messenger.context,
+        message:
+            'Curso actualizado, pero hubo problemas: '
+            '${[...failed.map((f) => 'horarios $f'), ...prerequisiteFailures].join('; ')}. '
+            'Verifica y reintenta.',
+      );
+    }
   }
 
   Future<List<String>> _syncSchedules(
@@ -1451,11 +1456,9 @@ class _CourseDetailScreenState extends State<CourseDetailScreen> {
     } catch (e) {
       if (!mounted) return;
       setState(() => _deleting = false);
-      messenger.showSnackBar(
-        SnackBar(
-          content: Text('No se pudo eliminar el curso: $e'),
-          backgroundColor: AppColors.border,
-        ),
+      showAppErrorDialog(
+        messenger.context,
+        message: 'No se pudo eliminar el curso: $e',
       );
     }
   }

@@ -271,6 +271,10 @@ void main() {
             .evaluate()
             .isEmpty,
       );
+      if (find.text('OK').evaluate().isNotEmpty) {
+        await t.tap(find.text('OK'));
+        await t.pumpAndSettle();
+      }
 
       // Editar mientras el CREATE sigue pendiente.
       await t.tap(find.text('Edición pendiente'));

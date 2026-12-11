@@ -8,6 +8,7 @@ import '../../core/common_widgets.dart';
 import '../../core/services/auth_service.dart';
 import '../../core/services/session_manager.dart';
 import '../../core/theme/app_theme.dart';
+import '../../core/widgets/app_error_dialog.dart';
 import '../../core/widgets/main_shell.dart';
 import '../../core/widgets/university_combobox.dart';
 import 'email_not_verified_dialog.dart';
@@ -158,17 +159,9 @@ class _LoginScreenState extends State<LoginScreen> {
         return;
       }
 
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text(
-            result.message ?? 'Ocurrió un error al iniciar sesión.',
-            style: TextStyle(
-              fontWeight: FontWeight.w700,
-              color: AppColors.surface,
-            ),
-          ),
-          backgroundColor: AppColors.error,
-        ),
+      showAppErrorDialog(
+        context,
+        message: result.message ?? 'Ocurrió un error al iniciar sesión.',
       );
     } finally {
       if (mounted) setState(() => _isSubmittingLogin = false);
@@ -269,17 +262,9 @@ class _LoginScreenState extends State<LoginScreen> {
         return;
       }
 
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text(
-            result.message ?? 'Error al crear cuenta',
-            style: TextStyle(
-              fontWeight: FontWeight.w700,
-              color: AppColors.surface,
-            ),
-          ),
-          backgroundColor: AppColors.error,
-        ),
+      showAppErrorDialog(
+        context,
+        message: result.message ?? 'Error al crear cuenta',
       );
     } finally {
       if (mounted) setState(() => _isSubmittingRegister = false);

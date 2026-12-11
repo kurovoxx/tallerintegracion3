@@ -7,6 +7,7 @@ import 'package:flutter/services.dart';
 import '../../core/common_widgets.dart';
 import '../../core/services/session_manager.dart';
 import '../../core/theme/app_theme.dart';
+import '../../core/widgets/app_error_dialog.dart';
 import '../../core/widgets/neobrutalism.dart';
 import '../notes/note_markdown_body.dart';
 import 'note_tutor_api.dart';
@@ -690,9 +691,14 @@ class _NoteTutorScreenState extends State<NoteTutorScreen> {
   }
 
   void _snack(String message, {bool error = false}) {
+    if (!mounted) return;
+    if (error) {
+      showAppErrorDialog(context, message: message);
+      return;
+    }
     ScaffoldMessenger.of(context).showSnackBar(
       SnackBar(
-        backgroundColor: error ? AppColors.errorDeep : AppColors.border,
+        backgroundColor: AppColors.border,
         content: Text(
           message,
           style: TextStyle(

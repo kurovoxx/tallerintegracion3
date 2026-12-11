@@ -866,9 +866,7 @@ void main() {
         find.textContaining('El código no es válido o fue reemplazado'),
         findsOneWidget,
       );
-      ScaffoldMessenger.of(
-        tester.element(find.byType(GroupsScreen)),
-      ).clearSnackBars();
+      await tester.tap(find.text('OK'));
       await tester.pumpAndSettle();
 
       // Texto sin código: no llega al backend.
@@ -882,6 +880,8 @@ void main() {
         find.textContaining('no contiene un código de invitación válido'),
         findsOneWidget,
       );
+      await tester.tap(find.text('OK'));
+      await tester.pumpAndSettle();
       expect(tester.takeException(), isNull);
     });
 

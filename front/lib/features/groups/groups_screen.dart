@@ -15,6 +15,7 @@ import '../../core/common_widgets.dart';
 import '../../core/models/social_models.dart';
 import '../../core/services/social_service.dart';
 import '../../core/theme/app_theme.dart';
+import '../../core/widgets/app_error_dialog.dart';
 import '../../core/widgets/neobrutalism.dart';
 import '../../core/widgets/user_avatar.dart';
 import 'cleanup_shared_notes_checkbox.dart';
@@ -129,12 +130,7 @@ class _GroupsScreenState extends State<GroupsScreen> {
       await _load();
     } on SocialApiException catch (_) {
       if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text('No se pudo crear el grupo.'),
-          backgroundColor: AppColors.error,
-        ),
-      );
+      showAppErrorDialog(context, message: 'No se pudo crear el grupo.');
     } finally {
       if (mounted) setState(() => _isCreating = false);
     }
@@ -198,24 +194,19 @@ class _GroupsScreenState extends State<GroupsScreen> {
     // pueden reconstruirse un frame más (dispose rompería el pump).
     if (ok != true || !mounted) return;
     if (raw.trim().isEmpty) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text('Pega el código de invitación.'),
-          backgroundColor: AppColors.error,
-        ),
+      showAppErrorDialog(
+        context,
+        message: 'Pega el código de invitación.',
       );
       return;
     }
     final code = extractInviteCode(raw);
     if (code == null) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text(
+      showAppErrorDialog(
+        context,
+        message:
             'Ese texto no contiene un código de invitación válido. '
             'Cópialo de nuevo desde «Invitar».',
-          ),
-          backgroundColor: AppColors.error,
-        ),
       );
       return;
     }
@@ -246,9 +237,7 @@ class _GroupsScreenState extends State<GroupsScreen> {
           : s == 401
           ? 'Tu sesión venció. Vuelve a iniciar sesión.'
           : 'No se pudo unir al grupo. Inténtalo de nuevo.';
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text(msg), backgroundColor: AppColors.error),
-      );
+      showAppErrorDialog(context, message: msg);
     } finally {
       if (mounted) setState(() => _isJoining = false);
     }
@@ -604,9 +593,7 @@ class _GroupInfoDialogState extends State<_GroupInfoDialog> {
     } on SocialApiException catch (_) {
       if (!mounted) return;
       const msg = 'No se pudo abandonar el grupo. Inténtalo nuevamente.';
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text(msg), backgroundColor: AppColors.error),
-      );
+      showAppErrorDialog(context, message: msg);
     } finally {
       if (mounted) setState(() => _leaving = false);
     }
@@ -813,11 +800,9 @@ class _InviteDialogState extends State<_InviteDialog> {
       );
     } on SocialApiException catch (_) {
       if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text('No se pudo actualizar la invitación.'),
-          backgroundColor: AppColors.error,
-        ),
+      showAppErrorDialog(
+        context,
+        message: 'No se pudo actualizar la invitación.',
       );
     } finally {
       if (mounted) setState(() => _regenerating = false);

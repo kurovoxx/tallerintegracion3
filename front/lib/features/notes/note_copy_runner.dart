@@ -2,7 +2,12 @@ import 'package:flutter/material.dart';
 
 import '../../core/services/session_manager.dart';
 import '../../core/theme/app_theme.dart';
+import '../../core/widgets/app_error_dialog.dart';
 import 'notes_api.dart';
+
+/// Navigator raíz de la app (`MaterialApp.navigatorKey`). Permite abrir un
+/// diálogo de error aunque la pantalla que inició la copia ya se haya cerrado.
+final GlobalKey<NavigatorState> appNavigatorKey = GlobalKey<NavigatorState>();
 
 /// Messenger raíz de la app (`MaterialApp.scaffoldMessengerKey`). Permite
 /// informar el resultado de una copia aunque su pantalla ya se haya cerrado.
@@ -131,6 +136,13 @@ class NoteCopyRunner {
           'No pudimos confirmar la copia. Revisa «Mis apuntes» en unos '
           'segundos.';
       ok = false;
+    }
+    if (!ok) {
+      final context = appNavigatorKey.currentContext;
+      if (context != null && context.mounted) {
+        showAppErrorDialog(context, message: message);
+        return;
+      }
     }
     messenger.showSnackBar(
       SnackBar(

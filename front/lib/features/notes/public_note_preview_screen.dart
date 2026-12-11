@@ -3,6 +3,7 @@ import 'package:http/http.dart' as http;
 
 import '../../core/services/session_manager.dart';
 import '../../core/theme/app_theme.dart';
+import '../../core/widgets/app_error_dialog.dart';
 import '../../core/widgets/neobrutalism.dart';
 import '../ai_assistant/note_tutor_screen.dart';
 import 'all_notes_screen.dart' show showNoteResourceViewer;
@@ -148,9 +149,13 @@ class _PublicNotePreviewScreenState extends State<PublicNotePreviewScreen> {
 
   void _snack(String message, {bool error = false}) {
     if (!mounted) return;
+    if (error) {
+      showAppErrorDialog(context, message: message);
+      return;
+    }
     ScaffoldMessenger.of(context).showSnackBar(
       SnackBar(
-        backgroundColor: error ? AppColors.errorDeep : AppColors.border,
+        backgroundColor: AppColors.border,
         content: Text(
           message,
           style: TextStyle(
@@ -337,10 +342,13 @@ class _PublicNotePreviewScreenState extends State<PublicNotePreviewScreen> {
 
   Widget _buildError(NotesApiException e) {
     final deleted = e.statusCode == 410 || e.code == 'note_deleted';
-    final notFound = e.statusCode == 404 && e.code != 'note_unavailable';
+    final unavailable = e.code == 'note_unavailable';
+    final notFound = e.statusCode == 404 && !unavailable;
     final title = deleted
         ? 'Apunte eliminado'
-        : (notFound ? 'Apunte no disponible' : 'No se pudo abrir el apunte');
+        : (unavailable || notFound
+              ? 'Apunte no disponible'
+              : 'No se pudo abrir el apunte');
     final message = deleted
         ? e.message
         : (notFound

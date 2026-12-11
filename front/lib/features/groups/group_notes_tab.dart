@@ -3,6 +3,7 @@ import 'package:url_launcher/url_launcher.dart';
 
 import '../../core/services/notes_sharing_service.dart';
 import '../../core/theme/app_theme.dart';
+import '../../core/widgets/app_error_dialog.dart';
 import '../../core/widgets/neobrutalism.dart';
 import 'group_permission_switch.dart';
 import '../notes/attachment_resources.dart';
@@ -101,11 +102,12 @@ class _GroupNotesTabState extends State<GroupNotesTab> {
 
   void _snack(String message, {bool error = false}) {
     if (!mounted) return;
+    if (error) {
+      showAppErrorDialog(context, message: message);
+      return;
+    }
     ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(
-        content: Text(message),
-        backgroundColor: error ? AppColors.errorDeep : AppColors.border,
-      ),
+      SnackBar(content: Text(message), backgroundColor: AppColors.border),
     );
   }
 

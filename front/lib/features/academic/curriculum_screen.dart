@@ -4,6 +4,7 @@ import 'package:flutter/services.dart';
 import '../../core/common_widgets.dart';
 import '../../core/services/courses_service.dart';
 import '../../core/theme/app_theme.dart';
+import '../../core/widgets/app_error_dialog.dart';
 import '../../core/widgets/neobrutalism.dart';
 import 'academic_api.dart';
 import 'academic_mappers.dart';
@@ -491,6 +492,7 @@ class _CurriculumScreenState extends State<CurriculumScreen> {
       failed.isEmpty
           ? 'Malla limpiada'
           : 'No se pudieron quitar ${failed.length} ramos de la malla. Revisa tu conexión e intenta nuevamente.',
+      error: failed.isNotEmpty,
     );
   }
 
@@ -498,7 +500,7 @@ class _CurriculumScreenState extends State<CurriculumScreen> {
     if (next < 1 || next > _kMaxSemesters || next == _semesterCount) return;
     final adding = next > _semesterCount;
     if (!adding && (_semesters[_semesterCount] ?? []).isNotEmpty) {
-      _showSnack('Vacía el último semestre antes de eliminarlo.');
+      _showSnack('Vacía el último semestre antes de eliminarlo.', error: true);
       return;
     }
     if (_backendMode && _curriculumId != null) {
@@ -506,7 +508,7 @@ class _CurriculumScreenState extends State<CurriculumScreen> {
         await _academicApi.updateCurriculumSemesterCount(_curriculumId!, next);
       } on AcademicApiException catch (e) {
         if (!mounted) return;
-        _showSnack('No se pudo actualizar la malla: ${e.message}');
+        _showSnack('No se pudo actualizar la malla: ${e.message}', error: true);
         return;
       }
     }
@@ -543,8 +545,12 @@ class _CurriculumScreenState extends State<CurriculumScreen> {
     _changeSemesterCount(_semesterCount - 1);
   }
 
-  void _showSnack(String message) {
+  void _showSnack(String message, {bool error = false}) {
     if (!mounted) return;
+    if (error) {
+      showAppErrorDialog(context, message: message);
+      return;
+    }
     ScaffoldMessenger.of(context).showSnackBar(
       SnackBar(content: Text(message), backgroundColor: AppColors.border),
     );
@@ -578,11 +584,9 @@ class _CurriculumScreenState extends State<CurriculumScreen> {
           );
         } on AcademicApiException catch (e) {
           if (!mounted) return;
-          ScaffoldMessenger.of(context).showSnackBar(
-            SnackBar(
-              content: Text('No se pudo crear el ramo: ${e.message}'),
-              backgroundColor: AppColors.border,
-            ),
+          showAppErrorDialog(
+            context,
+            message: 'No se pudo crear el ramo: ${e.message}',
           );
           return;
         }
@@ -624,11 +628,9 @@ class _CurriculumScreenState extends State<CurriculumScreen> {
         await _academicApi.patchSubject(existingId, {'semester': semester});
       } on AcademicApiException catch (e) {
         if (!mounted) return;
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text('No se pudo asignar el ramo: ${e.message}'),
-            backgroundColor: AppColors.border,
-          ),
+        showAppErrorDialog(
+          context,
+          message: 'No se pudo asignar el ramo: ${e.message}',
         );
         return;
       }
@@ -685,7 +687,10 @@ class _CurriculumScreenState extends State<CurriculumScreen> {
         await _academicApi.patchSubject(id, {'clear_semester': true});
       } on AcademicApiException catch (e) {
         if (!mounted) return;
-        _showSnack('No se pudo quitar el ramo de la malla: ${e.message}');
+        _showSnack(
+          'No se pudo quitar el ramo de la malla: ${e.message}',
+          error: true,
+        );
         return;
       }
     }
@@ -726,7 +731,10 @@ class _CurriculumScreenState extends State<CurriculumScreen> {
       await _academicApi.patchSubject(id, {'status': next});
     } on AcademicApiException catch (e) {
       if (!mounted) return;
-      _showSnack('No se pudo actualizar el estado: ${e.message}');
+      _showSnack(
+        'No se pudo actualizar el estado: ${e.message}',
+        error: true,
+      );
       return;
     }
 

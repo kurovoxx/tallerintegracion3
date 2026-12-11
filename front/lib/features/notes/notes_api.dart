@@ -77,7 +77,9 @@ String notesFriendlyMessage(int? status, String? code, {String? fallback}) {
     case 'note_deleted':
       return 'Apunte no disponible: su autor lo eliminó.';
     case 'note_unavailable':
-      return 'El contenido del apunte no está disponible en Drive.';
+      return 'El archivo original de este apunte ya no está disponible en '
+          'Google Drive. Puede haber sido eliminado o movido por su autor. '
+          'Pídele que lo vuelva a compartir.';
     case 'already_shared':
       return 'Este apunte ya está compartido en este grupo.';
     case 'note_not_public':
@@ -585,6 +587,8 @@ class NotesApi {
     }
     if (res.statusCode != 401 &&
         (code == 'note_deleted' ||
+            code == 'note_unavailable' ||
+            code == 'drive_not_connected' ||
             code == 'already_shared' ||
             code == 'rate_limited' ||
             res.statusCode == 410)) {

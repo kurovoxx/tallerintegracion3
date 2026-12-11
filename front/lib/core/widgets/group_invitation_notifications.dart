@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import '../models/social_models.dart';
 import '../services/social_service.dart';
 import '../theme/app_theme.dart';
+import 'app_error_dialog.dart';
 import 'neobrutalism.dart';
 
 /// Invitaciones pendientes presentadas como notificaciones accionables.
@@ -91,21 +92,12 @@ class _GroupInvitationNotificationsState
         ),
       );
     } on SocialApiException catch (e) {
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text(e.message),
-            backgroundColor: AppColors.errorDeep,
-          ),
-        );
-      }
+      if (mounted) showAppErrorDialog(context, message: e.message);
     } catch (_) {
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text('No se pudo responder a la invitación.'),
-            backgroundColor: AppColors.errorDeep,
-          ),
+        showAppErrorDialog(
+          context,
+          message: 'No se pudo responder a la invitación.',
         );
       }
     } finally {

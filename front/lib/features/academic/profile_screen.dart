@@ -22,6 +22,7 @@ import '../../core/services/session_expiry_navigation.dart';
 import '../../core/services/session_manager.dart';
 import '../notes/drive_sync_signal.dart';
 import '../../core/theme/app_theme.dart';
+import '../../core/widgets/app_error_dialog.dart';
 import '../../core/widgets/neobrutalism.dart';
 import '../../core/widgets/university_combobox.dart';
 import '../auth/account_deletion_dialog.dart';
@@ -305,12 +306,9 @@ class _ProfileScreenState extends State<ProfileScreen> {
       if (bytes == null) return;
       if (bytes.length > 12 * 1024 * 1024) {
         if (!mounted) return;
-        messenger.showSnackBar(
-          const SnackBar(
-            content: Text(
-              'La imagen supera 12 MB. Elige una foto más liviana.',
-            ),
-          ),
+        showAppErrorDialog(
+          context,
+          message: 'La imagen supera 12 MB. Elige una foto más liviana.',
         );
         return;
       }
@@ -334,11 +332,9 @@ class _ProfileScreenState extends State<ProfileScreen> {
       }
     } catch (_) {
       if (!mounted) return;
-      messenger.showSnackBar(
-        SnackBar(
-          content: Text('No se pudo procesar la imagen. Prueba con otra foto.'),
-          backgroundColor: AppColors.error,
-        ),
+      showAppErrorDialog(
+        context,
+        message: 'No se pudo procesar la imagen. Prueba con otra foto.',
       );
     }
   }
@@ -369,19 +365,15 @@ class _ProfileScreenState extends State<ProfileScreen> {
       );
     } on ProfileApiException catch (_) {
       if (!mounted || !_sameSession(revision)) return;
-      messenger.showSnackBar(
-        SnackBar(
-          content: Text('No se pudo guardar la foto. Inténtalo de nuevo.'),
-          backgroundColor: AppColors.error,
-        ),
+      showAppErrorDialog(
+        context,
+        message: 'No se pudo guardar la foto. Inténtalo de nuevo.',
       );
     } catch (_) {
       if (!mounted || !_sameSession(revision)) return;
-      messenger.showSnackBar(
-        SnackBar(
-          content: Text('No se pudo guardar la foto. Inténtalo de nuevo.'),
-          backgroundColor: AppColors.error,
-        ),
+      showAppErrorDialog(
+        context,
+        message: 'No se pudo guardar la foto. Inténtalo de nuevo.',
       );
     } finally {
       if (_sameSession(revision)) setState(() => _isSaving = false);
@@ -435,23 +427,15 @@ class _ProfileScreenState extends State<ProfileScreen> {
       );
     } on ProfileApiException catch (_) {
       if (!mounted || !_sameSession(revision)) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text(
-            'No se pudo guardar. Revisa los datos e inténtalo de nuevo.',
-          ),
-          backgroundColor: AppColors.error,
-        ),
+      showAppErrorDialog(
+        context,
+        message: 'No se pudo guardar. Revisa los datos e inténtalo de nuevo.',
       );
     } catch (_) {
       if (!mounted || !_sameSession(revision)) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text(
-            'No se pudo guardar. Revisa los datos e inténtalo de nuevo.',
-          ),
-          backgroundColor: AppColors.error,
-        ),
+      showAppErrorDialog(
+        context,
+        message: 'No se pudo guardar. Revisa los datos e inténtalo de nuevo.',
       );
     } finally {
       if (_sameSession(revision)) setState(() => _isSaving = false);
@@ -467,10 +451,9 @@ class _ProfileScreenState extends State<ProfileScreen> {
     final messenger = ScaffoldMessenger.of(context);
     final declaredEmail = _googleEmailController.text.trim();
     if (declaredEmail.isEmpty) {
-      messenger.showSnackBar(
-        const SnackBar(
-          content: Text('Escribe tu correo de Google para conectar Drive'),
-        ),
+      showAppErrorDialog(
+        context,
+        message: 'Escribe tu correo de Google para conectar Drive',
       );
       return;
     }
@@ -501,12 +484,10 @@ class _ProfileScreenState extends State<ProfileScreen> {
           // Puerto ocupado: fallback manual con mensaje claro (no genérico).
           if (!mounted || !_sameSession(revision)) return;
           setState(() => _driveStatus = _DriveStatus.idle);
-          messenger.showSnackBar(
-            const SnackBar(
-              content: Text(
+          showAppErrorDialog(
+            context,
+            message:
                 'Puerto local ocupado por otra app: autoriza con el flujo manual.',
-              ),
-            ),
           );
           code = await _askWebAuthCode(messenger, declaredEmail);
           desktopRedirect = null;
@@ -526,7 +507,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
       if (token == null) {
         if (!mounted || !_sameSession(revision)) return;
         setState(() => _driveStatus = _DriveStatus.idle);
-        messenger.showSnackBar(const SnackBar(content: Text('No hay sesión')));
+        showAppErrorDialog(context, message: 'No hay sesión');
         return;
       }
       final result = await GoogleDriveService().connectDrive(
@@ -542,18 +523,20 @@ class _ProfileScreenState extends State<ProfileScreen> {
             ? _DriveStatus.connected
             : _DriveStatus.error,
       );
-      messenger.showSnackBar(SnackBar(content: Text(result.message)));
-      if (result.ok) DriveSyncSignal.requestSync();
+      if (result.ok) {
+        messenger.showSnackBar(SnackBar(content: Text(result.message)));
+        DriveSyncSignal.requestSync();
+      } else {
+        showAppErrorDialog(context, message: result.message);
+      }
       if (!result.ok) await _restoreDriveStatus();
     } catch (_) {
       if (!mounted || !_sameSession(revision)) return;
       setState(() => _driveStatus = _DriveStatus.error);
-      messenger.showSnackBar(
-        const SnackBar(
-          content: Text(
+      showAppErrorDialog(
+        context,
+        message:
             'No se pudo conectar con Google Drive. Inténtalo nuevamente más tarde.',
-          ),
-        ),
       );
       await _restoreDriveStatus();
     }
@@ -686,12 +669,10 @@ class _ProfileScreenState extends State<ProfileScreen> {
       } catch (e) {
         if (!mounted || !_sameSession(revision)) return;
         setState(() => _driveStatus = _DriveStatus.connected);
-        messenger.showSnackBar(
-          SnackBar(
-            content: Text(
+        showAppErrorDialog(
+          context,
+          message:
               'No se desconectó Drive: no se pudieron borrar todos los apuntes ($e).',
-            ),
-          ),
         );
         return;
       }
@@ -715,7 +696,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
         final message = e is OfflineAttachmentQuotaException
             ? 'No se desconectó Drive: ${e.toString()}'
             : 'No se desconectó Drive: no se pudo completar la copia local ($e).';
-        messenger.showSnackBar(SnackBar(content: Text(message)));
+        showAppErrorDialog(context, message: message);
         return;
       }
     }
@@ -733,21 +714,26 @@ class _ProfileScreenState extends State<ProfileScreen> {
       // Se relee el estado remoto abajo; el fallo no confirma desconexión.
     }
     if (!mounted || !_sameSession(revision)) return;
-    messenger.showSnackBar(
-      SnackBar(
-        content: Text(
-          confirmed
-              ? (choice == 'delete_all'
-                    ? 'Todos los apuntes fueron borrados y Drive desconectado.'
-                    : choice == 'backup' && backupSummary != null
-                    ? 'Copia local guardada: ${backupSummary.noteCount} apuntes y ${backupSummary.attachmentCount} adjuntos. Drive desconectado.'
-                    : 'Drive desconectado.')
-              : choice == 'backup' && backupSummary != null
-              ? 'Copia local guardada: ${backupSummary.noteCount} apuntes y ${backupSummary.attachmentCount} adjuntos. No se confirmó la desconexión de Drive.'
-              : 'No se pudo confirmar la desconexión de Drive.',
-        ),
-      ),
-    );
+    if (!confirmed && !(choice == 'backup' && backupSummary != null)) {
+      showAppErrorDialog(
+        context,
+        message: 'No se pudo confirmar la desconexión de Drive.',
+      );
+    } else {
+      final backup = backupSummary;
+      final backupDetail = backup == null
+          ? ''
+          : 'Copia local guardada: ${backup.noteCount} apuntes y '
+                '${backup.attachmentCount} adjuntos.';
+      final message = confirmed
+          ? (choice == 'delete_all'
+                ? 'Todos los apuntes fueron borrados y Drive desconectado.'
+                : backupDetail.isNotEmpty
+                ? '$backupDetail Drive desconectado.'
+                : 'Drive desconectado.')
+          : '$backupDetail No se confirmó la desconexión de Drive.';
+      messenger.showSnackBar(SnackBar(content: Text(message)));
+    }
     // Relee el estado del backend incluso si falló la petición. Un error de
     // red no se presenta como desconexión de la autorización remota.
     await _restoreDriveStatus();
@@ -1214,13 +1200,10 @@ class _ProfileScreenState extends State<ProfileScreen> {
   Future<void> _handleShareProfile() async {
     final code = normalizePublicId(_profile?.publicId ?? '');
     if (code == null) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text(
+      showAppErrorDialog(
+        context,
+        message:
             'No se pudo obtener el código de tu perfil. Vuelve a iniciar sesión.',
-          ),
-          backgroundColor: AppColors.error,
-        ),
       );
       return;
     }
@@ -1229,11 +1212,9 @@ class _ProfileScreenState extends State<ProfileScreen> {
       await Clipboard.setData(ClipboardData(text: code));
     } catch (_) {
       if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text('No se pudo copiar el código. Inténtalo nuevamente.'),
-          backgroundColor: AppColors.error,
-        ),
+      showAppErrorDialog(
+        context,
+        message: 'No se pudo copiar el código. Inténtalo nuevamente.',
       );
       return;
     }
@@ -1637,15 +1618,8 @@ class _ProfileScreenState extends State<ProfileScreen> {
       expand: !isDesktop,
       onPressed: busy ? null : _handleConnectDrive,
     );
-    final renewButton = NeobrutalistButton(
-      label: disconnecting ? 'DESCONECTANDO...' : 'RENOVAR',
-      icon: Icons.sync_rounded,
-      variant: NeobrutalistButtonVariant.accent,
-      expand: !isDesktop,
-      onPressed: busy ? null : _handleConnectDrive,
-    );
     final disconnectButton = NeobrutalistButton(
-      label: 'DESCONECTAR',
+      label: disconnecting ? 'DESCONECTANDO...' : 'DESCONECTAR',
       icon: Icons.link_off_rounded,
       variant: NeobrutalistButtonVariant.secondary,
       expand: !isDesktop,
@@ -1661,23 +1635,12 @@ class _ProfileScreenState extends State<ProfileScreen> {
             )
           : connectButton;
     } else if (isDesktop) {
-      driveActions = Row(
-        mainAxisAlignment: MainAxisAlignment.end,
-        children: [
-          SizedBox(width: 180, child: disconnectButton),
-          const SizedBox(width: AppDimens.spaceMd),
-          SizedBox(width: 180, child: renewButton),
-        ],
+      driveActions = Align(
+        alignment: Alignment.centerRight,
+        child: SizedBox(width: 180, child: disconnectButton),
       );
     } else {
-      driveActions = Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          renewButton,
-          const SizedBox(height: AppDimens.spaceSm),
-          disconnectButton,
-        ],
-      );
+      driveActions = disconnectButton;
     }
 
     return _ProfileCard(

@@ -169,7 +169,7 @@ void main() {
   });
 
   testWidgets(
-    'login 401 credenciales incorrectas: aviso de siempre, sin diálogo',
+    'login 401 credenciales incorrectas: muestra el error en un diálogo',
     (tester) async {
       final backend = _Backend({
         '/auth/login': (_) =>
@@ -179,12 +179,12 @@ void main() {
       await _login(tester, 'alguien@alu.uct.cl');
 
       expect(find.text('Credenciales inválidas.'), findsOneWidget);
-      expect(find.byType(NeobrutalistDialog), findsNothing);
+      expect(find.byType(NeobrutalistDialog), findsOneWidget);
       expect(find.byType(EmailVerificationScreen), findsNothing);
     },
   );
 
-  testWidgets('login sin conexión: aviso de siempre, sin diálogo', (
+  testWidgets('login sin conexión: muestra el error en un diálogo', (
     tester,
   ) async {
     SharedPreferences.setMockInitialValues({});
@@ -201,7 +201,7 @@ void main() {
     await _login(tester, 'alguien@alu.uct.cl');
 
     expect(find.textContaining('No se pudo conectar'), findsOneWidget);
-    expect(find.byType(NeobrutalistDialog), findsNothing);
+    expect(find.byType(NeobrutalistDialog), findsOneWidget);
   });
 
   testWidgets('registro exitoso abre la confirmación con el correo precargado', (

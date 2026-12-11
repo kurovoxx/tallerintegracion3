@@ -5,6 +5,7 @@ import 'package:http/http.dart' as http;
 
 import '../../core/common_widgets.dart';
 import '../../core/theme/app_theme.dart';
+import '../../core/widgets/app_error_dialog.dart';
 import '../../core/widgets/neobrutalism.dart';
 import 'author_code_badge.dart';
 import 'note_copy_runner.dart';
@@ -123,9 +124,13 @@ class _SavedNotesScreenState extends State<SavedNotesScreen> {
 
   void _snack(String message, {bool error = false}) {
     if (!mounted) return;
+    if (error) {
+      showAppErrorDialog(context, message: message);
+      return;
+    }
     ScaffoldMessenger.of(context).showSnackBar(
       SnackBar(
-        backgroundColor: error ? AppColors.errorDeep : AppColors.border,
+        backgroundColor: AppColors.border,
         content: Text(
           message,
           style: TextStyle(

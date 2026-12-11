@@ -4,6 +4,7 @@ import 'package:http/http.dart' as http;
 
 import '../../core/common_widgets.dart';
 import '../../core/theme/app_theme.dart';
+import '../../core/widgets/app_error_dialog.dart';
 import '../../core/widgets/neobrutalism.dart';
 import 'all_notes_screen.dart' show showNoteResourceViewer;
 import 'note_content_view.dart';
@@ -133,9 +134,13 @@ class _NoteIdSearchScreenState extends State<NoteIdSearchScreen> {
 
   void _snack(String message, {bool error = false}) {
     if (!mounted) return;
+    if (error) {
+      showAppErrorDialog(context, message: message);
+      return;
+    }
     ScaffoldMessenger.of(context).showSnackBar(
       SnackBar(
-        backgroundColor: error ? AppColors.errorDeep : AppColors.border,
+        backgroundColor: AppColors.border,
         content: Text(
           message,
           style: TextStyle(
@@ -240,9 +245,9 @@ class _NoteIdSearchScreenState extends State<NoteIdSearchScreen> {
         fontSize: 14,
         color: AppColors.text,
       ),
-      decoration: appInputDecoration('ID del apunte o enlace').copyWith(
-        prefixIcon: Icon(Icons.tag_rounded, color: AppColors.border),
-      ),
+      decoration: appInputDecoration(
+        'ID del apunte o enlace',
+      ).copyWith(prefixIcon: Icon(Icons.tag_rounded, color: AppColors.border)),
     );
     final buttons = Wrap(
       spacing: AppDimens.spaceSm,
@@ -505,7 +510,15 @@ class _SearchMessageCard extends StatelessWidget {
         tone: NeobrutalistTone.pending,
       );
     }
-    if (e.statusCode == 404 && e.code != 'note_unavailable') {
+    if (e.code == 'note_unavailable') {
+      return _SearchMessageCard(
+        icon: Icons.cloud_off_rounded,
+        title: 'Apunte no disponible',
+        message: e.message,
+        tone: NeobrutalistTone.pending,
+      );
+    }
+    if (e.statusCode == 404) {
       return const _SearchMessageCard(
         icon: Icons.search_off_rounded,
         title: 'Sin resultados',

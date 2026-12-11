@@ -9,6 +9,7 @@ import '../../core/services/profile_service.dart';
 import '../../core/services/session_manager.dart';
 import '../../core/services/social_service.dart';
 import '../../core/theme/app_theme.dart';
+import '../../core/widgets/app_error_dialog.dart';
 
 // Chat grupal con Stream: token real de GET /groups/:id/stream-token,
 // conexión directa con el SDK y mensajes en vivo. Sin conversación
@@ -226,9 +227,7 @@ class _GroupChatScreenState extends State<GroupChatScreen> {
       _controller.clear();
     } on ChatException catch (e) {
       if (!mounted) return;
-      ScaffoldMessenger.of(
-        context,
-      ).showSnackBar(SnackBar(content: Text(e.message)));
+      showAppErrorDialog(context, message: e.message);
     } finally {
       if (mounted) setState(() => _sending = false);
     }
