@@ -149,6 +149,9 @@ spec:
             - {name: NOTES_GRPC_URL, value: "notes:9082"}
             - {name: CALENDAR_MODE, value: mock}
             - {name: STREAM_MODE, value: real}
+            # Tras instalar la GitHub App el navegador vuelve aquí; las
+            # credenciales GITHUB_* vienen de ti3-secrets (opcionales).
+            - {name: GITHUB_APP_RETURN_URL, value: "https://ti3-brojas.dev.censei.cl/"}
           readinessProbe:
             httpGet:
               path: /health

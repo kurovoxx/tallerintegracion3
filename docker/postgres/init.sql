@@ -817,6 +817,48 @@ CREATE INDEX idx_group_invitations_group_id
 CREATE INDEX idx_group_invitations_invited_by_user_id
     ON social.group_invitations (invited_by_user_id);
 
+-- Integración GitHub App + webhooks (ver back/social/db/migrations/011_github_integration.sql).
+CREATE TABLE social.github_install_states (
+    state varchar(64) PRIMARY KEY,
+    group_id uuid NOT NULL REFERENCES social.groups(id) ON DELETE CASCADE,
+    user_id uuid NOT NULL,
+    expires_at timestamptz NOT NULL,
+    created_at timestamptz NOT NULL DEFAULT now()
+);
+CREATE INDEX idx_github_install_states_expires
+    ON social.github_install_states (expires_at);
+
+CREATE TABLE social.github_integrations (
+    group_id uuid PRIMARY KEY REFERENCES social.groups(id) ON DELETE CASCADE,
+    installation_id bigint NOT NULL,
+    repo_id bigint,
+    repo_full_name varchar(200),
+    repo_html_url text,
+    default_branch varchar(255),
+    connected_by uuid NOT NULL,
+    created_at timestamptz NOT NULL DEFAULT now(),
+    updated_at timestamptz NOT NULL DEFAULT now()
+);
+CREATE INDEX idx_github_integrations_installation
+    ON social.github_integrations (installation_id);
+CREATE INDEX idx_github_integrations_repo
+    ON social.github_integrations (repo_id);
+
+CREATE TABLE social.github_events (
+    id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+    group_id uuid NOT NULL REFERENCES social.groups(id) ON DELETE CASCADE,
+    delivery_id varchar(100) NOT NULL,
+    event_type varchar(50) NOT NULL,
+    action varchar(50),
+    title text NOT NULL,
+    actor varchar(100),
+    url text,
+    created_at timestamptz NOT NULL DEFAULT now(),
+    CONSTRAINT github_events_group_delivery_key UNIQUE (group_id, delivery_id)
+);
+CREATE INDEX idx_github_events_group_created
+    ON social.github_events (group_id, created_at DESC);
+
 -- Durable Social deletion tombstones and per-group retries. These deliberately
 -- have no FK to groups; the last-member path deletes the group before Notes' ACL
 -- revocations necessarily finish.
