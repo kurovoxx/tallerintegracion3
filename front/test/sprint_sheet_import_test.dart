@@ -9,6 +9,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'package:taller_integracion_front/core/services/session_manager.dart';
 import 'package:taller_integracion_front/core/services/social_service.dart';
 import 'package:taller_integracion_front/features/workspace/sprint_sheet_screen.dart';
+import 'package:taller_integracion_front/features/workspace/sprint_template.dart';
 
 import 'support/service_uri.dart';
 
@@ -98,6 +99,8 @@ Future<void> _pump(
   SocialService service,
   Uint8List bytes, {
   String name = 'sprint.csv',
+  SprintTemplateLoader? templateLoader,
+  SprintTemplateSaver? templateSaver,
 }) async {
   tester.view.physicalSize = const Size(1280, 900);
   tester.view.devicePixelRatio = 1.0;
@@ -109,6 +112,8 @@ Future<void> _pump(
         groupId: _gid,
         service: service,
         pickSpreadsheet: () async => (name: name, bytes: bytes),
+        templateLoader: templateLoader,
+        templateSaver: templateSaver,
       ),
     ),
   );
@@ -277,5 +282,67 @@ void main() {
 
     expect(posted, isEmpty);
     expect(find.textContaining('No tienes permisos'), findsOneWidget);
+  });
+
+  testWidgets('descarga el excel de ejemplo con nombre y MIME de .xlsx', (
+    tester,
+  ) async {
+    final service = _service([]);
+    addTearDown(service.dispose);
+    Uint8List? cargado;
+    String? nombreGuardado;
+    String? mimeGuardado;
+    await _pump(
+      tester,
+      service,
+      _csv('x'),
+      templateLoader: () async {
+        cargado = Uint8List.fromList([1, 2, 3]);
+        return cargado!;
+      },
+      templateSaver: (bytes, name, mime) async {
+        expect(bytes, [1, 2, 3]);
+        nombreGuardado = name;
+        mimeGuardado = mime;
+        return name;
+      },
+    );
+
+    final button = find.byKey(const ValueKey('download-sprint-template'));
+    await tester.ensureVisible(button);
+    await tester.tap(button);
+    await tester.pumpAndSettle();
+
+    expect(cargado, isNotNull);
+    expect(nombreGuardado, kSprintTemplateFileName);
+    expect(mimeGuardado, kSprintTemplateMimeType);
+    expect(
+      find.textContaining('Planilla de ejemplo descargada'),
+      findsOneWidget,
+    );
+  });
+
+  testWidgets('si la descarga falla avisa sin mostrar códigos', (
+    tester,
+  ) async {
+    final service = _service([]);
+    addTearDown(service.dispose);
+    await _pump(
+      tester,
+      service,
+      _csv('x'),
+      templateLoader: () async => Uint8List.fromList([1]),
+      templateSaver: (_, _, _) async => null,
+    );
+
+    final button = find.byKey(const ValueKey('download-sprint-template'));
+    await tester.ensureVisible(button);
+    await tester.tap(button);
+    await tester.pumpAndSettle();
+
+    expect(
+      find.textContaining('No se pudo descargar la planilla de ejemplo'),
+      findsOneWidget,
+    );
   });
 }
