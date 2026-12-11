@@ -34,7 +34,10 @@ void main() {
     await tester.pumpAndSettle();
   }
 
-  Future<AcademicApi> backendApi(List<Map<String, dynamic>> subjects) async {
+  Future<AcademicApi> backendApi(
+    List<Map<String, dynamic>> subjects, {
+    List<Map<String, dynamic>>? links,
+  }) async {
     await SessionManager.saveSession('jwt-test', {'id': 'u'});
     final api = AcademicApi(
       baseUrl: 'http://acad',
@@ -73,6 +76,40 @@ void main() {
             200,
             headers: {'content-type': 'application/json'},
           );
+        }
+        if (links != null) {
+          if (request.method == 'GET' &&
+              request.url.path == '/curricula/m1/prerequisites') {
+            return http.Response(
+              jsonEncode({'items': links}),
+              200,
+              headers: {'content-type': 'application/json'},
+            );
+          }
+          final segs = request.url.pathSegments;
+          if (request.method == 'POST' &&
+              segs.length == 3 &&
+              segs[0] == 'subjects' &&
+              segs[2] == 'prerequisites') {
+            final body = jsonDecode(request.body) as Map<String, dynamic>;
+            final id = 'p${links.length + 1}';
+            links.add({
+              'id': id,
+              'subject_id': segs[1],
+              'required_subject_id': body['required_subject_id'],
+            });
+            return http.Response(
+              jsonEncode({'id': id}),
+              201,
+              headers: {'content-type': 'application/json'},
+            );
+          }
+          if (request.method == 'DELETE' &&
+              segs.length == 2 &&
+              segs[0] == 'prerequisites') {
+            links.removeWhere((l) => l['id'] == segs[1]);
+            return http.Response('', 204);
+          }
         }
         return http.Response('not found', 404);
       }),
@@ -233,6 +270,97 @@ void main() {
     expect(find.text('Ramo Uno'), findsNothing);
     expect(find.text('Ramo Dos'), findsNothing);
   });
+
+  testWidgets(
+    'arrastrar el conector crea un requisito y tocar el hilo lo quita',
+    (tester) async {
+      clearCourses();
+      final subjects = [
+        {
+          'id': 's1',
+          'curriculum_id': 'm1',
+          'name': 'Ramo Base',
+          'code': 'TST-101',
+          'semester': 1,
+          'credits': 5,
+          'status': 'in_progress',
+        },
+        {
+          'id': 's2',
+          'curriculum_id': 'm1',
+          'name': 'Ramo Avanzado',
+          'code': 'TST-201',
+          'semester': 2,
+          'credits': 5,
+          'status': 'pending',
+        },
+      ];
+      final links = <Map<String, dynamic>>[];
+      final api = await backendApi(subjects, links: links);
+      await pumpCurriculum(tester, const Size(4000, 1000), api: api);
+
+      expect(find.text('Req: TST-101'), findsNothing);
+
+      // Arrastra el conector de "Ramo Base" hasta la tarjeta de "Ramo Avanzado".
+      final knob = find.byKey(const ValueKey('link-knob-s1'));
+      final gesture = await tester.startGesture(tester.getCenter(knob));
+      final target = tester.getCenter(find.text('Ramo Avanzado'));
+      for (var i = 1; i <= 10; i++) {
+        await gesture.moveTo(
+          Offset.lerp(tester.getCenter(knob), target, i / 10)!,
+        );
+        await tester.pump();
+      }
+      await gesture.up();
+      await tester.pumpAndSettle();
+
+      expect(links, hasLength(1));
+      expect(links.single['subject_id'], 's2');
+      expect(links.single['required_subject_id'], 's1');
+      expect(find.text('Req: TST-101'), findsOneWidget);
+
+      // Arrastrar en sentido contrario cerraría un ciclo: no se envía nada.
+      final back = await tester.startGesture(
+        tester.getCenter(find.byKey(const ValueKey('link-knob-s2'))),
+      );
+      await back.moveTo(tester.getCenter(find.text('Ramo Base')));
+      await tester.pump();
+      await back.up();
+      await tester.pumpAndSettle();
+      expect(links, hasLength(1));
+      expect(find.textContaining('se formaría un ciclo'), findsOneWidget);
+      await tester.tap(find.text('OK'));
+      await tester.pumpAndSettle();
+
+      // El hilo pasa por el punto medio entre ambas tarjetas (hueco entre
+      // columnas): tocarlo ofrece quitar el requisito.
+      final from = tester.getCenter(knob);
+      final toCard = tester.getRect(find.byKey(const ValueKey('link-knob-s2')));
+      final cardLeft = tester
+          .getRect(
+            find
+                .ancestor(
+                  of: find.text('Ramo Avanzado'),
+                  matching: find.byType(Stack),
+                )
+                .first,
+          )
+          .left;
+      final mid = Offset(
+        (from.dx + cardLeft) / 2,
+        (from.dy + toCard.center.dy) / 2,
+      );
+      await tester.tapAt(mid);
+      await tester.pumpAndSettle();
+      expect(find.text('QUITAR REQUISITO'), findsOneWidget);
+      await tester.tap(find.text('QUITAR'));
+      await tester.pumpAndSettle();
+
+      expect(links, isEmpty);
+      expect(find.text('Req: TST-101'), findsNothing);
+      expect(tester.takeException(), isNull);
+    },
+  );
 
   testWidgets('agrega y elimina el último semestre', (tester) async {
     await pumpCurriculum(tester, const Size(1600, 1000));
