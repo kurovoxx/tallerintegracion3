@@ -160,14 +160,14 @@ void main() {
   }
 
   Future<void> openCreate(WidgetTester t) async {
-    final headerBtn = find.widgetWithText(NeobrutalistButton, 'Nueva nota');
+    final headerBtn = find.widgetWithText(NeobrutalistButton, 'Nuevo apunte');
     if (headerBtn.evaluate().isNotEmpty) {
       await t.tap(headerBtn);
     } else {
-      await t.tap(find.text('CREAR PRIMERA NOTA'));
+      await t.tap(find.text('CREAR PRIMER APUNTE'));
     }
     await t.pumpAndSettle();
-    expect(find.text('NUEVA NOTA'), findsWidgets);
+    expect(find.text('NUEVO APUNTE'), findsWidgets);
   }
 
   Future<void> submitCreate(
@@ -284,7 +284,7 @@ void main() {
     await t.tap(find.widgetWithText(NeobrutalistButton, 'GUARDAR'));
     await t.pump();
     await waitFrozen(t, () => find.text('Sync Img').evaluate().isNotEmpty);
-    // El botón permanente 'Nueva nota' del header también matchea el texto
+    // El botón permanente 'Nuevo apunte' del header también matchea el texto
     // (uppercase): se espera a que no queden rutas Dialog abiertas.
     await waitFrozen(t, () => find.byType(Dialog).evaluate().isEmpty);
     // 8. Badge visible mientras el POST sigue bloqueado.
@@ -296,7 +296,7 @@ void main() {
     await t.tap(find.text('Sync Img'));
     await waitFrozen(
       t,
-      () => find.text('Sincronizando nota…').evaluate().isNotEmpty,
+      () => find.text('Sincronizando apunte…').evaluate().isNotEmpty,
     );
     // 9/10. La hoja se abre sola con la imagen, sin segundo tap.
     await waitFrozen(

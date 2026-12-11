@@ -160,11 +160,16 @@ func (r *NoteRepository) ListPublic(ctx context.Context, db DBTX, excludeUserID,
 		  AND ($3::text = '' OR subject_id = NULLIF($3::text, '')::uuid)`
 	args := []any{excludeUserID, pattern, subjectID}
 	if cursor != "" {
-		sql += ` AND (created_at, id) < ((SELECT created_at FROM notes.notes WHERE id = $4::uuid), $4::uuid)`
+		// El keyset debe usar la MISMA clave de orden (likes_count, created_at,
+		// id): con solo created_at, las páginas saldrían desordenadas respecto
+		// del ORDER BY. La subconsulta resuelve la fila del cursor por id.
+		sql += ` AND (likes_count, created_at, id) < (SELECT likes_count, created_at, id FROM notes.notes WHERE id = $4::uuid)`
 		args = append(args, cursor)
 	}
 	args = append(args, limit+1)
-	sql += fmt.Sprintf(" ORDER BY created_at DESC, id DESC LIMIT $%d", len(args))
+	// Más «me gusta» arriba; empate: el más reciente y luego el id para que el
+	// keyset sea determinista.
+	sql += fmt.Sprintf(" ORDER BY likes_count DESC, created_at DESC, id DESC LIMIT $%d", len(args))
 	rows, err := db.Query(ctx, sql, args...)
 	if err != nil {
 		return nil, "", fmt.Errorf("list public notes: %w", err)

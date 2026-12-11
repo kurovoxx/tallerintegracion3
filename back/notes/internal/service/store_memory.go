@@ -44,8 +44,9 @@ func (m *MemoryNoteStore) recordTombstoneLocked(n *model.Note) {
 }
 
 // ListPublic replica NoteRepository.ListPublic: públicos de otros usuarios
-// con archivo en Drive, más recientes primero, búsqueda literal en el título
-// (sin distinguir mayúsculas) y filtro opcional por materia.
+// con archivo en Drive, ordenados por «me gusta» (más arriba), desempate por
+// fecha de creación descendente, búsqueda literal en el título (sin
+// distinguir mayúsculas) y filtro opcional por materia.
 func (m *MemoryNoteStore) ListPublic(ctx context.Context, excludeUserID, query, subjectID, cursor string, limit int) ([]*model.Note, string, error) {
 	if limit <= 0 || limit > 100 {
 		limit = 20
@@ -68,6 +69,9 @@ func (m *MemoryNoteStore) ListPublic(ctx context.Context, excludeUserID, query, 
 	}
 	m.mu.RUnlock()
 	sort.SliceStable(out, func(i, j int) bool {
+		if out[i].LikesCount != out[j].LikesCount {
+			return out[i].LikesCount > out[j].LikesCount
+		}
 		if out[i].CreatedAt.Equal(out[j].CreatedAt) {
 			return out[i].ID > out[j].ID
 		}

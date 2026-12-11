@@ -13,6 +13,7 @@ import '../groups/group_permission_switch.dart';
 import 'sprint_editor_dialog.dart';
 import 'sprint_excel_import.dart';
 import 'sprint_import_dialog.dart';
+import 'sprint_template.dart';
 
 // ---------------------------------------------------------------------------
 // Modelo de datos (tipeado + store estático en memoria para aguantar el hot
@@ -108,6 +109,8 @@ class SprintSheetScreen extends StatefulWidget {
     this.groupId,
     SocialService? service,
     this.pickSpreadsheet,
+    this.templateLoader,
+    this.templateSaver,
   }) : _serviceOverride = service;
 
   final String? groupId;
@@ -115,6 +118,12 @@ class SprintSheetScreen extends StatefulWidget {
 
   /// Selector de planilla para «Importar Excel». Null = selector nativo.
   final SprintSpreadsheetPicker? pickSpreadsheet;
+
+  /// Carga de la plantilla de ejemplo. Null = asset real (sprint_template).
+  final SprintTemplateLoader? templateLoader;
+
+  /// Descarga de la plantilla. Null = descarga real por plataforma.
+  final SprintTemplateSaver? templateSaver;
 
   @override
   State<SprintSheetScreen> createState() => _SprintSheetScreenState();
@@ -128,6 +137,7 @@ class _SprintSheetScreenState extends State<SprintSheetScreen> {
   List<SprintSheetInfo> _realSheets = const [];
   bool _creatingReal = false;
   bool _importingReal = false;
+  bool _downloadingTemplate = false;
 
   /// Índice de la hoja real seleccionada en el selector.
   int _realSheetIndex = 0;
@@ -643,6 +653,41 @@ class _SprintSheetScreenState extends State<SprintSheetScreen> {
     } finally {
       if (mounted) setState(() => _creatingReal = false);
     }
+  }
+
+  /// Descarga la planilla de ejemplo registrada como asset (ver
+  /// sprint_template.dart). Solo lee el bundle y escribe el archivo: no toca
+  /// el backend ni crea tareas.
+  Future<void> _downloadTemplate() async {
+    if (_downloadingTemplate) return;
+    setState(() => _downloadingTemplate = true);
+    var saved = false;
+    try {
+      final bytes = await (widget.templateLoader ?? loadSprintTemplate)();
+      final name = await (widget.templateSaver ?? saveSprintTemplate)(
+        bytes,
+        kSprintTemplateFileName,
+        kSprintTemplateMimeType,
+      );
+      saved = name != null;
+    } catch (_) {
+      saved = false;
+    } finally {
+      if (mounted) setState(() => _downloadingTemplate = false);
+    }
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text(
+          saved
+              ? 'Planilla de ejemplo descargada: reemplaza los integrantes '
+                    'por los de tu grupo antes de importarla.'
+              : 'No se pudo descargar la planilla de ejemplo. Inténtalo de '
+                    'nuevo.',
+        ),
+        backgroundColor: saved ? AppColors.border : AppColors.error,
+      ),
+    );
   }
 
   /// Importa tareas desde un .xlsx/.csv: elegir archivo -> leer filas ->
@@ -1722,6 +1767,13 @@ class _SprintSheetScreenState extends State<SprintSheetScreen> {
           ? null
           : _importRealTasks,
     );
+    final downloadTemplate = NeobrutalistButton(
+      key: const ValueKey('download-sprint-template'),
+      label: 'Descargar excel ejemplo',
+      icon: Icons.download_rounded,
+      variant: NeobrutalistButtonVariant.secondary,
+      onPressed: _downloadingTemplate ? null : _downloadTemplate,
+    );
     final reload = NeobrutalistButton(
       label: 'Recargar',
       icon: Icons.refresh_rounded,
@@ -1830,6 +1882,7 @@ class _SprintSheetScreenState extends State<SprintSheetScreen> {
     final actions = <Widget>[
       createTask,
       importTasks,
+      downloadTemplate,
       reload,
       manageSprint,
       NeobrutalistButton(

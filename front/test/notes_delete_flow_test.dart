@@ -229,7 +229,7 @@ void main() {
       await t.pumpAndSettle();
       expect(
         find.text(
-          '¿Eliminar esta nota? También se eliminarán sus archivos adjuntos.',
+          '¿Eliminar este apunte? También se eliminarán sus archivos adjuntos.',
         ),
         findsOneWidget,
       );

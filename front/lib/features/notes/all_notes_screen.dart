@@ -147,17 +147,18 @@ class AllNotesScreen extends StatefulWidget {
     this.onNoteCreated,
     this.onOpenProfile,
     this.driveStatusChecker,
+    this.syncDriveStatusChecker,
   });
   final AppDatabase? database;
 
-  /// Filtro de materia academic (código, ej. "INF-301"): lista solo notas
+  /// Filtro de materia academic (código, ej. "INF-301"): lista solo apuntes
   /// cuyo título empieza con "[CODE] ". Null = sin filtro.
   final String? initialSubjectCode;
 
   /// UUID de materia academic para el POST (subject_id del backend).
   final String? initialSubjectId;
 
-  /// Nombre de materia para el título (p. ej. "NOTAS REDES").
+  /// Nombre de materia para el título (p. ej. "APUNTES REDES").
   final String? initialSubjectName;
 
   /// Abre el diálogo de crear al iniciar (con el prefijo de materia).
@@ -180,6 +181,12 @@ class AllNotesScreen extends StatefulWidget {
 
   /// Consulta del estado de Drive inyectable (pruebas / shell).
   final DriveStatusChecker? driveStatusChecker;
+
+  /// Consulta del estado de Drive para la sincronización automática
+  /// (inyectable en pruebas). Null = se crea un [ProfileService] temporal.
+  /// Separada de [driveStatusChecker] porque la sugerencia del shell solo
+  /// consulta cuando corresponde mostrarla.
+  final DriveStatusChecker? syncDriveStatusChecker;
 
   @override
   State<AllNotesScreen> createState() => AllNotesScreenState();
@@ -271,7 +278,7 @@ class AllNotesScreenState extends State<AllNotesScreen> {
     '4': 'Redes - Modelo OSI',
     '5': 'Frontend - NestJS MVC',
     '6': 'Cálculo - Integrales dobles',
-    '7': 'Nota con Adjuntos de Prueba (Conejita y PDF)',
+    '7': 'Apunte con Adjuntos de Prueba (Conejita y PDF)',
   };
 
   bool _isKnownDemo(LocalNote n) => _kDemoTitles[n.id] == n.title;
@@ -369,7 +376,7 @@ class AllNotesScreenState extends State<AllNotesScreen> {
       LocalNote(
         needsSync: false,
         id: '7',
-        title: 'Nota con Adjuntos de Prueba (Conejita y PDF)',
+        title: 'Apunte con Adjuntos de Prueba (Conejita y PDF)',
         content:
             'Adjuntos probados desde el repo: imagen local y documento PDF.\n\n#### Verificación técnica H4\n\n![Conejita](conejita.jpg)\n\nDocumento adjunto: [Prueba PDF](prueba.pdf)',
         visibility: 'public',
@@ -553,7 +560,7 @@ class AllNotesScreenState extends State<AllNotesScreen> {
           _isLoading = false;
           if (hasSession) {
             // Con sesión: error real, no se oculta tras demo.
-            _error = 'No se pudo cargar tus notas: $e';
+            _error = 'No se pudieron cargar tus apuntes: $e';
             _backendError = _error;
           } else if (_filtered.isEmpty && _memoryFallback.isEmpty) {
             _useMemoryFallback = true;
@@ -822,7 +829,7 @@ class AllNotesScreenState extends State<AllNotesScreen> {
         if (mounted) {
           setState(
             () => _backendError =
-                'No pudimos sincronizar tus notas. Puedes seguir usando las notas guardadas en este equipo.',
+                'No pudimos sincronizar tus apuntes. Puedes seguir usando los apuntes guardados en este equipo.',
           );
         }
       }
@@ -833,7 +840,7 @@ class AllNotesScreenState extends State<AllNotesScreen> {
         if (token != null && token.isNotEmpty) {
           setState(
             () => _backendError =
-                'No pudimos sincronizar tus notas. Puedes seguir usando las notas guardadas en este equipo.',
+                'No pudimos sincronizar tus apuntes. Puedes seguir usando los apuntes guardados en este equipo.',
           );
         } else {
           setState(() => _showingLocalExample = true);
@@ -1029,23 +1036,40 @@ class AllNotesScreenState extends State<AllNotesScreen> {
   }
 
   Future<void> _syncWithDriveImpl({required bool auto}) async {
+    // La sincronización automática se lanza sin esperarla (ver
+    // _initAndLoad): si la pantalla se desmontó antes de empezar, no hay
+    // estado que actualizar ni notas que el usuario esté viendo.
+    if (!mounted) return;
     if (_isReconciling) return;
     if (auto) {
-      final profileService = ProfileService();
       bool driveConnected;
-      try {
-        driveConnected = await profileService.getDriveStatus();
-      } catch (_) {
-        driveConnected = false;
-      } finally {
-        profileService.dispose();
+      // Hook inyectable (pruebas): mismo contrato que ProfileService, sin red.
+      final checker = widget.syncDriveStatusChecker;
+      if (checker != null) {
+        try {
+          driveConnected = await checker();
+        } catch (_) {
+          driveConnected = false;
+        }
+      } else {
+        final profileService = ProfileService();
+        try {
+          driveConnected = await profileService.getDriveStatus();
+        } catch (_) {
+          driveConnected = false;
+        } finally {
+          profileService.dispose();
+        }
       }
+      // La consulta es asíncrona: la pantalla puede haberse cerrado mientras
+      // tanto. Sin esto, el setState de abajo corre sobre un State defunct.
+      if (!mounted) return;
       if (!driveConnected) return;
     }
     final token = SessionManager.token;
     if (token == null || token.isEmpty) {
       _notifySnack(
-        'Inicia sesión para sincronizar tus notas con Google Drive.',
+        'Inicia sesión para sincronizar tus apuntes con Google Drive.',
         ok: false,
       );
       return;
@@ -1053,11 +1077,12 @@ class AllNotesScreenState extends State<AllNotesScreen> {
     if (!_sessionStillOwner()) {
       // Pantalla abierta con otra cuenta: no mezclar notas entre sesiones.
       _notifySnack(
-        'La sesión cambió. Vuelve a abrir tus notas para sincronizar.',
+        'La sesión cambió. Vuelve a abrir tus apuntes para sincronizar.',
         ok: false,
       );
       return;
     }
+    if (!mounted) return;
     setState(() => _isReconciling = true);
     var pushed = 0;
     var refreshed = 0;
@@ -1209,7 +1234,7 @@ class AllNotesScreenState extends State<AllNotesScreen> {
         driveNotConnected
             ? 'Tus apuntes de este equipo están al día. Conecta Google Drive '
                   'desde tu perfil para guardarlos en la nube.'
-            : 'Tus notas están sincronizadas.',
+            : 'Tus apuntes están sincronizados.',
       );
       return;
     }
@@ -1224,7 +1249,7 @@ class AllNotesScreenState extends State<AllNotesScreen> {
     }
     if (removedNotes > 0 || removedAttachments > 0) {
       parts.add(
-        '$removedNotes nota(s) y $removedAttachments archivo(s) '
+        '$removedNotes apunte(s) y $removedAttachments archivo(s) '
         'eliminados en Drive fueron actualizados',
       );
     }
@@ -1831,7 +1856,7 @@ class AllNotesScreenState extends State<AllNotesScreen> {
             showAppErrorDialog(
               context,
               message:
-                  'La nota se conservó, pero no se pudo vincular ${att.fileName ?? 'el archivo'}.',
+                  'El apunte se conservó, pero no se pudo vincular ${att.fileName ?? 'el archivo'}.',
             );
           }
           debugPrint(
@@ -1843,7 +1868,7 @@ class AllNotesScreenState extends State<AllNotesScreen> {
           showAppErrorDialog(
             context,
             message:
-                'La nota se conservó, pero no se pudo vincular ${att.fileName ?? 'el archivo'}.',
+                'El apunte se conservó, pero no se pudo vincular ${att.fileName ?? 'el archivo'}.',
           );
         }
       }
@@ -2356,7 +2381,7 @@ class AllNotesScreenState extends State<AllNotesScreen> {
         SnackBar(
           backgroundColor: AppColors.border,
           content: Text(
-            'La nota ya no existía en el servidor; se eliminó la copia local.',
+            'El apunte ya no existía en el servidor; se eliminó la copia local.',
             style: TextStyle(
               color: AppColors.onPrimary,
               fontWeight: FontWeight.w800,
@@ -2381,7 +2406,7 @@ class AllNotesScreenState extends State<AllNotesScreen> {
         SnackBar(
           backgroundColor: AppColors.border,
           content: Text(
-            'La nota se eliminó de este equipo; se borrará del servidor al recuperar la conexión.',
+            'El apunte se eliminó de este equipo; se borrará del servidor al recuperar la conexión.',
             style: TextStyle(
               color: AppColors.onPrimary,
               fontWeight: FontWeight.w800,
@@ -2543,7 +2568,7 @@ class AllNotesScreenState extends State<AllNotesScreen> {
       builder: (_) => NeobrutalistDialog(
         title: 'PDF → Markdown',
         cancelLabel: 'Descartar',
-        confirmLabel: 'Guardar como nota',
+        confirmLabel: 'Guardar como apunte',
         closeOnConfirm: false,
         maxWidth: 760,
         onConfirm: () async {
@@ -2634,7 +2659,7 @@ class AllNotesScreenState extends State<AllNotesScreen> {
       final note = LocalNote(
         needsSync: false,
         id: tempId,
-        title: _convertedFilename ?? 'Nota desde PDF',
+        title: _convertedFilename ?? 'Apunte desde PDF',
         content: _convertedMarkdown!,
         visibility: 'private',
         updatedAt: DateTime.now(),
@@ -2680,10 +2705,10 @@ class AllNotesScreenState extends State<AllNotesScreen> {
       );
       _pendingNoteSyncs[tempId] = syncFuture;
       unawaited(syncFuture);
-      _notifySnack('Nota creada desde PDF.');
+      _notifySnack('Apunte creado desde PDF.');
     } catch (_) {
       if (!mounted) return;
-      _notifySnack('No se pudo guardar la nota.', ok: false);
+      _notifySnack('No se pudo guardar el apunte.', ok: false);
     } finally {
       if (mounted) setState(() => _convertingPdf = false);
     }
@@ -2795,8 +2820,8 @@ class AllNotesScreenState extends State<AllNotesScreen> {
         ),
         content: Text(
           (_isSaved[note.id] ?? false)
-              ? (rid != null ? 'Apunte guardado' : 'Nota guardada localmente')
-              : 'Nota removida de guardados',
+              ? (rid != null ? 'Apunte guardado' : 'Apunte guardado localmente')
+              : 'Apunte removido de guardados',
           style: TextStyle(
             color: AppColors.surface,
             fontWeight: FontWeight.w800,
@@ -2886,7 +2911,7 @@ class AllNotesScreenState extends State<AllNotesScreen> {
               ),
               SizedBox(width: 12),
               Text(
-                'Sincronizando nota…',
+                'Sincronizando apunte…',
                 style: TextStyle(fontWeight: FontWeight.w900),
               ),
             ],
@@ -2926,7 +2951,7 @@ class AllNotesScreenState extends State<AllNotesScreen> {
         ScaffoldMessenger.of(context).showSnackBar(
           const SnackBar(
             content: Text(
-              'La nota aún se está sincronizando; se actualizará sola.',
+              'El apunte aún se está sincronizando; se actualizará solo.',
             ),
           ),
         );
@@ -3059,7 +3084,7 @@ class AllNotesScreenState extends State<AllNotesScreen> {
                   if (_isReconciling) ...<Widget>[
                     const SizedBox(height: 4),
                     Text(
-                      'Reconciliando notas con Google Drive…',
+                      'Reconciliando apuntes con Google Drive…',
                       style: TextStyle(
                         fontSize: 11.5,
                         fontWeight: FontWeight.w700,
@@ -3097,7 +3122,7 @@ class AllNotesScreenState extends State<AllNotesScreen> {
                         border: Border.all(color: AppColors.outline, width: 2),
                       ),
                       child: Text(
-                        'Modo local sin sesión: se muestran datos de ejemplo. Inicia sesión para sincronizar tus notas.',
+                        'Modo local sin sesión: se muestran datos de ejemplo. Inicia sesión para sincronizar tus apuntes.',
                         style: TextStyle(
                           fontSize: 11.5,
                           fontWeight: FontWeight.w700,
@@ -3117,8 +3142,6 @@ class AllNotesScreenState extends State<AllNotesScreen> {
                       onOpenProfile: widget.onOpenProfile,
                     ),
                   _buildCommunityActions(),
-                  const SizedBox(height: 12),
-                  _buildFilterChips(),
                   const SizedBox(height: 16),
                   Expanded(child: _buildBody(isDesktop)),
                 ],
@@ -3349,9 +3372,9 @@ class AllNotesScreenState extends State<AllNotesScreen> {
               .toList();
           _notifySnack(
             names.isEmpty
-                ? 'La nota se conservó en este equipo. Hay cambios o adjuntos '
+                ? 'El apunte se conservó en este equipo. Hay cambios o adjuntos '
                       'pendientes de sincronizar.'
-                : 'La nota se creó, pero no se pudo adjuntar '
+                : 'El apunte se creó, pero no se pudo adjuntar '
                       '${names.join(', ')}. Quedó guardado en este equipo y se '
                       'reintentará al sincronizar.',
             ok: false,
@@ -3384,9 +3407,9 @@ class AllNotesScreenState extends State<AllNotesScreen> {
           message: attachmentsPersisted
               // Los bytes ya están en SQLite: pedir que los vuelva a
               // seleccionar provocaría adjuntos duplicados.
-              ? 'La nota y sus archivos quedaron guardados en este equipo; '
+              ? 'El apunte y sus archivos quedaron guardados en este equipo; '
                     'se subirán al recuperar la conexión.'
-              : 'La nota quedó guardada localmente. No se pudieron subir '
+              : 'El apunte quedó guardado localmente. No se pudieron subir '
                     'sus archivos; vuelve a seleccionarlos cuando se '
                     'recupere la conexión.',
         );
@@ -3425,8 +3448,8 @@ class AllNotesScreenState extends State<AllNotesScreen> {
             children: <Widget>[
               Text(
                 widget.initialSubjectName?.trim().isNotEmpty == true
-                    ? 'NOTAS ${widget.initialSubjectName!.trim().toUpperCase()}'
-                    : 'TODAS LAS NOTAS',
+                    ? 'APUNTES ${widget.initialSubjectName!.trim().toUpperCase()}'
+                    : 'TODOS LOS APUNTES',
                 style: TextStyle(
                   fontSize: isDesktop ? 26 : 22,
                   fontWeight: FontWeight.w900,
@@ -3509,7 +3532,7 @@ class AllNotesScreenState extends State<AllNotesScreen> {
         // la pestaña de Notas).
         if (isDesktop) ...<Widget>[
           NeobrutalistButton(
-            label: 'Nueva nota',
+            label: 'Nuevo apunte',
             icon: Icons.add_rounded,
             trailing: NeobrutalistBadge(label: _shortcutLabel, compact: true),
             variant: NeobrutalistButtonVariant.accent,
@@ -3598,80 +3621,94 @@ class AllNotesScreenState extends State<AllNotesScreen> {
     );
   }
 
-  /// Acciones de comunidad sobre apuntes de otros usuarios.
+  /// Acciones del encabezado: filtro, Explorar públicos y Guardados (ícono)
+  /// a la izquierda; PDF → Markdown al extremo derecho para diferenciarlo.
   Widget _buildCommunityActions() {
-    return Wrap(
-      spacing: AppDimens.spaceSm,
-      runSpacing: AppDimens.spaceSm,
-      children: <Widget>[
-        NeobrutalistButton(
-          key: const Key('notes-open-saved'),
-          label: 'Guardados',
-          icon: Icons.bookmarks_rounded,
-          variant: NeobrutalistButtonVariant.accent,
-          padding: const EdgeInsets.symmetric(
-            horizontal: AppDimens.spaceMd,
-            vertical: AppDimens.spaceSm,
-          ),
-          onPressed: _openSavedNotes,
-        ),
-        NeobrutalistButton(
-          key: const Key('notes-open-id-search'),
-          label: 'Buscar por ID',
-          icon: Icons.tag_rounded,
-          variant: NeobrutalistButtonVariant.secondary,
-          padding: const EdgeInsets.symmetric(
-            horizontal: AppDimens.spaceMd,
-            vertical: AppDimens.spaceSm,
-          ),
-          onPressed: () => _openIdSearch(),
-        ),
-        NeobrutalistButton(
-          key: const Key('notes-open-public'),
-          label: 'Explorar públicos',
-          icon: Icons.public_rounded,
-          variant: NeobrutalistButtonVariant.secondary,
-          padding: const EdgeInsets.symmetric(
-            horizontal: AppDimens.spaceMd,
-            vertical: AppDimens.spaceSm,
-          ),
-          onPressed: _openPublicNotes,
-        ),
-        // Loading en el botón mientras se convierte el PDF.
-        NeobrutalistButton(
-          key: const Key('notes-pdf-to-markdown'),
-          label: _convertingPdf
-              ? (_convertingWord ?? 'Convirtiendo…')
-              : 'PDF → Markdown',
-          icon: _convertingPdf
-              ? Icons.hourglass_empty_rounded
-              : Icons.picture_as_pdf_rounded,
-          variant: NeobrutalistButtonVariant.accent,
-          padding: const EdgeInsets.symmetric(
-            horizontal: AppDimens.spaceMd,
-            vertical: AppDimens.spaceSm,
-          ),
-          onPressed: _convertingPdf || _conversionsRemaining == 0
-              ? null
-              : _pickAndConvertPdf,
-        ),
-        // Contador de conversiones restantes (rate limit: 5 por hora).
-        if (_conversionsRemaining < _kMaxConversionsPerHour)
-          Container(
-            padding: const EdgeInsets.symmetric(
-              horizontal: AppDimens.spaceMd,
-              vertical: AppDimens.spaceSm,
-            ),
+    const padding = EdgeInsets.symmetric(
+      horizontal: AppDimens.spaceMd,
+      vertical: AppDimens.spaceSm,
+    );
+    final filter = _buildFilterSelect();
+    final public = NeobrutalistButton(
+      key: const Key('notes-open-public'),
+      label: 'Explorar públicos',
+      icon: Icons.public_rounded,
+      variant: NeobrutalistButtonVariant.secondary,
+      padding: padding,
+      onPressed: _openPublicNotes,
+    );
+    // Guardados sin texto: el marcador se reconoce solo y deja espacio al
+    // filtro, que ahora vive en esta misma fila.
+    final saved = NeobrutalistIconButton(
+      key: const Key('notes-open-saved'),
+      icon: Icons.bookmarks_rounded,
+      tooltip: 'Apuntes guardados',
+      onPressed: _openSavedNotes,
+    );
+    // Loading en el botón mientras se convierte el PDF.
+    final pdf = NeobrutalistButton(
+      key: const Key('notes-pdf-to-markdown'),
+      label: _convertingPdf
+          ? (_convertingWord ?? 'Convirtiendo…')
+          : 'PDF → Markdown',
+      icon: _convertingPdf
+          ? Icons.hourglass_empty_rounded
+          : Icons.picture_as_pdf_rounded,
+      variant: NeobrutalistButtonVariant.accent,
+      padding: padding,
+      onPressed: _convertingPdf || _conversionsRemaining == 0
+          ? null
+          : _pickAndConvertPdf,
+    );
+    // Contador de conversiones restantes (rate limit: 5 por hora).
+    final remaining = _conversionsRemaining < _kMaxConversionsPerHour
+        ? Padding(
+            padding: const EdgeInsets.only(right: AppDimens.spaceSm),
             child: Text(
-              'Conversiones restantes: $_conversionsRemaining/$_kMaxConversionsPerHour',
+              'Conversiones restantes: '
+              '$_conversionsRemaining/$_kMaxConversionsPerHour',
               style: TextStyle(
                 fontSize: 11,
                 fontWeight: FontWeight.w800,
                 color: AppColors.mutedStrong,
               ),
             ),
-          ),
-      ],
+          )
+        : null;
+
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final left = Wrap(
+          spacing: AppDimens.spaceSm,
+          runSpacing: AppDimens.spaceSm,
+          crossAxisAlignment: WrapCrossAlignment.center,
+          children: <Widget>[filter, public, saved],
+        );
+        // Compacto: el PDF baja a su propia línea, alineado a la derecha.
+        if (constraints.maxWidth < AppDimens.breakpointCompact) {
+          return Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: <Widget>[
+              left,
+              const SizedBox(height: AppDimens.spaceSm),
+              Align(
+                alignment: Alignment.centerRight,
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: <Widget>[?remaining, pdf],
+                ),
+              ),
+            ],
+          );
+        }
+        return Row(
+          children: <Widget>[
+            Expanded(child: left),
+            ?remaining,
+            pdf,
+          ],
+        );
+      },
     );
   }
 
@@ -3740,52 +3777,44 @@ class AllNotesScreenState extends State<AllNotesScreen> {
     );
   }
 
-  Widget _buildFilterChips() {
-    final chips = [
-      {'label': 'Todas', 'value': 'all'},
-      {'label': 'Públicas', 'value': 'public'},
-      {'label': 'Privadas', 'value': 'private'},
-      {'label': 'Recientes', 'value': 'recent'},
-    ];
-    return SingleChildScrollView(
-      scrollDirection: Axis.horizontal,
-      child: Row(
-        children: chips.map((c) {
-          final selected = _selectedFilter == c['value'];
-          return Padding(
-            padding: const EdgeInsets.only(right: 8),
-            child: GestureDetector(
-              onTap: () {
-                setState(() => _selectedFilter = c['value']!);
-                _applySearch(_currentQuery);
-              },
-              child: Container(
-                padding: const EdgeInsets.symmetric(
-                  horizontal: 14,
-                  vertical: 8,
-                ),
-                decoration: BoxDecoration(
-                  color: selected ? AppColors.accentYellow : AppColors.surface,
-                  border: Border.all(
-                    color: AppColors.outline,
-                    width: AppDimens.borderWidth,
-                  ),
-                  borderRadius: BorderRadius.circular(AppDimens.radius),
-                  boxShadow: selected ? AppShadows.badge : null,
-                ),
-                child: Text(
-                  c['label']!,
-                  style: TextStyle(
-                    fontWeight: FontWeight.w900,
-                    fontSize: 11,
-                    color: AppColors.text,
-                    letterSpacing: 0.5,
-                  ),
-                ),
-              ),
-            ),
-          );
-        }).toList(),
+  /// Filtro de la lista en un combobox del sistema (Todas, Públicas,
+  /// Privadas, Recientes). Vive en la fila de acciones, donde antes iba
+  /// «Guardados», para dejar el encabezado en una sola línea de controles.
+  Widget _buildFilterSelect() {
+    return SizedBox(
+      width: 200,
+      child: NeobrutalistSelectField<String>(
+        key: const Key('notes-filter-select'),
+        value: _selectedFilter,
+        hint: 'Filtrar apuntes',
+        dialogTitle: 'Filtrar apuntes',
+        icon: Icons.filter_list_rounded,
+        options: const <NeobrutalistSelectOption<String>>[
+          NeobrutalistSelectOption(
+            value: 'all',
+            label: 'Todas',
+            icon: Icons.apps_rounded,
+          ),
+          NeobrutalistSelectOption(
+            value: 'public',
+            label: 'Públicas',
+            icon: Icons.public_rounded,
+          ),
+          NeobrutalistSelectOption(
+            value: 'private',
+            label: 'Privadas',
+            icon: Icons.lock_outline_rounded,
+          ),
+          NeobrutalistSelectOption(
+            value: 'recent',
+            label: 'Recientes',
+            icon: Icons.schedule_rounded,
+          ),
+        ],
+        onChanged: (value) {
+          setState(() => _selectedFilter = value);
+          _applySearch(_currentQuery);
+        },
       ),
     );
   }
@@ -3925,7 +3954,7 @@ class AllNotesScreenState extends State<AllNotesScreen> {
                     ),
                     const SizedBox(height: 14),
                     Text(
-                      'NO TIENES NOTAS CREADAS TODAVÍA',
+                      'NO TIENES APUNTES CREADOS TODAVÍA',
                       textAlign: TextAlign.center,
                       style: TextStyle(
                         fontWeight: FontWeight.w900,
@@ -3935,7 +3964,7 @@ class AllNotesScreenState extends State<AllNotesScreen> {
                     ),
                     const SizedBox(height: 6),
                     Text(
-                      'Crea tu primera nota y aparecerá aquí',
+                      'Crea tu primer apunte y aparecerá aquí',
                       textAlign: TextAlign.center,
                       style: TextStyle(
                         fontWeight: FontWeight.w600,
@@ -3960,7 +3989,7 @@ class AllNotesScreenState extends State<AllNotesScreen> {
                       onPressed: _showCreateForSubject,
                       icon: const Icon(Icons.add_rounded, size: 18),
                       label: const Text(
-                        'CREAR PRIMERA NOTA',
+                        'CREAR PRIMER APUNTE',
                         style: TextStyle(
                           fontWeight: FontWeight.w900,
                           fontSize: 12,
@@ -4041,7 +4070,7 @@ class AllNotesScreenState extends State<AllNotesScreen> {
   }
 }
 
-/// Selector PÚBLICO / PRIVADO compartido por «Nueva nota» y «Editar».
+/// Selector PÚBLICO / PRIVADO compartido por «Nuevo apunte» y «Editar».
 /// [value] es 'public' o 'private'. Los colores coinciden con los badges de
 /// la nota (público = azul profundo, privado = amarillo) y salen de
 /// [AppColors], así que sigue a la paleta activa (Sigma o UCT).
@@ -4085,7 +4114,7 @@ class _VisibilitySelector extends StatelessWidget {
         const SizedBox(height: AppDimens.spaceXs),
         Semantics(
           container: true,
-          label: 'Visibilidad de la nota',
+          label: 'Visibilidad del apunte',
           // Muy angosto (móvil pequeño o texto al 200 %): se apilan para no
           // recortar las etiquetas.
           child: LayoutBuilder(
@@ -4929,12 +4958,12 @@ class _NoteDetailSheetState extends State<_NoteDetailSheet> {
         (res.message ?? '').contains('no disponible') ||
         res.status == 404) {
       if (neverSynced) {
-        return 'Esta nota todavía no se ha sincronizado con Google Drive.';
+        return 'Este apunte todavía no se ha sincronizado con Google Drive.';
       }
       return 'No pudimos abrir la versión guardada. Inténtalo más tarde.';
     }
     if (res.status == 403) {
-      return 'No tienes acceso a esta nota.';
+      return 'No tienes acceso a este apunte.';
     }
     return 'No se pudo cargar la versión del servidor. Se muestra la copia local.';
   }
@@ -5091,22 +5120,22 @@ class _NoteDetailSheetState extends State<_NoteDetailSheet> {
       setState(() => _saving = false);
       switch (outcome) {
         case _EditSaveOutcome.forbidden:
-          _editError = 'Solo el autor puede editar esta nota.';
+          _editError = 'Solo el autor puede editar este apunte.';
           break;
         case _EditSaveOutcome.unavailable:
           _editError =
-              'Esta nota todavía no se ha sincronizado con Google Drive.';
+              'Este apunte todavía no se ha sincronizado con Google Drive.';
           break;
         case _EditSaveOutcome.offline:
           _editError = 'Sin conexión: se mantiene el contenido local.';
           break;
         case _EditSaveOutcome.conflict:
           _editError =
-              'La nota cambió en otra sesión. Conserva tu texto y vuelve a abrirla antes de guardar.';
+              'El apunte cambió en otra sesión. Conserva tu texto y vuelve a abrirlo antes de guardar.';
           break;
         case _EditSaveOutcome.missingVersion:
           _editError =
-              'El servidor no entregó la versión de la nota. Actualiza Notes y vuelve a abrirla.';
+              'El servidor no entregó la versión del apunte. Actualiza Notes y vuelve a abrirlo.';
           break;
         case _EditSaveOutcome.error:
           _editError = 'No se pudo guardar la edición en el servidor.';
@@ -5145,14 +5174,14 @@ class _NoteDetailSheetState extends State<_NoteDetailSheet> {
     final sure = await showNeobrutalistDialog<bool>(
       context: context,
       dialog: NeobrutalistDialog(
-        title: 'ELIMINAR NOTA',
+        title: 'ELIMINAR APUNTE',
         cancelLabel: 'CANCELAR',
         confirmLabel: 'ELIMINAR',
         confirmVariant: NeobrutalistButtonVariant.danger,
         closeOnConfirm: false,
         onConfirm: () => Navigator.of(context).pop(true),
         content: Text(
-          '¿Eliminar esta nota? También se eliminarán sus archivos adjuntos.',
+          '¿Eliminar este apunte? También se eliminarán sus archivos adjuntos.',
           style: TextStyle(fontWeight: FontWeight.w600, color: AppColors.text),
         ),
       ),
@@ -5348,7 +5377,7 @@ class _NoteDetailSheetState extends State<_NoteDetailSheet> {
       } else if (res.statusCode != 201 && mounted) {
         setState(() {
           _attachNotice =
-              'La nota se conservó, pero no se pudo vincular ${result.fileName ?? 'el archivo'}.';
+              'El apunte se conservó, pero no se pudo vincular ${result.fileName ?? 'el archivo'}.';
           _attachNoticeOk = false;
         });
       }
@@ -5356,7 +5385,7 @@ class _NoteDetailSheetState extends State<_NoteDetailSheet> {
       if (mounted) {
         setState(() {
           _attachNotice =
-              'La nota se conservó, pero no se pudo vincular ${result.fileName ?? 'el archivo'}.';
+              'El apunte se conservó, pero no se pudo vincular ${result.fileName ?? 'el archivo'}.';
           _attachNoticeOk = false;
         });
       }
@@ -6159,7 +6188,7 @@ class _CreateNoteDialogState extends State<_CreateNoteDialog> {
     if (!mounted) return;
     setState(() {
       _attachNotice = result.selectedFile != null
-          ? 'Archivo preparado: ${result.fileName}. Se adjuntará al crear la nota.'
+          ? 'Archivo preparado: ${result.fileName}. Se adjuntará al crear el apunte.'
           : 'Subido a Google Drive: ${result.fileName ?? 'adjunto'}';
       _attachNoticeOk = true;
     });
@@ -6288,7 +6317,7 @@ class _CreateNoteDialogState extends State<_CreateNoteDialog> {
     // barra de estado o el notch.
     return SafeArea(
       child: NeobrutalistDialog(
-        title: 'NUEVA NOTA',
+        title: 'NUEVO APUNTE',
         // Casi pantalla completa: el ancho lo acota solo el insetPadding.
         maxWidth: double.infinity,
         expandContent: true,
@@ -6635,7 +6664,7 @@ Future<_BinaryAttachmentResult> _uploadAttachmentBinary({
   if (!_isRemoteNote(noteId)) {
     return const _BinaryAttachmentResult(
       ok: false,
-      message: 'La nota aún no tiene identificador del servidor.',
+      message: 'El apunte aún no tiene identificador del servidor.',
     );
   }
   if (bytes.isEmpty) {
@@ -6707,7 +6736,7 @@ Future<_BinaryAttachmentResult> _uploadAttachmentBinary({
     return const _BinaryAttachmentResult(
       ok: false,
       message:
-          'No se pudo adjuntar el archivo a la nota: quedó como referencia local.',
+          'No se pudo adjuntar el archivo al apunte: quedó como referencia local.',
     );
   }
 }
@@ -8476,7 +8505,7 @@ class _ResourceViewerDialogState extends State<_ResourceViewerDialog> {
             info.exists
                 ? 'Archivo local verificado en disco'
                 : _hasAttachment
-                ? 'Adjunto de la nota vía endpoint autenticado'
+                ? 'Adjunto del apunte vía endpoint autenticado'
                 : info.isRemote
                 ? 'URL remota (visor/descarga externa)'
                 : 'Sin archivo asociado en disco',

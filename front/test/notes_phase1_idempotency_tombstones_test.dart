@@ -267,7 +267,7 @@ void main() {
       await waitFor(
         t,
         () => find
-            .text('Reconciliando notas con Google Drive…')
+            .text('Reconciliando apuntes con Google Drive…')
             .evaluate()
             .isEmpty,
       );

@@ -91,7 +91,7 @@ void main() {
       ),
     );
     await tester.pump(const Duration(milliseconds: 300));
-    expect(find.text('NOTAS REDES'), findsOneWidget);
+    expect(find.text('APUNTES REDES'), findsOneWidget);
     expect(find.byTooltip('Volver'), findsOneWidget);
   });
 
@@ -181,19 +181,19 @@ void main() {
     expect(find.text('CALCULAR PROMEDIO'), findsOneWidget);
   });
 
-  testWidgets('Apuntes titula NOTAS <materia>; por defecto TODAS', (
+  testWidgets('Apuntes titula APUNTES <materia>; por defecto TODAS', (
     tester,
   ) async {
     await tester.pumpWidget(
       const MaterialApp(home: AllNotesScreen(initialSubjectName: 'Redes')),
     );
     await tester.pump(const Duration(milliseconds: 300));
-    expect(find.text('NOTAS REDES'), findsOneWidget);
-    expect(find.text('TODAS LAS NOTAS'), findsNothing);
+    expect(find.text('APUNTES REDES'), findsOneWidget);
+    expect(find.text('TODOS LOS APUNTES'), findsNothing);
 
     await tester.pumpWidget(const MaterialApp(home: AllNotesScreen()));
     await tester.pump(const Duration(milliseconds: 300));
-    expect(find.text('TODAS LAS NOTAS'), findsOneWidget);
+    expect(find.text('TODOS LOS APUNTES'), findsOneWidget);
   });
 
   test('flattenRenameOptions aplana tops + hijas con compuesto', () {
@@ -236,9 +236,9 @@ void main() {
       await tester.pump(const Duration(milliseconds: 300));
     }
     // El formulario abre con el preset de materia, no vacío.
-    await tester.tap(find.text('NUEVA NOTA'));
+    await tester.tap(find.text('NUEVO APUNTE'));
     await tester.pump(const Duration(milliseconds: 300));
-    expect(find.text('NUEVA NOTA'), findsWidgets);
+    expect(find.text('NUEVO APUNTE'), findsWidgets);
     // Guardar tal cual (título con prefijo) y aparece listado y filtrado.
     await tester.tap(find.widgetWithText(NeobrutalistButton, 'GUARDAR'));
     for (var i = 0; i < 8; i++) {

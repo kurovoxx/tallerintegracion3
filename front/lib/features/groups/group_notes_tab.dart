@@ -142,7 +142,7 @@ class _GroupNotesTabState extends State<GroupNotesTab> {
       if (!mounted) return;
       setState(() {
         _loading = false;
-        _error = 'No se pudieron cargar las notas del grupo.';
+        _error = 'No se pudieron cargar los apuntes del grupo.';
       });
     }
   }
@@ -195,12 +195,12 @@ class _GroupNotesTabState extends State<GroupNotesTab> {
       _snack(e.message, error: true);
       return;
     } catch (_) {
-      _snack('No se pudieron cargar tus notas.', error: true);
+      _snack('No se pudieron cargar tus apuntes.', error: true);
       return;
     }
     if (!mounted) return;
     if (mine.isEmpty) {
-      _snack('No tienes notas para compartir.', error: true);
+      _snack('No tienes apuntes para compartir.', error: true);
       return;
     }
     final choice = await showNeobrutalistDialog<_ShareChoice>(
@@ -232,7 +232,7 @@ class _GroupNotesTabState extends State<GroupNotesTab> {
     final sharedId = _sharedByMe[note.noteId];
     if (sharedId == null) {
       _snack(
-        'Solo puedes dejar de compartir las notas que compartiste en esta sesión.',
+        'Solo puedes dejar de compartir los apuntes que compartiste en esta sesión.',
         error: true,
       );
       return;
@@ -308,7 +308,7 @@ class _GroupNotesTabState extends State<GroupNotesTab> {
               const SizedBox(width: AppDimens.spaceSm),
               const Expanded(
                 child: Text(
-                  'NOTAS COMPARTIDAS',
+                  'APUNTES COMPARTIDOS',
                   maxLines: 2,
                   overflow: TextOverflow.ellipsis,
                   style: TextStyle(
@@ -326,7 +326,7 @@ class _GroupNotesTabState extends State<GroupNotesTab> {
                   permission: GroupPermission.shareNotes,
                   label: compact
                       ? 'TODOS COMPARTEN'
-                      : 'TODOS PUEDEN COMPARTIR NOTAS',
+                      : 'TODOS PUEDEN COMPARTIR APUNTES',
                 ),
               ),
               const SizedBox(width: AppDimens.spaceSm),
@@ -395,7 +395,7 @@ class _GroupNotesTabState extends State<GroupNotesTab> {
         Padding(
           padding: const EdgeInsets.all(AppDimens.spaceMd),
           child: NeobrutalistButton(
-            label: 'Compartir una nota',
+            label: 'Compartir un apunte',
             icon: Icons.share_rounded,
             variant: NeobrutalistButtonVariant.accent,
             expand: true,
@@ -416,7 +416,7 @@ class _GroupNotesTabState extends State<GroupNotesTab> {
             Icon(Icons.folder_open_rounded, size: 36),
             SizedBox(height: AppDimens.spaceSm),
             Text(
-              'Aún no hay notas compartidas con este grupo.',
+              'Aún no hay apuntes compartidos con este grupo.',
               textAlign: TextAlign.center,
               style: TextStyle(fontWeight: FontWeight.w700),
             ),

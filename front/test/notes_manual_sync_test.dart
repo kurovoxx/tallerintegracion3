@@ -139,7 +139,7 @@ void main() {
     expect(calls.where((c) => c.startsWith('PATCH')), isEmpty);
     // Refresh real sí ocurre.
     expect(calls, contains('GET /notes/me'));
-    expect(find.text('Tus notas están sincronizadas.'), findsOneWidget);
+    expect(find.text('Tus apuntes están sincronizados.'), findsOneWidget);
     // Ningún detalle abierto.
     expect(find.text('Editar'), findsNothing);
     await t.pumpWidget(const SizedBox());

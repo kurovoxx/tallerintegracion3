@@ -43,7 +43,7 @@ class _GroupDetailScreenState extends State<GroupDetailScreen>
     'HOJA SPRINT',
     'KANBAN',
     'AGENDAR',
-    'NOTAS',
+    'APUNTES',
     'DISCORD',
     'MIEMBROS',
   ];

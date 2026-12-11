@@ -86,3 +86,56 @@ func TestListPublicByUserSQL_SinCursorFiltraVisibilidadYArchivo(t *testing.T) {
 		t.Fatalf("args = %v, want [user_id limit+1]", db.args)
 	}
 }
+
+// Explorar apuntes públicos ordena por «me gusta»; el keyset debe usar la
+// misma terna (likes_count, created_at, id). Con el keyset viejo de solo
+// created_at, la segunda página saldría en un orden distinto al ORDER BY.
+func TestListPublicSQL_OrdenaPorLikesYKeysetDeTresColumnas(t *testing.T) {
+	db := &captureQueryDB{}
+	repo := NewNoteRepository(nil)
+	_, _, err := repo.ListPublic(
+		context.Background(), db,
+		"00000000-0000-4000-8000-000000000001", "", "",
+		"00000000-0000-4000-8000-000000000002", 20,
+	)
+	if err == nil {
+		t.Fatal("se esperaba el error de captura")
+	}
+	query := normalizeSQL(db.sql)
+	for _, required := range []string{
+		"AND (likes_count, created_at, id) < (SELECT likes_count, created_at, id FROM notes.notes WHERE id = $4::uuid)",
+		"ORDER BY likes_count DESC, created_at DESC, id DESC LIMIT $5",
+	} {
+		if !strings.Contains(query, required) {
+			t.Fatalf("la SQL no contiene %q:\n%s", required, query)
+		}
+	}
+	if strings.Contains(query, "(created_at, id) <") {
+		t.Fatalf("el keyset viejo de dos columnas no debe volver:\n%s", query)
+	}
+	if len(db.args) != 5 {
+		t.Fatalf("args = %v, want [exclude query subject cursor limit+1]", db.args)
+	}
+}
+
+func TestListPublicSQL_SinCursorOrdenaPorLikes(t *testing.T) {
+	db := &captureQueryDB{}
+	repo := NewNoteRepository(nil)
+	_, _, err := repo.ListPublic(
+		context.Background(), db,
+		"00000000-0000-4000-8000-000000000001", "", "", "", 20,
+	)
+	if err == nil {
+		t.Fatal("se esperaba el error de captura")
+	}
+	query := normalizeSQL(db.sql)
+	if !strings.Contains(query, "ORDER BY likes_count DESC, created_at DESC, id DESC LIMIT $4") {
+		t.Fatalf("la SQL sin cursor no ordena por likes:\n%s", query)
+	}
+	if strings.Contains(query, "(likes_count, created_at, id) <") {
+		t.Fatalf("la SQL sin cursor no debe incluir keyset:\n%s", query)
+	}
+	if len(db.args) != 4 {
+		t.Fatalf("args = %v, want [exclude query subject limit+1]", db.args)
+	}
+}

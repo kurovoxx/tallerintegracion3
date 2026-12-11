@@ -54,7 +54,7 @@ void main() {
 
       // Aviso humano de sincronización, nunca ejemplo como real.
       expect(
-        find.textContaining('No pudimos sincronizar tus notas'),
+        find.textContaining('No pudimos sincronizar tus apuntes'),
         findsOneWidget,
       );
       expect(
