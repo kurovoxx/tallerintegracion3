@@ -146,6 +146,7 @@ class AllNotesScreen extends StatefulWidget {
     this.onNoteCreated,
     this.onOpenProfile,
     this.driveStatusChecker,
+    this.syncDriveStatusChecker,
   });
   final AppDatabase? database;
 
@@ -179,6 +180,12 @@ class AllNotesScreen extends StatefulWidget {
 
   /// Consulta del estado de Drive inyectable (pruebas / shell).
   final DriveStatusChecker? driveStatusChecker;
+
+  /// Consulta del estado de Drive para la sincronización automática
+  /// (inyectable en pruebas). Null = se crea un [ProfileService] temporal.
+  /// Separada de [driveStatusChecker] porque la sugerencia del shell solo
+  /// consulta cuando corresponde mostrarla.
+  final DriveStatusChecker? syncDriveStatusChecker;
 
   @override
   State<AllNotesScreen> createState() => AllNotesScreenState();
@@ -1024,17 +1031,34 @@ class AllNotesScreenState extends State<AllNotesScreen> {
   }
 
   Future<void> _syncWithDriveImpl({required bool auto}) async {
+    // La sincronización automática se lanza sin esperarla (ver
+    // _initAndLoad): si la pantalla se desmontó antes de empezar, no hay
+    // estado que actualizar ni notas que el usuario esté viendo.
+    if (!mounted) return;
     if (_isReconciling) return;
     if (auto) {
-      final profileService = ProfileService();
       bool driveConnected;
-      try {
-        driveConnected = await profileService.getDriveStatus();
-      } catch (_) {
-        driveConnected = false;
-      } finally {
-        profileService.dispose();
+      // Hook inyectable (pruebas): mismo contrato que ProfileService, sin red.
+      final checker = widget.syncDriveStatusChecker;
+      if (checker != null) {
+        try {
+          driveConnected = await checker();
+        } catch (_) {
+          driveConnected = false;
+        }
+      } else {
+        final profileService = ProfileService();
+        try {
+          driveConnected = await profileService.getDriveStatus();
+        } catch (_) {
+          driveConnected = false;
+        } finally {
+          profileService.dispose();
+        }
       }
+      // La consulta es asíncrona: la pantalla puede haberse cerrado mientras
+      // tanto. Sin esto, el setState de abajo corre sobre un State defunct.
+      if (!mounted) return;
       if (!driveConnected) return;
     }
     final token = SessionManager.token;
@@ -1053,6 +1077,7 @@ class AllNotesScreenState extends State<AllNotesScreen> {
       );
       return;
     }
+    if (!mounted) return;
     setState(() => _isReconciling = true);
     var pushed = 0;
     var refreshed = 0;
@@ -3116,8 +3141,6 @@ class AllNotesScreenState extends State<AllNotesScreen> {
                       onOpenProfile: widget.onOpenProfile,
                     ),
                   _buildCommunityActions(),
-                  const SizedBox(height: 12),
-                  _buildFilterChips(),
                   const SizedBox(height: 16),
                   Expanded(child: _buildBody(isDesktop)),
                 ],
@@ -3600,80 +3623,97 @@ class AllNotesScreenState extends State<AllNotesScreen> {
     );
   }
 
-  /// Acciones de comunidad sobre apuntes de otros usuarios.
+  /// Acciones del encabezado: filtro, Explorar públicos y Guardados (ícono)
+  /// a la izquierda; PDF → Markdown al extremo derecho para diferenciarlo.
   Widget _buildCommunityActions() {
-    return Wrap(
-      spacing: AppDimens.spaceSm,
-      runSpacing: AppDimens.spaceSm,
-      children: <Widget>[
-        NeobrutalistButton(
-          key: const Key('notes-open-saved'),
-          label: 'Guardados',
-          icon: Icons.bookmarks_rounded,
-          variant: NeobrutalistButtonVariant.accent,
-          padding: const EdgeInsets.symmetric(
-            horizontal: AppDimens.spaceMd,
-            vertical: AppDimens.spaceSm,
-          ),
-          onPressed: _openSavedNotes,
-        ),
-        NeobrutalistButton(
-          key: const Key('notes-open-id-search'),
-          label: 'Buscar por ID',
-          icon: Icons.tag_rounded,
-          variant: NeobrutalistButtonVariant.secondary,
-          padding: const EdgeInsets.symmetric(
-            horizontal: AppDimens.spaceMd,
-            vertical: AppDimens.spaceSm,
-          ),
-          onPressed: () => _openIdSearch(),
-        ),
-        NeobrutalistButton(
-          key: const Key('notes-open-public'),
-          label: 'Explorar públicos',
-          icon: Icons.public_rounded,
-          variant: NeobrutalistButtonVariant.secondary,
-          padding: const EdgeInsets.symmetric(
-            horizontal: AppDimens.spaceMd,
-            vertical: AppDimens.spaceSm,
-          ),
-          onPressed: _openPublicNotes,
-        ),
-        // Loading en el botón mientras se convierte el PDF.
-        NeobrutalistButton(
-          key: const Key('notes-pdf-to-markdown'),
-          label: _convertingPdf
-              ? (_convertingWord ?? 'Convirtiendo…')
-              : 'PDF → Markdown',
-          icon: _convertingPdf
-              ? Icons.hourglass_empty_rounded
-              : Icons.picture_as_pdf_rounded,
-          variant: NeobrutalistButtonVariant.accent,
-          padding: const EdgeInsets.symmetric(
-            horizontal: AppDimens.spaceMd,
-            vertical: AppDimens.spaceSm,
-          ),
-          onPressed: _convertingPdf || _conversionsRemaining == 0
-              ? null
-              : _pickAndConvertPdf,
-        ),
-        // Contador de conversiones restantes (rate limit: 5 por hora).
-        if (_conversionsRemaining < _kMaxConversionsPerHour)
-          Container(
-            padding: const EdgeInsets.symmetric(
-              horizontal: AppDimens.spaceMd,
-              vertical: AppDimens.spaceSm,
-            ),
+    const padding = EdgeInsets.symmetric(
+      horizontal: AppDimens.spaceMd,
+      vertical: AppDimens.spaceSm,
+    );
+    final filter = _buildFilterSelect();
+    final public = NeobrutalistButton(
+      key: const Key('notes-open-public'),
+      label: 'Explorar públicos',
+      icon: Icons.public_rounded,
+      variant: NeobrutalistButtonVariant.secondary,
+      padding: padding,
+      onPressed: _openPublicNotes,
+    );
+    // Guardados sin texto: el marcador se reconoce solo y deja espacio al
+    // filtro, que ahora vive en esta misma fila.
+    final saved = NeobrutalistIconButton(
+      key: const Key('notes-open-saved'),
+      icon: Icons.bookmarks_rounded,
+      tooltip: 'Apuntes guardados',
+      onPressed: _openSavedNotes,
+    );
+    // Loading en el botón mientras se convierte el PDF.
+    final pdf = NeobrutalistButton(
+      key: const Key('notes-pdf-to-markdown'),
+      label: _convertingPdf
+          ? (_convertingWord ?? 'Convirtiendo…')
+          : 'PDF → Markdown',
+      icon: _convertingPdf
+          ? Icons.hourglass_empty_rounded
+          : Icons.picture_as_pdf_rounded,
+      variant: NeobrutalistButtonVariant.accent,
+      padding: padding,
+      onPressed: _convertingPdf || _conversionsRemaining == 0
+          ? null
+          : _pickAndConvertPdf,
+    );
+    // Contador de conversiones restantes (rate limit: 5 por hora).
+    final remaining = _conversionsRemaining < _kMaxConversionsPerHour
+        ? Padding(
+            padding: const EdgeInsets.only(right: AppDimens.spaceSm),
             child: Text(
-              'Conversiones restantes: $_conversionsRemaining/$_kMaxConversionsPerHour',
+              'Conversiones restantes: '
+              '$_conversionsRemaining/$_kMaxConversionsPerHour',
               style: TextStyle(
                 fontSize: 11,
                 fontWeight: FontWeight.w800,
                 color: AppColors.mutedStrong,
               ),
             ),
-          ),
-      ],
+          )
+        : null;
+
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final left = Wrap(
+          spacing: AppDimens.spaceSm,
+          runSpacing: AppDimens.spaceSm,
+          crossAxisAlignment: WrapCrossAlignment.center,
+          children: <Widget>[filter, public, saved],
+        );
+        // Compacto: el PDF baja a su propia línea, alineado a la derecha.
+        if (constraints.maxWidth < AppDimens.breakpointCompact) {
+          return Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: <Widget>[
+              left,
+              const SizedBox(height: AppDimens.spaceSm),
+              Align(
+                alignment: Alignment.centerRight,
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: <Widget>[
+                    ?remaining,
+                    pdf,
+                  ],
+                ),
+              ),
+            ],
+          );
+        }
+        return Row(
+          children: <Widget>[
+            Expanded(child: left),
+            ?remaining,
+            pdf,
+          ],
+        );
+      },
     );
   }
 
@@ -3742,52 +3782,44 @@ class AllNotesScreenState extends State<AllNotesScreen> {
     );
   }
 
-  Widget _buildFilterChips() {
-    final chips = [
-      {'label': 'Todas', 'value': 'all'},
-      {'label': 'Públicas', 'value': 'public'},
-      {'label': 'Privadas', 'value': 'private'},
-      {'label': 'Recientes', 'value': 'recent'},
-    ];
-    return SingleChildScrollView(
-      scrollDirection: Axis.horizontal,
-      child: Row(
-        children: chips.map((c) {
-          final selected = _selectedFilter == c['value'];
-          return Padding(
-            padding: const EdgeInsets.only(right: 8),
-            child: GestureDetector(
-              onTap: () {
-                setState(() => _selectedFilter = c['value']!);
-                _applySearch(_currentQuery);
-              },
-              child: Container(
-                padding: const EdgeInsets.symmetric(
-                  horizontal: 14,
-                  vertical: 8,
-                ),
-                decoration: BoxDecoration(
-                  color: selected ? AppColors.accentYellow : AppColors.surface,
-                  border: Border.all(
-                    color: AppColors.outline,
-                    width: AppDimens.borderWidth,
-                  ),
-                  borderRadius: BorderRadius.circular(AppDimens.radius),
-                  boxShadow: selected ? AppShadows.badge : null,
-                ),
-                child: Text(
-                  c['label']!,
-                  style: TextStyle(
-                    fontWeight: FontWeight.w900,
-                    fontSize: 11,
-                    color: AppColors.text,
-                    letterSpacing: 0.5,
-                  ),
-                ),
-              ),
-            ),
-          );
-        }).toList(),
+  /// Filtro de la lista en un combobox del sistema (Todas, Públicas,
+  /// Privadas, Recientes). Vive en la fila de acciones, donde antes iba
+  /// «Guardados», para dejar el encabezado en una sola línea de controles.
+  Widget _buildFilterSelect() {
+    return SizedBox(
+      width: 200,
+      child: NeobrutalistSelectField<String>(
+        key: const Key('notes-filter-select'),
+        value: _selectedFilter,
+        hint: 'Filtrar apuntes',
+        dialogTitle: 'Filtrar apuntes',
+        icon: Icons.filter_list_rounded,
+        options: const <NeobrutalistSelectOption<String>>[
+          NeobrutalistSelectOption(
+            value: 'all',
+            label: 'Todas',
+            icon: Icons.apps_rounded,
+          ),
+          NeobrutalistSelectOption(
+            value: 'public',
+            label: 'Públicas',
+            icon: Icons.public_rounded,
+          ),
+          NeobrutalistSelectOption(
+            value: 'private',
+            label: 'Privadas',
+            icon: Icons.lock_outline_rounded,
+          ),
+          NeobrutalistSelectOption(
+            value: 'recent',
+            label: 'Recientes',
+            icon: Icons.schedule_rounded,
+          ),
+        ],
+        onChanged: (value) {
+          setState(() => _selectedFilter = value);
+          _applySearch(_currentQuery);
+        },
       ),
     );
   }
