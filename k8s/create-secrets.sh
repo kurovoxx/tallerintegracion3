@@ -32,6 +32,21 @@ kubectl create secret generic ti3-secrets -n student-brojas \
   --dry-run=client -o yaml | kubectl apply -f -
 
 
+# OPCIONAL: integración GitHub App (pestaña GitHub de los grupos). Se agrega
+# como patch a ti3-secrets para no tocar el resto. Ver
+# documentation/github_app_integration.md. Descomentar y completar:
+# kubectl patch secret ti3-secrets -n student-brojas --type merge -p "$(cat <<JSON
+# {"stringData": {
+#   "GITHUB_APP_ID": "<App ID>",
+#   "GITHUB_APP_SLUG": "<slug de github.com/apps/<slug>>",
+#   "GITHUB_APP_CLIENT_ID": "<Client ID>",
+#   "GITHUB_APP_CLIENT_SECRET": "<Client secret; nunca lo versiones>",
+#   "GITHUB_WEBHOOK_SECRET": "<openssl rand -hex 32; el mismo en la App>",
+#   "GITHUB_APP_PRIVATE_KEY": "$(awk 'NF {printf "%s\\n", $0}' ruta/a/la-app.private-key.pem)"
+# }}
+# JSON
+# )"
+
 # Secreto compartido con el Worker Cloudflare "ti3-notes-proxy" para enlaces
 # públicos. Debe coincidir con `wrangler secret put UPDATE_SECRET` del Worker.
 kubectl create secret generic notes-tunnel -n student-brojas \

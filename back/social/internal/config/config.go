@@ -28,6 +28,18 @@ type Config struct {
 	NotesGRPCAddr    string // limpieza durable de shares durante borrado de cuenta
 	StreamSecret     string // API secret de Stream para firmar tokens server-side
 	StreamMode       string // "mock" (default, sin Stream) o "real"
+
+	// GitHub App + webhooks (todo opcional: sin esto la integración responde
+	// 503 github_not_configured y el resto del servicio sigue igual).
+	GitHubAppID          string
+	GitHubAppSlug        string
+	GitHubClientID       string
+	GitHubClientSecret   string
+	GitHubPrivateKey     string // PEM (admite \n literales)
+	GitHubPrivateKeyPath string // alternativa: ruta a un .pem montado
+	GitHubWebhookSecret  string
+	GitHubAPIBaseURL     string // default https://api.github.com
+	GitHubReturnURL      string // front al que vuelve el callback de instalación
 }
 
 func Load() *Config {
@@ -103,6 +115,15 @@ func Load() *Config {
 	if cfg.StreamMode == "" {
 		cfg.StreamMode = "mock"
 	}
+	cfg.GitHubAppID = os.Getenv("GITHUB_APP_ID")
+	cfg.GitHubAppSlug = os.Getenv("GITHUB_APP_SLUG")
+	cfg.GitHubClientID = os.Getenv("GITHUB_APP_CLIENT_ID")
+	cfg.GitHubClientSecret = os.Getenv("GITHUB_APP_CLIENT_SECRET")
+	cfg.GitHubPrivateKey = os.Getenv("GITHUB_APP_PRIVATE_KEY")
+	cfg.GitHubPrivateKeyPath = os.Getenv("GITHUB_APP_PRIVATE_KEY_PATH")
+	cfg.GitHubWebhookSecret = os.Getenv("GITHUB_WEBHOOK_SECRET")
+	cfg.GitHubAPIBaseURL = os.Getenv("GITHUB_API_BASE_URL")
+	cfg.GitHubReturnURL = os.Getenv("GITHUB_APP_RETURN_URL")
 	cfg.SMTPHost = os.Getenv("SMTP_HOST")
 	cfg.SMTPPort = os.Getenv("SMTP_PORT")
 	cfg.SMTPUsername = os.Getenv("SMTP_USERNAME")

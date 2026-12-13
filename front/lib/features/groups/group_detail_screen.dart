@@ -15,6 +15,7 @@ import '../chat/group_chat_screen.dart';
 import '../workspace/kanban_screen.dart';
 import '../workspace/schedule_meeting_screen.dart';
 import '../workspace/sprint_sheet_screen.dart';
+import 'group_github_tab.dart';
 import 'group_members_tab.dart';
 import 'group_notes_tab.dart';
 
@@ -45,6 +46,7 @@ class _GroupDetailScreenState extends State<GroupDetailScreen>
     'AGENDAR',
     'APUNTES',
     'DISCORD',
+    'GITHUB',
     'MIEMBROS',
   ];
 
@@ -68,7 +70,7 @@ class _GroupDetailScreenState extends State<GroupDetailScreen>
   @override
   void initState() {
     super.initState();
-    _tabController = TabController(length: 7, vsync: this);
+    _tabController = TabController(length: _tabs.length, vsync: this);
     _tabController.addListener(() {
       if (_tabController.indexIsChanging) {
         setState(() => _currentIndex = _tabController.index);
@@ -611,6 +613,9 @@ class _GroupDetailScreenState extends State<GroupDetailScreen>
                       icon = Icons.description_rounded;
                       break;
                     case 6:
+                      icon = Icons.hub_rounded;
+                      break;
+                    case 7:
                       icon = Icons.group_rounded;
                       break;
                     default:
@@ -683,6 +688,7 @@ class _GroupDetailScreenState extends State<GroupDetailScreen>
                 ScheduleMeetingScreen(groupId: groupId, service: _service),
                 GroupNotesTab(groupId: groupId),
                 GroupDiscordTab(groupId: groupId, service: _service),
+                GroupGitHubTab(groupId: groupId),
                 GroupMembersTab(groupId: groupId),
               ],
             ),

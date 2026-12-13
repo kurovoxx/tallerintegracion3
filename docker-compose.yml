@@ -130,6 +130,16 @@ services:
       SMTP_PORT: ${SMTP_PORT:-587}
       SMTP_USERNAME: ${SMTP_USERNAME:-sigmaacademy.noreply@gmail.com}
       SMTP_PASSWORD: ${SMTP_PASSWORD:-}
+      # GitHub App + webhooks (opcional; vacío = integración desactivada).
+      GITHUB_APP_ID: ${GITHUB_APP_ID:-}
+      GITHUB_APP_SLUG: ${GITHUB_APP_SLUG:-}
+      GITHUB_APP_CLIENT_ID: ${GITHUB_APP_CLIENT_ID:-}
+      GITHUB_APP_CLIENT_SECRET: ${GITHUB_APP_CLIENT_SECRET:-}
+      GITHUB_APP_PRIVATE_KEY: ${GITHUB_APP_PRIVATE_KEY:-}
+      GITHUB_APP_PRIVATE_KEY_PATH: ${GITHUB_APP_PRIVATE_KEY_PATH:-}
+      GITHUB_WEBHOOK_SECRET: ${GITHUB_WEBHOOK_SECRET:-}
+      GITHUB_APP_RETURN_URL: ${GITHUB_APP_RETURN_URL:-}
+      GITHUB_API_BASE_URL: ${GITHUB_API_BASE_URL:-}
     depends_on:
       postgres:
         condition: service_healthy

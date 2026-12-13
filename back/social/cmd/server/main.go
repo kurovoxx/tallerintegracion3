@@ -6,6 +6,7 @@ import (
 	"net"
 	"net/http"
 	"os"
+	"strconv"
 	"strings"
 	"time"
 
@@ -16,6 +17,7 @@ import (
 	"github.com/kurovoxx/tallerintegracion3/back/social/internal/discord"
 	identityv1 "github.com/kurovoxx/tallerintegracion3/back/social/internal/gen/identityv1"
 	socialv1 "github.com/kurovoxx/tallerintegracion3/back/social/internal/gen/socialv1"
+	"github.com/kurovoxx/tallerintegracion3/back/social/internal/githubapp"
 	grpcHandler "github.com/kurovoxx/tallerintegracion3/back/social/internal/handler/grpc"
 	httpHandler "github.com/kurovoxx/tallerintegracion3/back/social/internal/handler/http"
 	"github.com/kurovoxx/tallerintegracion3/back/social/internal/identity"
@@ -163,7 +165,47 @@ func runServer(pool *pgxpool.Pool, cfg *config.Config) {
 	viewSvc := service.NewViewService(groupSvc, todoSvc, sprintSvc, meetingSvc)
 	viewH := httpHandler.NewViewHandler(groupSvc, viewSvc)
 
-	startGin(groupSvc, todoH, sprintH, hoursH, meetingH, notifH, discordH, viewH, streamH, groupInviteH, deletionRepo, pool, cfg)
+	githubH := httpHandler.NewGitHubHandler(
+		service.NewGitHubService(repository.NewGitHubRepository(pool), githubClientFor(cfg)),
+		cfg.GitHubReturnURL,
+	)
+
+	startGin(groupSvc, todoH, sprintH, hoursH, meetingH, notifH, discordH, viewH, streamH, groupInviteH, githubH, deletionRepo, pool, cfg)
+}
+
+// githubClientFor arma el cliente de la GitHub App. Si falta configuración
+// devuelve nil y la integración responde 503 github_not_configured.
+func githubClientFor(cfg *config.Config) service.GitHubAPI {
+	keyPEM := cfg.GitHubPrivateKey
+	if keyPEM == "" && cfg.GitHubPrivateKeyPath != "" {
+		raw, err := os.ReadFile(cfg.GitHubPrivateKeyPath)
+		if err != nil {
+			log.Printf("github app: no se pudo leer GITHUB_APP_PRIVATE_KEY_PATH: %v", err)
+		}
+		keyPEM = string(raw)
+	}
+	appID, _ := strconv.ParseInt(strings.TrimSpace(cfg.GitHubAppID), 10, 64)
+	ghCfg := githubapp.Config{
+		AppID:         appID,
+		Slug:          strings.TrimSpace(cfg.GitHubAppSlug),
+		ClientID:      strings.TrimSpace(cfg.GitHubClientID),
+		ClientSecret:  strings.TrimSpace(cfg.GitHubClientSecret),
+		WebhookSecret: cfg.GitHubWebhookSecret,
+		APIBaseURL:    strings.TrimSpace(cfg.GitHubAPIBaseURL),
+	}
+	if keyPEM != "" {
+		key, err := githubapp.ParsePrivateKey(keyPEM)
+		if err != nil {
+			log.Printf("github app: clave privada inválida: %v", err)
+		}
+		ghCfg.PrivateKey = key
+	}
+	if !ghCfg.Ready() {
+		log.Printf("github app: sin configurar (faltan GITHUB_APP_ID/SLUG/CLIENT_ID/CLIENT_SECRET/PRIVATE_KEY/GITHUB_WEBHOOK_SECRET); integración desactivada")
+		return nil
+	}
+	log.Printf("github app: configurada (app_id=%d slug=%s)", appID, ghCfg.Slug)
+	return githubapp.NewClient(ghCfg, nil)
 }
 
 // startGRPC sirve SocialService (membresía/admin/limpieza) para Notes e
@@ -251,7 +293,7 @@ func streamNotifierFor(cfg *config.Config, streamRepo *repository.StreamReposito
 	)
 }
 
-func startGin(groupSvc *service.GroupService, todoH *httpHandler.TodoHandler, sprintH *httpHandler.SprintHandler, hoursH *httpHandler.HoursHandler, meetingH *httpHandler.MeetingHandler, notifH *httpHandler.NotificationHandler, discordH *httpHandler.DiscordHandler, viewH *httpHandler.ViewHandler, streamH *httpHandler.StreamHandler, groupInviteH *httpHandler.GroupInvitationHandler, deletionGate middleware.AccountAccessGate, pool *pgxpool.Pool, cfg *config.Config) {
+func startGin(groupSvc *service.GroupService, todoH *httpHandler.TodoHandler, sprintH *httpHandler.SprintHandler, hoursH *httpHandler.HoursHandler, meetingH *httpHandler.MeetingHandler, notifH *httpHandler.NotificationHandler, discordH *httpHandler.DiscordHandler, viewH *httpHandler.ViewHandler, streamH *httpHandler.StreamHandler, groupInviteH *httpHandler.GroupInvitationHandler, githubH *httpHandler.GitHubHandler, deletionGate middleware.AccountAccessGate, pool *pgxpool.Pool, cfg *config.Config) {
 	validator := &middleware.SimpleHS256Validator{
 		Secret:   []byte(cfg.JWTSecret),
 		Issuer:   "apuntes-auth",
@@ -320,7 +362,12 @@ func startGin(groupSvc *service.GroupService, todoH *httpHandler.TodoHandler, sp
 		groupInviteH.RegisterRoutes(protected)
 		protected.GET("/groups/:id/stream-token", streamH.Token)
 		discordH.RegisterRoutes(protected)
+		githubH.RegisterRoutes(protected)
 	}
+
+	// GitHub llama sin JWT: el callback se valida con state + OAuth y el
+	// webhook con X-Hub-Signature-256.
+	githubH.RegisterPublicRoutes(r)
 
 	// Interno servicio-a-servicio (Notes → Social): secreto compartido, sin JWT.
 	// Tarea 3_5_4: checks is_admin/member + member-emails para share.
