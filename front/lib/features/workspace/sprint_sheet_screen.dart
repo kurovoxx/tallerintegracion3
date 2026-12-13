@@ -10,6 +10,8 @@ import '../../core/theme/app_theme.dart';
 import '../../core/widgets/app_error_dialog.dart';
 import '../../core/widgets/neobrutalism.dart';
 import '../groups/group_permission_switch.dart';
+import 'sprint_burndown_math.dart';
+import 'sprint_burndown_widgets.dart';
 import 'sprint_editor_dialog.dart';
 import 'sprint_excel_import.dart';
 import 'sprint_import_dialog.dart';
@@ -40,6 +42,7 @@ class _SprintTask {
     required this.estimate,
     required Map<String, double> days,
     this.backendId,
+    this.assigneeId,
   }) : days = Map<String, double>.from(days);
 
   String member;
@@ -51,6 +54,9 @@ class _SprintTask {
 
   /// Id backend (sprint-sheet task). Null = fila local de vista previa.
   final String? backendId;
+
+  /// Id de usuario del responsable (null en la vista previa local).
+  final String? assigneeId;
 
   /// true si la fila vive en el backend (toda mutación va por HTTP).
   bool get isReal => backendId != null && backendId!.isNotEmpty;
@@ -68,6 +74,7 @@ class _SprintTask {
     estimate: estimate,
     days: Map<String, double>.from(days),
     backendId: backendId,
+    assigneeId: assigneeId,
   );
 }
 
@@ -386,6 +393,7 @@ class _SprintSheetScreenState extends State<SprintSheetScreen> {
             estimate: t.estimatedHours,
             days: Map<String, double>.from(_hoursByTask[t.id] ?? const {}),
             backendId: t.id,
+            assigneeId: t.assignedTo,
           ),
       ],
     );
@@ -1926,22 +1934,22 @@ class _SprintSheetScreenState extends State<SprintSheetScreen> {
         spacing: 10,
         runSpacing: 10,
         children: [
-          _MetricTile(
+          SprintMetricTile(
             label: 'CONFIGURACIÓN',
             value: '${_sprint.name} • ${_days.length} días',
             bg: AppColors.accentYellow,
           ),
-          _MetricTile(
+          SprintMetricTile(
             label: 'HORAS ASIGNADAS',
             value: '${totalEst.toStringAsFixed(1)}h',
             bg: AppColors.surfaceLow,
           ),
-          _MetricTile(
+          SprintMetricTile(
             label: 'HORAS USADAS',
             value: '${totalUsed.toStringAsFixed(1)}h',
             bg: AppColors.infoTint,
           ),
-          _MetricTile(
+          SprintMetricTile(
             label: 'HORAS RESTANTES',
             value: totalExceeded > 0
                 ? '0.0h restantes · ${totalExceeded.toStringAsFixed(1)}h excedidas'
@@ -1954,20 +1962,31 @@ class _SprintSheetScreenState extends State<SprintSheetScreen> {
   }
 
   void _showBurndownDialog() {
-    final chart = _BurndownChart(
+    final chart = SprintBurndownChart(
       dayLabels: _dayDates,
       cumulativeUsed: _cumulativeUsedByDay(),
+      remainingByDay: burndownRemainingByDay(
+        estimates: [for (final t in _tasks) t.estimate],
+        dailyHours: [
+          for (final t in _tasks) [for (final d in _dayKeys) t.days[d] ?? 0.0],
+        ],
+        dayCount: _dayKeys.length,
+      ),
       totalEstimate: totalEst,
-      achievements: {
-        'Sprint': _sprint.name,
-        'Objetivo': _sprint.goal,
-        'Días': '${_days.length}',
-        'Tareas': '${_tasks.length}',
-      },
-      totalEst: totalEst,
+      sprintName: _sprint.name,
+      goal: _sprint.goal,
       totalUsed: totalUsed,
       totalRemaining: totalRemaining,
       progressPercent: progressPercent,
+      members: computeMemberHours([
+        for (final t in _tasks)
+          BurndownTaskInput(
+            memberKey: t.assigneeId ?? t.member,
+            memberName: t.member,
+            estimate: t.estimate,
+            registered: t.used,
+          ),
+      ]),
     );
 
     showDialog<void>(
@@ -3011,423 +3030,6 @@ class _QuickHourChip extends StatelessWidget {
         ),
       ),
     );
-  }
-}
-
-// ---------------------------------------------------------------------------
-// TARJETA DE MÉTRICAS + BURNDOWN
-// ---------------------------------------------------------------------------
-
-class _BurndownChart extends StatelessWidget {
-  const _BurndownChart({
-    required this.dayLabels,
-    required this.cumulativeUsed,
-    required this.totalEstimate,
-    required this.achievements,
-    required this.totalEst,
-    required this.totalUsed,
-    required this.totalRemaining,
-    required this.progressPercent,
-  });
-
-  final List<String> dayLabels;
-  final List<double> cumulativeUsed;
-  final double totalEstimate;
-  final Map<String, String> achievements;
-  final double totalEst;
-  final double totalUsed;
-  final double totalRemaining;
-  final double progressPercent;
-
-  @override
-  Widget build(BuildContext context) {
-    return Container(
-      decoration: BoxDecoration(
-        color: AppColors.surface,
-        border: Border.all(color: AppColors.outline, width: 2),
-        boxShadow: AppShadows.card,
-      ),
-      child: Padding(
-        padding: const EdgeInsets.all(12),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Wrap(
-              spacing: 10,
-              runSpacing: 10,
-              children: [
-                _MetricTile(
-                  label: 'CONFIGURACIÓN',
-                  value:
-                      '${achievements['Sprint']} • ${achievements['Días']} días',
-                  bg: AppColors.accentYellow,
-                ),
-                _MetricTile(
-                  label: 'HORAS ESTIMADAS',
-                  value: '${totalEst.toStringAsFixed(1)}h',
-                  bg: AppColors.surfaceLow,
-                ),
-                _MetricTile(
-                  label: 'HORAS REALES IMPUTADAS',
-                  value: '${totalUsed.toStringAsFixed(1)}h',
-                  bg: AppColors.infoTint,
-                ),
-                _MetricTile(
-                  label: 'HORAS RESTANTES',
-                  value: '${totalRemaining.toStringAsFixed(1)}h',
-                  bg: AppColors.subjectPeach,
-                ),
-              ],
-            ),
-            const SizedBox(height: 10),
-            if (achievements.values.any((v) => v.isNotEmpty)) ...[
-              Text(
-                'OBJETIVO: ${achievements['Objetivo']}',
-                style: TextStyle(
-                  fontSize: 10.5,
-                  fontWeight: FontWeight.w800,
-                  color: AppColors.muted,
-                ),
-              ),
-              const SizedBox(height: 8),
-            ],
-            _buildProgressRow(),
-            const SizedBox(height: 12),
-            _buildChartSection(),
-          ],
-        ),
-      ),
-    );
-  }
-
-  Widget _buildProgressRow() {
-    final pct = progressPercent.round();
-    return Row(
-      children: [
-        Text(
-          'COMPLETADO',
-          style: TextStyle(
-            fontSize: 10,
-            fontWeight: FontWeight.w900,
-            color: AppColors.muted,
-          ),
-        ),
-        const SizedBox(width: 10),
-        Expanded(
-          child: LayoutBuilder(
-            builder: (context, constraints) {
-              return Stack(
-                children: [
-                  Container(
-                    height: 16,
-                    decoration: BoxDecoration(
-                      color: AppColors.bg,
-                      border: Border.all(color: AppColors.outline, width: 2),
-                      borderRadius: BorderRadius.circular(AppDimens.radius),
-                    ),
-                  ),
-                  FractionallySizedBox(
-                    alignment: Alignment.centerLeft,
-                    widthFactor: progressPercent / 100,
-                    child: Container(
-                      height: 16,
-                      decoration: BoxDecoration(
-                        color: AppColors.accentYellow,
-                        border: Border.all(color: AppColors.outline, width: 2),
-                        borderRadius: BorderRadius.circular(AppDimens.radius),
-                      ),
-                    ),
-                  ),
-                ],
-              );
-            },
-          ),
-        ),
-        const SizedBox(width: 8),
-        SizedBox(
-          width: 42,
-          child: Text(
-            '$pct%',
-            textAlign: TextAlign.end,
-            style: TextStyle(
-              fontSize: 13,
-              fontWeight: FontWeight.w900,
-              color: AppColors.text,
-            ),
-          ),
-        ),
-      ],
-    );
-  }
-
-  Widget _buildChartSection() {
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        Row(
-          children: [
-            Expanded(
-              child: Text(
-                'BURNDOWN • ESTIMADO VS AVANCE',
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: TextStyle(
-                  fontSize: 10,
-                  fontWeight: FontWeight.w900,
-                  color: AppColors.muted,
-                ),
-              ),
-            ),
-            const SizedBox(width: 8),
-            _MiniLegend(color: AppColors.accentBlue, label: 'AVANCE'),
-            const SizedBox(width: 8),
-            _MiniLegend(color: AppColors.muted, label: 'IDEAL'),
-          ],
-        ),
-        const SizedBox(height: 6),
-        SizedBox(
-          height: 110,
-          child: CustomPaint(
-            size: Size.infinite,
-            painter: _BurndownPainter(
-              dayLabels: dayLabels,
-              cumulativeUsed: cumulativeUsed,
-              totalEstimate: totalEstimate,
-            ),
-          ),
-        ),
-      ],
-    );
-  }
-}
-
-class _MiniLegend extends StatelessWidget {
-  const _MiniLegend({required this.color, required this.label});
-
-  final Color color;
-  final String label;
-
-  @override
-  Widget build(BuildContext context) {
-    return Row(
-      mainAxisSize: MainAxisSize.min,
-      children: [
-        Container(width: 14, height: 6, color: color),
-        const SizedBox(width: 4),
-        Text(
-          label,
-          style: TextStyle(
-            fontSize: 9,
-            fontWeight: FontWeight.w900,
-            color: AppColors.muted,
-          ),
-        ),
-      ],
-    );
-  }
-}
-
-class _MetricTile extends StatelessWidget {
-  const _MetricTile({
-    required this.label,
-    required this.value,
-    required this.bg,
-  });
-
-  final String label;
-  final String value;
-  final Color bg;
-
-  @override
-  Widget build(BuildContext context) {
-    return Container(
-      width: 150,
-      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 10),
-      decoration: BoxDecoration(
-        color: bg,
-        border: Border.all(color: AppColors.outline, width: 1.5),
-        boxShadow: AppShadows.badge,
-      ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Text(
-            label,
-            maxLines: 2,
-            overflow: TextOverflow.ellipsis,
-            style: TextStyle(
-              fontSize: 9,
-              fontWeight: FontWeight.w900,
-              color: AppColors.muted,
-              letterSpacing: 0.4,
-            ),
-          ),
-          const SizedBox(height: 4),
-          Text(
-            value,
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
-            style: TextStyle(
-              fontSize: 15,
-              fontWeight: FontWeight.w900,
-              color: AppColors.text,
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-}
-
-class _BurndownPainter extends CustomPainter {
-  const _BurndownPainter({
-    required this.dayLabels,
-    required this.cumulativeUsed,
-    required this.totalEstimate,
-  });
-
-  final List<String> dayLabels;
-  final List<double> cumulativeUsed;
-  final double totalEstimate;
-
-  static const double _leftPad = 32;
-  static const double _rightPad = 10;
-  static const double _topPad = 10;
-  static const double _bottomPad = 18;
-
-  @override
-  void paint(Canvas canvas, Size size) {
-    final chartW = size.width - _leftPad - _rightPad;
-    final chartH = size.height - _topPad - _bottomPad;
-    if (chartW <= 0 || chartH <= 0) return;
-
-    final maxValue = math.max(totalEstimate, 1.0);
-    final n = dayLabels.length;
-    if (n == 0) return;
-
-    double x(int i) => _leftPad + (n == 1 ? 0.0 : chartW * i / (n - 1));
-    double y(double v) => _topPad + chartH * (1 - v / maxValue);
-
-    final gridPaint = Paint()
-      ..color = AppColors.border
-      ..strokeWidth = 1;
-
-    // Ejes.
-    canvas.drawLine(
-      Offset(_leftPad, _topPad),
-      Offset(_leftPad, _topPad + chartH),
-      gridPaint,
-    );
-    canvas.drawLine(
-      Offset(_leftPad, _topPad + chartH),
-      Offset(_leftPad + chartW, _topPad + chartH),
-      gridPaint,
-    );
-
-    // Líneas de referencia horizontales (0, media, máximo).
-    for (final v in [0.0, maxValue / 2, maxValue]) {
-      final yy = y(v);
-      canvas.drawLine(
-        Offset(_leftPad, yy),
-        Offset(_leftPad + chartW, yy),
-        Paint()
-          ..color = AppColors.muted.withValues(alpha: 0.4)
-          ..strokeWidth = 1,
-      );
-      _paintText(
-        canvas,
-        '${v.round()}', // ignore: avoid_print
-        Offset(1, yy - 5),
-        size: 8,
-        color: AppColors.muted,
-      );
-    }
-
-    // Línea ideal: de totalEstimate a 0 en línea recta.
-    final idealPath = Path()
-      ..moveTo(x(0), y(totalEstimate))
-      ..lineTo(x(n - 1), y(0));
-    canvas.drawPath(
-      idealPath,
-      Paint()
-        ..color = AppColors.muted
-        ..strokeWidth = 2
-        ..style = PaintingStyle.stroke,
-    );
-
-    // Línea real: resta acumulada por día.
-    final realPath = Path()..moveTo(x(0), y(totalEstimate));
-    for (var i = 0; i < n; i++) {
-      final remaining =
-          (totalEstimate - (i < cumulativeUsed.length ? cumulativeUsed[i] : 0))
-              .clamp(0.0, maxValue);
-      realPath.lineTo(x(i), y(remaining));
-    }
-    canvas.drawPath(
-      realPath,
-      Paint()
-        ..color = AppColors.accentBlue
-        ..strokeWidth = 3
-        ..style = PaintingStyle.stroke
-        ..strokeCap = StrokeCap.round,
-    );
-
-    // Puntos reales + etiquetas de días.
-    for (var i = 0; i < n; i++) {
-      final remaining =
-          (totalEstimate - (i < cumulativeUsed.length ? cumulativeUsed[i] : 0))
-              .clamp(0.0, maxValue);
-      final px = x(i);
-      final py = y(remaining);
-      canvas.drawCircle(
-        Offset(px, py),
-        3.5,
-        Paint()..color = AppColors.accentBlue,
-      );
-      canvas.drawCircle(
-        Offset(px, py),
-        3.5,
-        Paint()
-          ..color = AppColors.border
-          ..strokeWidth = 1
-          ..style = PaintingStyle.stroke,
-      );
-      _paintText(
-        canvas,
-        dayLabels[i],
-        Offset(px - 12, _topPad + chartH + 4),
-        size: 8,
-        color: AppColors.text,
-      );
-    }
-  }
-
-  void _paintText(
-    Canvas canvas,
-    String text,
-    Offset offset, {
-    required double size,
-    required Color color,
-  }) {
-    final painter = TextPainter(
-      text: TextSpan(
-        text: text,
-        style: TextStyle(
-          fontSize: size,
-          fontWeight: FontWeight.w800,
-          color: color,
-        ),
-      ),
-      textDirection: TextDirection.ltr,
-    )..layout();
-    painter.paint(canvas, offset);
-  }
-
-  @override
-  bool shouldRepaint(covariant _BurndownPainter oldDelegate) {
-    return oldDelegate.totalEstimate != totalEstimate ||
-        oldDelegate.cumulativeUsed.length != cumulativeUsed.length ||
-        oldDelegate.dayLabels.length != dayLabels.length;
   }
 }
 
