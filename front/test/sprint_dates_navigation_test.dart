@@ -130,19 +130,29 @@ void main() {
       final controller = bar.controller!;
       controller.jumpTo(controller.position.maxScrollExtent);
       await t.pumpAndSettle();
-      final last =
-          '${end.day.toString().padLeft(2, '0')}/${end.month.toString().padLeft(2, '0')}';
+      const months = [
+        'ENE',
+        'FEB',
+        'MAR',
+        'ABR',
+        'MAY',
+        'JUN',
+        'JUL',
+        'AGO',
+        'SEP',
+        'OCT',
+        'NOV',
+        'DIC',
+      ];
+      String label(DateTime d) =>
+          '${d.day.toString().padLeft(2, '0')} ${months[d.month - 1]}';
+      final last = label(end);
       final lastFinder = find.text(last);
       expect(lastFinder, findsOneWidget);
       expect(t.getTopLeft(lastFinder).dx, lessThan(1200));
       expect(t.getTopLeft(lastFinder).dx, greaterThanOrEqualTo(0));
       final next = end.add(const Duration(days: 1));
-      expect(
-        find.text(
-          '${next.day.toString().padLeft(2, '0')}/${next.month.toString().padLeft(2, '0')}',
-        ),
-        findsNothing,
-      );
+      expect(find.text(label(next)), findsNothing);
       await mount(3);
       expect(find.text(last), findsOneWidget);
       await t.pumpWidget(const SizedBox());
@@ -191,14 +201,17 @@ void main() {
     expect(find.text('Aún no hay sprints configurados.'), findsOneWidget);
     expect(find.byKey(const ValueKey('manage-sprint-actions')), findsOneWidget);
     expect(find.byKey(const ValueKey('create-sprint-task')), findsOneWidget);
-    // Importar Excel también funciona sin sprints (crea «Sprint 1»).
+    // Importar/descargar Excel viven en el menú de 3 puntos.
+    await t.tap(find.byKey(const ValueKey('manage-sprint-actions')));
+    await t.pumpAndSettle();
     expect(find.byKey(const ValueKey('import-sprint-tasks')), findsOneWidget);
-    // La plantilla de ejemplo se puede descargar aunque no haya sprints.
     expect(
       find.byKey(const ValueKey('download-sprint-template')),
       findsOneWidget,
     );
-    expect(find.byType(NeobrutalistButton), findsNWidgets(4));
+    await t.tapAt(const Offset(600, 950));
+    await t.pumpAndSettle();
+    expect(find.byType(NeobrutalistButton), findsNWidgets(2));
     expect(find.byIcon(Icons.chevron_left_rounded), findsNothing);
     expect(find.byIcon(Icons.chevron_right_rounded), findsNothing);
     expect(t.takeException(), isNull);

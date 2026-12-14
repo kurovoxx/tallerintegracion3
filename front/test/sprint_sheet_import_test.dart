@@ -121,8 +121,11 @@ Future<void> _pump(
 }
 
 Future<void> _openImport(WidgetTester tester) async {
+  final menu = find.byKey(const ValueKey('manage-sprint-actions'));
+  await tester.ensureVisible(menu);
+  await tester.tap(menu);
+  await tester.pumpAndSettle();
   final button = find.byKey(const ValueKey('import-sprint-tasks'));
-  await tester.ensureVisible(button);
   await tester.tap(button);
   await tester.pumpAndSettle();
 }
@@ -308,8 +311,11 @@ void main() {
       },
     );
 
+    final menu = find.byKey(const ValueKey('manage-sprint-actions'));
+    await tester.ensureVisible(menu);
+    await tester.tap(menu);
+    await tester.pumpAndSettle();
     final button = find.byKey(const ValueKey('download-sprint-template'));
-    await tester.ensureVisible(button);
     await tester.tap(button);
     await tester.pumpAndSettle();
 
@@ -335,8 +341,11 @@ void main() {
       templateSaver: (_, _, _) async => null,
     );
 
+    final menu = find.byKey(const ValueKey('manage-sprint-actions'));
+    await tester.ensureVisible(menu);
+    await tester.tap(menu);
+    await tester.pumpAndSettle();
     final button = find.byKey(const ValueKey('download-sprint-template'));
-    await tester.ensureVisible(button);
     await tester.tap(button);
     await tester.pumpAndSettle();
 
