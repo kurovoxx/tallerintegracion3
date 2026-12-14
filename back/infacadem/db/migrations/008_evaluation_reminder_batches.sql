@@ -58,9 +58,20 @@ WHERE d.id = i.delivery_id AND d.status IN ('skipped', 'failed') AND i.active;
 -- omitida puede volver a planificarse.
 ALTER TABLE academic.evaluation_reminder_items
     DROP CONSTRAINT IF EXISTS evaluation_reminder_items_grade_date_key;
-CREATE UNIQUE INDEX IF NOT EXISTS ux_evaluation_reminder_items_active
-    ON academic.evaluation_reminder_items (grade_id, scheduled_date)
-    WHERE active;
+-- Reaplicable sobre una base que ya pasó la 009: allí la unicidad es por día
+-- de envío (ux_evaluation_reminder_items_active_day) y una misma evaluación sí
+-- puede repetirse en días distintos, así que este índice ya no se crea (la
+-- 009 lo retira de todos modos). Sin ese caso se crea igual que antes: las
+-- bases nuevas lo obtienen y luego la 009 lo reemplaza.
+DO $$
+BEGIN
+    IF to_regclass('academic.ux_evaluation_reminder_items_active_day') IS NULL THEN
+        CREATE UNIQUE INDEX IF NOT EXISTS ux_evaluation_reminder_items_active
+            ON academic.evaluation_reminder_items (grade_id, scheduled_date)
+            WHERE active;
+    END IF;
+END
+$$;
 
 -- 3. Una entrega vigente o enviada por usuario, día y corrida.
 CREATE UNIQUE INDEX IF NOT EXISTS ux_evaluation_reminder_deliveries_slot
