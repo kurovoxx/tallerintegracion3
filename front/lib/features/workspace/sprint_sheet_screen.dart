@@ -1,5 +1,6 @@
 import 'dart:math' as math;
 
+import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
@@ -1527,14 +1528,33 @@ class _SprintSheetScreenState extends State<SprintSheetScreen> {
       _usedColWidth +
       _remainingColWidth;
 
-  /// Ancho total: columnas fijas + un día por columna (mínimo 1200).
-  double get _tableWidth =>
-      math.max(1200, _fixedColsWidth + _dayColWidth * _days.length);
+  /// Ancho máximo de una columna de día al repartir espacio sobrante.
+  static const double _dayColMaxWidth = 190;
 
-  /// La columna de tareas absorbe el ancho sobrante del mínimo.
-  double get _taskColumnWidth =>
-      _taskColWidth +
-      (_tableWidth - (_fixedColsWidth + _dayColWidth * _days.length));
+  /// Anchos resueltos en cada build: la hoja llena la tarjeta cuando hay
+  /// pocos días y se desplaza en horizontal cuando hay muchos.
+  double _tableWidth = 1200;
+  double _taskColumnWidth = _taskColWidth;
+  double _dayColumnWidth = _dayColWidth;
+
+  void _layoutTable(double availableWidth) {
+    final days = _days.length;
+    // El contenedor dibuja un borde de 2 px por lado.
+    final innerWidth = math.max(0.0, availableWidth - 4);
+    final baseWidth = _fixedColsWidth + _dayColWidth * days;
+    _tableWidth = math.max(innerWidth, baseWidth);
+    var extra = math.max(0.0, _tableWidth - baseWidth);
+    var dayWidth = _dayColWidth;
+    if (days > 0 && extra > 0) {
+      // Reparte el sobrante entre los días sin deformarlos en exceso.
+      final perDay = math.min(extra / days, _dayColMaxWidth - _dayColWidth);
+      dayWidth += perDay;
+      extra -= perDay * days;
+    }
+    _dayColumnWidth = dayWidth;
+    // El resto (pocos días o ninguno) lo absorbe la columna de tareas.
+    _taskColumnWidth = _taskColWidth + extra;
+  }
 
   /// Acepta ISO (`2026-10-05`) o el formato corto de la tabla (`05/10/26`).
   static DateTime? _parseDayDate(String? raw) {
@@ -2153,58 +2173,76 @@ class _SprintSheetScreenState extends State<SprintSheetScreen> {
       final rows = _tasks.where((t) => t.member == member).toList();
       if (rows.isNotEmpty) grouped[member] = rows;
     }
-    return Container(
-      width: double.infinity,
-      decoration: BoxDecoration(
-        color: AppColors.surface,
-        border: Border.all(color: AppColors.outline, width: 2),
-        boxShadow: AppShadows.card,
-      ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          _buildCardHeader(),
-          if (_refreshingReal)
-            LinearProgressIndicator(
-              minHeight: 3,
-              color: AppColors.accentYellow,
-              backgroundColor: AppColors.surfaceLow,
-            ),
-          if (empty)
-            _buildEmptyTableBody()
-          else
-            Scrollbar(
-              key: const ValueKey('sprint-date-scrollbar'),
-              controller: _tableScroll,
-              thumbVisibility: true,
-              trackVisibility: true,
-              scrollbarOrientation: ScrollbarOrientation.bottom,
-              child: SingleChildScrollView(
-                controller: _tableScroll,
-                scrollDirection: Axis.horizontal,
-                padding: const EdgeInsets.only(bottom: 18),
-                child: SizedBox(
-                  width: _tableWidth,
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.stretch,
-                    children: [
-                      _buildTableHeaderRow(),
-                      for (var i = 0; i < grouped.length; i++) ...[
-                        _buildMemberRow(
-                          grouped.keys.elementAt(i),
-                          grouped.values.elementAt(i),
-                          i,
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        _layoutTable(constraints.maxWidth);
+        return Container(
+          width: double.infinity,
+          decoration: BoxDecoration(
+            color: AppColors.surface,
+            border: Border.all(color: AppColors.outline, width: 2),
+            boxShadow: AppShadows.card,
+          ),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              _buildCardHeader(),
+              if (_refreshingReal)
+                LinearProgressIndicator(
+                  minHeight: 3,
+                  color: AppColors.accentYellow,
+                  backgroundColor: AppColors.surfaceLow,
+                ),
+              if (empty)
+                _buildEmptyTableBody()
+              else
+                Scrollbar(
+                  key: const ValueKey('sprint-date-scrollbar'),
+                  controller: _tableScroll,
+                  thumbVisibility: true,
+                  trackVisibility: true,
+                  scrollbarOrientation: ScrollbarOrientation.bottom,
+                  child: ScrollConfiguration(
+                    // Permite arrastrar en horizontal con mouse/trackpad en toda
+                    // la hoja, no solo usando la barra inferior.
+                    behavior: ScrollConfiguration.of(context).copyWith(
+                      dragDevices: {
+                        PointerDeviceKind.touch,
+                        PointerDeviceKind.mouse,
+                        PointerDeviceKind.trackpad,
+                        PointerDeviceKind.stylus,
+                        PointerDeviceKind.invertedStylus,
+                      },
+                    ),
+                    child: SingleChildScrollView(
+                      controller: _tableScroll,
+                      scrollDirection: Axis.horizontal,
+                      padding: const EdgeInsets.only(bottom: 18),
+                      child: SizedBox(
+                        width: _tableWidth,
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.stretch,
+                          children: [
+                            _buildTableHeaderRow(),
+                            for (var i = 0; i < grouped.length; i++) ...[
+                              _buildMemberRow(
+                                grouped.keys.elementAt(i),
+                                grouped.values.elementAt(i),
+                                i,
+                              ),
+                              for (final task in grouped.values.elementAt(i))
+                                _buildTaskRow(task),
+                            ],
+                          ],
                         ),
-                        for (final task in grouped.values.elementAt(i))
-                          _buildTaskRow(task),
-                      ],
-                    ],
+                      ),
+                    ),
                   ),
                 ),
-              ),
-            ),
-        ],
-      ),
+            ],
+          ),
+        );
+      },
     );
   }
 
@@ -2431,7 +2469,7 @@ class _SprintSheetScreenState extends State<SprintSheetScreen> {
 
   Widget _buildDayHeaderCell(int index) {
     return Container(
-      width: _dayColWidth,
+      width: _dayColumnWidth,
       height: 46,
       alignment: Alignment.center,
       decoration: BoxDecoration(
@@ -2540,7 +2578,7 @@ class _SprintSheetScreenState extends State<SprintSheetScreen> {
           ),
           for (var i = 0; i < _days.length; i++)
             Container(
-              width: _dayColWidth,
+              width: _dayColumnWidth,
               decoration: BoxDecoration(
                 border: Border(
                   left: BorderSide(color: AppColors.outline, width: 1.5),
@@ -2641,7 +2679,7 @@ class _SprintSheetScreenState extends State<SprintSheetScreen> {
           _buildTaskCell(_remainingColWidth, _remainingText(task)),
           for (final day in _dayKeys)
             SizedBox(
-              width: _dayColWidth,
+              width: _dayColumnWidth,
               child: Container(
                 decoration: BoxDecoration(
                   border: Border(
