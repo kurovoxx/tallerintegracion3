@@ -1498,46 +1498,63 @@ class _SprintSheetScreenState extends State<SprintSheetScreen> {
   }
 
   Widget _buildHeader() {
-    // En modo real las acciones comparten fila con el selector de sprint.
-    if (_isRealGroup) {
-      final title = Text(
-        'HOJA DE SPRINT',
-        style: TextStyle(
-          fontSize: 18,
-          fontWeight: FontWeight.w900,
-          color: AppColors.text,
-          letterSpacing: -0.5,
-        ),
-      );
-      final permissionSwitch = GroupPermissionSwitch(
-        groupId: widget.groupId,
-        permission: GroupPermission.editKanban,
-        label: 'TODOS PUEDEN MODIFICAR',
-        service: widget._serviceOverride,
-      );
-      if (context.isCompact) {
-        return Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [title, const SizedBox(height: 8), permissionSwitch],
-        );
-      }
-      return Row(
-        children: [
-          Expanded(child: title),
-          // Solo admins: habilita a todos los miembros a modificar el sprint.
-          Flexible(child: permissionSwitch),
-        ],
-      );
-    }
     final title = Text(
       'HOJA DE SPRINT',
       style: TextStyle(
         fontSize: 18,
         fontWeight: FontWeight.w900,
-        color: AppColors.text,
+        color: AppColors.title,
         letterSpacing: -0.5,
       ),
     );
+    if (_isRealGroup) {
+      final permission = GroupPermissionSwitch(
+        groupId: widget.groupId,
+        permission: GroupPermission.editKanban,
+        label: 'TODOS PUEDEN EDITAR TAREAS',
+        service: widget._serviceOverride,
+      );
+      return LayoutBuilder(
+        builder: (context, constraints) {
+          final compact =
+              constraints.maxWidth <
+              AppDimens.breakpointCompact *
+                  MediaQuery.textScalerOf(context).scale(1);
+          final heading = Row(
+            children: [
+              Expanded(child: title),
+              if (!compact) ...[
+                Flexible(child: permission),
+                const SizedBox(width: AppDimens.spaceMd),
+              ],
+              if (compact)
+                NeobrutalistIconButton(
+                  icon: Icons.refresh_rounded,
+                  tooltip: 'Recargar',
+                  size: kMinInteractiveDimension,
+                  onPressed: _loadingReal ? null : _loadReal,
+                )
+              else
+                NeobrutalistButton(
+                  label: 'Recargar',
+                  icon: Icons.refresh_rounded,
+                  variant: NeobrutalistButtonVariant.secondary,
+                  onPressed: _loadingReal ? null : _loadReal,
+                ),
+            ],
+          );
+          if (!compact) return heading;
+          return Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              heading,
+              const SizedBox(height: AppDimens.spaceSm),
+              permission,
+            ],
+          );
+        },
+      );
+    }
     final addTask = NeobrutalistButton(
       label: 'AGREGAR TAREA',
       icon: Icons.add_rounded,
@@ -1560,7 +1577,12 @@ class _SprintSheetScreenState extends State<SprintSheetScreen> {
   }
 
   Widget _buildSprintSelector() {
-    if (_usingRealTable) return _buildRealSheetSelector();
+    if (_usingRealTable) {
+      return LayoutBuilder(
+        builder: (context, constraints) =>
+            _buildRealSheetSelector(constraints.maxWidth),
+      );
+    }
     final previous = NeobrutalistButton(
       label: '',
       icon: Icons.chevron_left_rounded,
@@ -1663,7 +1685,7 @@ class _SprintSheetScreenState extends State<SprintSheetScreen> {
   }
 
   /// Acciones visibles para todas las hojas, incluida la primera sin fechas.
-  Widget _buildRealSheetSelector() {
+  Widget _buildRealSheetSelector(double width) {
     final sheets = _realSheets;
     final emptyCard = Container(
       padding: const EdgeInsets.symmetric(vertical: 10, horizontal: 12),
@@ -1756,11 +1778,20 @@ class _SprintSheetScreenState extends State<SprintSheetScreen> {
               ),
             ),
           );
-    final createTask = NeobrutalistIconButton(
+    final available = width / MediaQuery.textScalerOf(context).scale(1);
+    final compact = available < AppDimens.breakpointCompact;
+    final shortLabels = available < 1180;
+    final grid = available < 990;
+    const padding = EdgeInsets.symmetric(
+      horizontal: AppDimens.spaceSm,
+      vertical: AppDimens.spaceMd,
+    );
+    final createTask = NeobrutalistButton(
       key: const ValueKey('create-sprint-task'),
       icon: Icons.add_rounded,
-      tooltip: _creatingReal ? 'Creando tarea...' : 'Nueva tarea',
-      size: 44,
+      label: _creatingReal ? 'Creando...' : 'Nueva tarea',
+      padding: padding,
+      expand: grid,
       variant: NeobrutalistButtonVariant.accent,
       onPressed: _creatingReal || _importingReal
           ? null
@@ -1768,8 +1799,15 @@ class _SprintSheetScreenState extends State<SprintSheetScreen> {
     );
     final importTasks = NeobrutalistButton(
       key: const ValueKey('import-sprint-tasks'),
-      label: _importingReal ? 'Importando...' : 'Importar Excel',
+      label: _importingReal
+          ? 'Importando...'
+          : compact
+          ? 'Importar'
+          : 'Importar Excel',
+      semanticLabel: 'Importar Excel',
       icon: Icons.upload_file_rounded,
+      padding: padding,
+      expand: grid,
       variant: NeobrutalistButtonVariant.secondary,
       onPressed: _importingReal || _creatingReal || _loadingReal
           ? null
@@ -1777,16 +1815,13 @@ class _SprintSheetScreenState extends State<SprintSheetScreen> {
     );
     final downloadTemplate = NeobrutalistButton(
       key: const ValueKey('download-sprint-template'),
-      label: 'Descargar excel ejemplo',
+      label: shortLabels ? 'Plantilla' : 'Descargar plantilla',
+      semanticLabel: 'Descargar plantilla Excel',
       icon: Icons.download_rounded,
+      padding: padding,
+      expand: grid,
       variant: NeobrutalistButtonVariant.secondary,
       onPressed: _downloadingTemplate ? null : _downloadTemplate,
-    );
-    final reload = NeobrutalistButton(
-      label: 'Recargar',
-      icon: Icons.refresh_rounded,
-      variant: NeobrutalistButtonVariant.secondary,
-      onPressed: _loadingReal ? null : _loadReal,
     );
     final manageSprint = PopupMenuButton<_SprintSheetAction>(
       key: const ValueKey('manage-sprint-actions'),
@@ -1845,10 +1880,7 @@ class _SprintSheetScreenState extends State<SprintSheetScreen> {
             ? SystemMouseCursors.forbidden
             : SystemMouseCursors.click,
         child: Container(
-          padding: const EdgeInsets.symmetric(
-            horizontal: AppDimens.spaceLg,
-            vertical: AppDimens.spaceMd,
-          ),
+          padding: padding,
           decoration: BoxDecoration(
             color: AppColors.primary,
             border: Border.all(
@@ -1860,6 +1892,7 @@ class _SprintSheetScreenState extends State<SprintSheetScreen> {
           ),
           child: Row(
             mainAxisSize: MainAxisSize.min,
+            mainAxisAlignment: MainAxisAlignment.center,
             children: [
               Icon(
                 Icons.settings_outlined,
@@ -1867,13 +1900,15 @@ class _SprintSheetScreenState extends State<SprintSheetScreen> {
                 color: AppColors.onPrimary,
               ),
               const SizedBox(width: AppDimens.spaceSm),
-              Text(
-                'GESTIONAR SPRINT',
-                style: TextStyle(
-                  fontSize: 13,
-                  fontWeight: FontWeight.w900,
-                  letterSpacing: 0.5,
-                  color: AppColors.onPrimary,
+              Flexible(
+                child: Text(
+                  'GESTIONAR',
+                  style: TextStyle(
+                    fontSize: 13,
+                    fontWeight: FontWeight.w900,
+                    letterSpacing: 0.5,
+                    color: AppColors.onPrimary,
+                  ),
                 ),
               ),
               const SizedBox(width: AppDimens.spaceSm),
@@ -1887,34 +1922,41 @@ class _SprintSheetScreenState extends State<SprintSheetScreen> {
         ),
       ),
     );
-    final actions = <Widget>[
+    final chart = NeobrutalistButton(
+      label: shortLabels ? 'Burndown' : 'Ver gráfico burndown',
+      icon: Icons.show_chart_rounded,
+      padding: padding,
+      expand: grid,
+      variant: NeobrutalistButtonVariant.secondary,
+      onPressed: _showBurndownDialog,
+    );
+
+    // En tablet, la primera fila reúne el sprint y su gráfico.
+    // En móvil, cada fila reúne dos acciones relacionadas.
+    final columns = available < 316
+        ? 1
+        : compact
+        ? 2
+        : 3;
+    const gap = AppDimens.spaceMd;
+    final cellWidth = (width - (columns - 1) * gap) / columns;
+    final actions = [
+      SizedBox(width: grid ? null : 196, child: currentCard),
+      manageSprint,
+      if (grid && !compact) chart,
       createTask,
+      if (!grid || compact) chart,
       importTasks,
       downloadTemplate,
-      reload,
-      manageSprint,
-      NeobrutalistButton(
-        label: 'VER GRÁFICO BURNDOWN',
-        icon: Icons.show_chart_rounded,
-        variant: NeobrutalistButtonVariant.accent,
-        onPressed: _showBurndownDialog,
-      ),
     ];
-
-    if (context.isCompact) {
-      return Wrap(
-        spacing: AppDimens.spaceSm,
-        runSpacing: AppDimens.spaceSm,
-        crossAxisAlignment: WrapCrossAlignment.center,
-        children: [currentCard, ...actions],
-      );
-    }
-
     return Wrap(
-      spacing: AppDimens.spaceSm,
-      runSpacing: AppDimens.spaceSm,
+      spacing: gap,
+      runSpacing: gap,
       crossAxisAlignment: WrapCrossAlignment.center,
-      children: [if (sheets.isEmpty) emptyCard else currentCard, ...actions],
+      children: [
+        for (final action in actions)
+          SizedBox(width: grid ? cellWidth : null, child: action),
+      ],
     );
   }
 

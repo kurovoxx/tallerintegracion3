@@ -198,7 +198,10 @@ void main() {
       find.byKey(const ValueKey('download-sprint-template')),
       findsOneWidget,
     );
-    expect(find.byType(NeobrutalistButton), findsNWidgets(4));
+    expect(find.text('NUEVA TAREA'), findsOneWidget);
+    expect(find.text('RECARGAR'), findsOneWidget);
+    expect(find.text('BURNDOWN'), findsOneWidget);
+    expect(find.byType(NeobrutalistButton), findsNWidgets(5));
     expect(find.byIcon(Icons.chevron_left_rounded), findsNothing);
     expect(find.byIcon(Icons.chevron_right_rounded), findsNothing);
     expect(t.takeException(), isNull);
