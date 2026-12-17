@@ -19,6 +19,13 @@ class SocialService {
 
   final http.Client _client;
 
+  // Deduplicación de peticiones en vuelo: el shell y la pantalla de Inicio
+  // piden el overview y las invitaciones al arrancar. Compartimos la misma
+  // petición mientras esté pendiente para no duplicar carga; al terminar se
+  // limpia y la siguiente llamada vuelve a consultar al backend.
+  Future<Overview>? _overviewInFlight;
+  Future<List<GroupInvitation>>? _invitationsInFlight;
+
   /// Versión global de grupos: se incrementa tras create/join/leave para que
   /// GroupsScreen y el sidebar (MainShell) se refresquen sin botón manual.
   static final ValueNotifier<int> groupsChanged = ValueNotifier<int>(0);
@@ -83,7 +90,18 @@ class SocialService {
   }
 
   // GET /me/overview — vista principal global + sidebar.
-  Future<Overview> getOverview() async {
+  Future<Overview> getOverview() {
+    final inFlight = _overviewInFlight;
+    if (inFlight != null) return inFlight;
+    late final Future<Overview> future;
+    future = _fetchOverview().whenComplete(() {
+      if (identical(_overviewInFlight, future)) _overviewInFlight = null;
+    });
+    _overviewInFlight = future;
+    return future;
+  }
+
+  Future<Overview> _fetchOverview() async {
     final res = await AuthedHttp.run(
       () => _client
           .get(Uri.parse('$baseUrl/me/overview'), headers: _headers())
@@ -1177,7 +1195,18 @@ class SocialService {
   }
 
   // GET /group-invitations/pending -> 200 {data: [GroupInvitation, ...]}.
-  Future<List<GroupInvitation>> listPendingInvitations() async {
+  Future<List<GroupInvitation>> listPendingInvitations() {
+    final inFlight = _invitationsInFlight;
+    if (inFlight != null) return inFlight;
+    late final Future<List<GroupInvitation>> future;
+    future = _fetchPendingInvitations().whenComplete(() {
+      if (identical(_invitationsInFlight, future)) _invitationsInFlight = null;
+    });
+    _invitationsInFlight = future;
+    return future;
+  }
+
+  Future<List<GroupInvitation>> _fetchPendingInvitations() async {
     final res = await AuthedHttp.run(
       () => _client
           .get(

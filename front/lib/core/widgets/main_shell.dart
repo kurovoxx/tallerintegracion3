@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 
 import '../../features/academic/followed_screen.dart';
+import '../../features/academic/academic_api.dart';
 import '../../features/admin/admin_api.dart';
 import '../../features/admin/admin_panel_screen.dart';
 import '../../features/academic/grade_calculator_screen.dart';
@@ -12,8 +13,10 @@ import '../../features/academic/curriculum_screen.dart';
 import '../../features/academic/profile_screen.dart';
 import '../../features/academic/schedule_screen.dart';
 import '../../features/groups/groups_screen.dart';
+import '../../features/home/home_screen.dart';
 import '../../features/notifications/notification_inbox.dart';
 import '../../features/notes/all_notes_screen.dart';
+import '../../features/notes/notes_api.dart';
 import '../models/social_models.dart';
 import '../models/profile_models.dart';
 import '../services/profile_service.dart';
@@ -36,31 +39,40 @@ import '../../features/academic/public_profile_screen.dart';
 class MainShell extends StatefulWidget {
   const MainShell({
     super.key,
-    this.initialIndex = 5,
+    this.initialIndex = 0,
     this.userData,
     SocialService? service,
     ProfileService? profileService,
     AdminApi? adminApi,
+    AcademicApi? academicApi,
+    NotesApi? notesApi,
   }) : _serviceOverride = service,
        _profileOverride = profileService,
-       _adminOverride = adminApi;
+       _adminOverride = adminApi,
+       _academicOverride = academicApi,
+       _notesOverride = notesApi;
 
   final int initialIndex;
   final Map<String, dynamic>? userData;
   final SocialService? _serviceOverride;
   final ProfileService? _profileOverride;
   final AdminApi? _adminOverride;
+  final AcademicApi? _academicOverride;
+  final NotesApi? _notesOverride;
 
   @override
   State<MainShell> createState() => _MainShellState();
 }
 
 class _MainShellState extends State<MainShell> {
-  static const int _notesIndex = 5;
-  static const int _groupsIndex = 6;
-  static const int _profileIndex = 7;
-  static const int _followedIndex = 8;
-  static const int _adminIndex = 9;
+  static const int _coursesIndex = 2;
+  static const int _scheduleIndex = 3;
+  static const int _calculatorIndex = 5;
+  static const int _notesIndex = 6;
+  static const int _groupsIndex = 7;
+  static const int _profileIndex = 8;
+  static const int _followedIndex = 9;
+  static const int _adminIndex = 10;
 
   /// true solo cuando se llega al perfil desde la sugerencia de Drive.
   bool _profileScrollToDrive = false;
@@ -132,8 +144,12 @@ class _MainShellState extends State<MainShell> {
     if (_loadingUnread) return;
     _loadingUnread = true;
     try {
-      final items = await _social.myNotifications();
-      final invitations = await _social.listPendingInvitations();
+      // En paralelo: además de bajar latencia, comparte la petición de
+      // invitaciones con la pantalla de Inicio si coincide al arrancar.
+      final (items, invitations) = await (
+        _social.myNotifications(),
+        _social.listPendingInvitations(),
+      ).wait;
       if (!mounted) return;
       final unread = items.where((n) => !n.read).length + invitations.length;
       if (unread != _unreadNotifications) {
@@ -206,8 +222,20 @@ class _MainShellState extends State<MainShell> {
     }
   }
 
-  // Pantallas del shell global: 5 académicas + 3 de espacio general.
+  // Pantallas del shell global: inicio + 5 académicas + 4 de espacio general.
   List<Widget> get _pages => <Widget>[
+    HomeScreen(
+      userData: widget.userData,
+      onOpenCourses: () => _onSelectPage(_coursesIndex),
+      onOpenGroups: () => _onSelectPage(_groupsIndex),
+      onOpenNotes: () => _onSelectPage(_notesIndex),
+      onOpenSchedule: () => _onSelectPage(_scheduleIndex),
+      onOpenCalculator: () => _onSelectPage(_calculatorIndex),
+      onCreateNote: _openNewNoteFromHome,
+      academicApi: widget._academicOverride,
+      notesApi: widget._notesOverride,
+      socialService: _social,
+    ),
     const CurriculumScreen(),
     const CoursesScreen(),
     const ScheduleScreen(),
@@ -237,6 +265,12 @@ class _MainShellState extends State<MainShell> {
   }
 
   List<_NavItem> get _navItems => <_NavItem>[
+    _NavItem(
+      icon: Icons.home_rounded,
+      label: 'Inicio',
+      short: 'Inicio',
+      section: 'PRINCIPAL',
+    ),
     _NavItem(
       icon: Icons.account_tree_rounded,
       label: 'Malla Curricular',
@@ -311,6 +345,15 @@ class _MainShellState extends State<MainShell> {
   /// de creación a la pantalla de Notas mediante su GlobalKey.
   void _openNoteDialog() {
     _notesKey.currentState?.openCreateDialog();
+  }
+
+  /// «Nuevo apunte» desde Inicio: cambia a Apuntes y abre el diálogo de alta
+  /// en el siguiente frame, cuando la pantalla ya está montada.
+  void _openNewNoteFromHome() {
+    _onSelectPage(_notesIndex);
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) _notesKey.currentState?.openCreateDialog();
+    });
   }
 
   @override
