@@ -6,6 +6,7 @@ import '../../core/models/social_models.dart';
 import '../../core/services/github_service.dart';
 import '../../core/theme/app_theme.dart';
 import '../../core/widgets/neobrutalism.dart';
+import 'group_refresh.dart';
 
 /// Abre una URL externa; inyectable para pruebas.
 typedef GitHubUrlOpener = Future<bool> Function(Uri uri);
@@ -41,7 +42,13 @@ class GroupGitHubTab extends StatefulWidget {
   State<GroupGitHubTab> createState() => _GroupGitHubTabState();
 }
 
-class _GroupGitHubTabState extends State<GroupGitHubTab> {
+class _GroupGitHubTabState extends State<GroupGitHubTab>
+    with GroupRefresh<GroupGitHubTab> {
+  @override
+  Future<void> refreshGroup() async {
+    if (!_loading && !_busy && !_loadingSection) await _load();
+  }
+
   late final GitHubService _service = widget.service ?? GitHubService();
   GitHubUrlOpener get _open => widget.openUrl ?? _defaultOpener;
 

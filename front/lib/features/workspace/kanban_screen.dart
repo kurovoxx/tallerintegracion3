@@ -13,6 +13,7 @@ import '../../core/theme/app_theme.dart';
 import '../../core/widgets/app_error_dialog.dart';
 import '../../core/widgets/neobrutalism.dart';
 import '../groups/group_permission_switch.dart';
+import '../groups/group_refresh.dart';
 
 const List<String> _kAssignees = ['Tú', 'Sofía', 'Matías', 'Ana'];
 
@@ -118,7 +119,13 @@ class KanbanScreen extends StatefulWidget {
   State<KanbanScreen> createState() => _KanbanScreenState();
 }
 
-class _KanbanScreenState extends State<KanbanScreen> {
+class _KanbanScreenState extends State<KanbanScreen>
+    with GroupRefresh<KanbanScreen> {
+  @override
+  Future<void> refreshGroup() async {
+    if (!_loadingReal) await _loadReal();
+  }
+
   late final SocialService _social;
   bool _loadingReal = false;
   String? _realError;
@@ -1019,7 +1026,7 @@ class _KanbanScreenState extends State<KanbanScreen> {
             ],
           ),
         ),
-        if (_isRealGroup) ...[
+        if (_isRealGroup && !hasGroupToolbar) ...[
           const SizedBox(width: AppDimens.spaceMd),
           // Solo admins: habilita a todos los miembros a modificar el kanban.
           Flexible(

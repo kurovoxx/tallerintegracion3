@@ -15,6 +15,7 @@ import '../../core/theme/app_theme.dart';
 import '../../core/widgets/app_error_dialog.dart';
 import '../../core/widgets/neobrutalism.dart';
 import '../groups/group_permission_switch.dart';
+import '../groups/group_refresh.dart';
 
 class ScheduleMeetingScreen extends StatefulWidget {
   const ScheduleMeetingScreen({super.key, this.groupId, SocialService? service})
@@ -27,7 +28,16 @@ class ScheduleMeetingScreen extends StatefulWidget {
   State<ScheduleMeetingScreen> createState() => _ScheduleMeetingScreenState();
 }
 
-class _ScheduleMeetingScreenState extends State<ScheduleMeetingScreen> {
+class _ScheduleMeetingScreenState extends State<ScheduleMeetingScreen>
+    with GroupRefresh<ScheduleMeetingScreen> {
+  @override
+  Future<void> refreshGroup() async {
+    await Future.wait([
+      if (!_loadingUpcoming) _loadUpcoming(),
+      if (!_loadingMembers) _loadMembers(),
+    ]);
+  }
+
   final _formKey = GlobalKey<FormState>();
   final _titleCtrl = TextEditingController();
   final _descCtrl = TextEditingController();
@@ -93,7 +103,10 @@ class _ScheduleMeetingScreenState extends State<ScheduleMeetingScreen> {
   }
 
   Future<void> _loadMembers() async {
-    setState(() => _loadingMembers = true);
+    setState(() {
+      _membersError = null;
+      _loadingMembers = true;
+    });
     try {
       final members = await _social.listMembers(widget.groupId!.trim());
       if (!mounted) return;
@@ -725,7 +738,7 @@ class _ScheduleMeetingScreenState extends State<ScheduleMeetingScreen> {
       ],
     );
     final groupId = widget.groupId?.trim() ?? '';
-    if (groupId.isEmpty) return titles;
+    if (hasGroupToolbar || groupId.isEmpty) return titles;
     return Row(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [

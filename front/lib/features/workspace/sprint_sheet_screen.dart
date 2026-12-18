@@ -17,6 +17,7 @@ import 'sprint_editor_dialog.dart';
 import 'sprint_excel_import.dart';
 import 'sprint_import_dialog.dart';
 import 'sprint_template.dart';
+import '../groups/group_refresh.dart';
 
 // ---------------------------------------------------------------------------
 // Modelo de datos (tipeado + store estático en memoria para aguantar el hot
@@ -137,7 +138,15 @@ class SprintSheetScreen extends StatefulWidget {
   State<SprintSheetScreen> createState() => _SprintSheetScreenState();
 }
 
-class _SprintSheetScreenState extends State<SprintSheetScreen> {
+class _SprintSheetScreenState extends State<SprintSheetScreen>
+    with GroupRefresh<SprintSheetScreen> {
+  @override
+  Future<void> refreshGroup() async {
+    if (!_loadingReal && !_importingReal && !_creatingReal) {
+      await _loadReal(silent: true);
+    }
+  }
+
   late final SocialService _social;
   bool _loadingReal = false;
 
@@ -1427,11 +1436,19 @@ class _SprintSheetScreenState extends State<SprintSheetScreen> {
               // Con grupo: tabla rica con datos reales. Sin grupo: la misma
               // tabla como vista previa local de ejemplo, rotulada.
               if (showPanel) const SizedBox(height: 12),
-              _buildHeader(),
-              const SizedBox(height: 14),
+              if (!hasGroupToolbar) ...[
+                _buildHeader(),
+                const SizedBox(height: 14),
+              ],
               _buildControls(),
               const SizedBox(height: 12),
+              _buildMetricsBar(),
+              // Leyenda de estados solo en vista previa: en grupo real el
+              // estado ya se ve y edita por fila (no es filtro ni botón).
               if (!_isRealGroup) ...[
+                const SizedBox(height: 12),
+                _buildLegendBar(),
+                const SizedBox(height: 8),
                 Text(
                   'Vista previa local: datos de ejemplo.',
                   style: TextStyle(
@@ -1440,8 +1457,8 @@ class _SprintSheetScreenState extends State<SprintSheetScreen> {
                     color: AppColors.mutedStrong,
                   ),
                 ),
-                const SizedBox(height: 8),
               ],
+              const SizedBox(height: 8),
               _buildSprintTable(),
             ],
           ],
@@ -2042,6 +2059,49 @@ class _SprintSheetScreenState extends State<SprintSheetScreen> {
               color: AppColors.text,
               letterSpacing: 0.3,
             ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  double get totalExceeded => _sprint.totalExceeded;
+
+  Widget _buildMetricsBar() {
+    // HORAS ASIGNADAS/ESTIMADAS + USADAS + RESTANTES. Si used > estimated se
+    // muestra "0h restantes" + "Xh excedidas" (solo presentación).
+    return Container(
+      padding: const EdgeInsets.all(12),
+      decoration: BoxDecoration(
+        color: AppColors.surface,
+        border: Border.all(color: AppColors.outline, width: 2),
+        boxShadow: AppShadows.card,
+      ),
+      child: Wrap(
+        spacing: 10,
+        runSpacing: 10,
+        children: [
+          SprintMetricTile(
+            label: 'CONFIGURACIÓN',
+            value: '${_sprint.name} • ${_days.length} días',
+            bg: AppColors.accentYellow,
+          ),
+          SprintMetricTile(
+            label: 'HORAS ASIGNADAS',
+            value: '${totalEst.toStringAsFixed(1)}h',
+            bg: AppColors.surfaceLow,
+          ),
+          SprintMetricTile(
+            label: 'HORAS USADAS',
+            value: '${totalUsed.toStringAsFixed(1)}h',
+            bg: AppColors.infoTint,
+          ),
+          SprintMetricTile(
+            label: 'HORAS RESTANTES',
+            value: totalExceeded > 0
+                ? '0.0h restantes · ${totalExceeded.toStringAsFixed(1)}h excedidas'
+                : '${totalRemaining.toStringAsFixed(1)}h restantes',
+            bg: AppColors.subjectPeach,
           ),
         ],
       ),

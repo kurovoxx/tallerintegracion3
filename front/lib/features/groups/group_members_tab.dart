@@ -10,6 +10,7 @@ import '../../core/widgets/app_error_dialog.dart';
 import '../../core/widgets/neobrutalism.dart';
 import '../../core/widgets/user_avatar.dart';
 import 'cleanup_shared_notes_checkbox.dart';
+import 'group_refresh.dart';
 
 /// Pestaña "MIEMBROS" del grupo: lista integrantes con su rol, permite ver su
 /// información y, si el usuario actual es admin, gestionar roles (hacer/quitar
@@ -26,7 +27,13 @@ class GroupMembersTab extends StatefulWidget {
   State<GroupMembersTab> createState() => _GroupMembersTabState();
 }
 
-class _GroupMembersTabState extends State<GroupMembersTab> {
+class _GroupMembersTabState extends State<GroupMembersTab>
+    with GroupRefresh<GroupMembersTab> {
+  @override
+  Future<void> refreshGroup() async {
+    if (!_loading) await _load();
+  }
+
   late final SocialService _service;
   late final ProfileService _profileService;
 

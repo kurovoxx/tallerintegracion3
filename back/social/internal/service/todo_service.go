@@ -42,6 +42,7 @@ const defaultBoardName = "General"
 // *repository.TodoRepository es la implementación real (Postgres);
 // MemoryTasksStore, la de tests.
 type TodoRepo interface {
+	taskPermissionReader
 	GetGroupByID(ctx context.Context, id pgtype.UUID) (sqlc.SocialGroup, error)
 	IsMember(ctx context.Context, groupID, userID pgtype.UUID) (bool, error)
 	GetBoardByID(ctx context.Context, id pgtype.UUID) (sqlc.SocialTodoBoard, error)
@@ -248,7 +249,7 @@ func (s *TodoService) CreateTodo(ctx context.Context, groupID, userID, boardID, 
 	if err := s.requireGroup(ctx, gid); err != nil {
 		return TodoTaskView{}, err
 	}
-	if err := s.requireMembership(ctx, gid, uid); err != nil {
+	if err := requireTaskEditor(ctx, s.repo, gid, uid); err != nil {
 		return TodoTaskView{}, err
 	}
 	if err := s.requireAssigneeMember(ctx, gid, assignee); err != nil {
@@ -357,7 +358,7 @@ func (s *TodoService) UpdateTodo(ctx context.Context, groupID, userID, todoID st
 	if err := s.requireGroup(ctx, gid); err != nil {
 		return TodoTaskView{}, err
 	}
-	if err := s.requireMembership(ctx, gid, uid); err != nil {
+	if err := requireTaskEditor(ctx, s.repo, gid, uid); err != nil {
 		return TodoTaskView{}, err
 	}
 
@@ -451,7 +452,7 @@ func (s *TodoService) DeleteTodo(ctx context.Context, groupID, userID, todoID st
 	if err := s.requireGroup(ctx, gid); err != nil {
 		return TodoTaskView{}, err
 	}
-	if err := s.requireMembership(ctx, gid, uid); err != nil {
+	if err := requireTaskEditor(ctx, s.repo, gid, uid); err != nil {
 		return TodoTaskView{}, err
 	}
 

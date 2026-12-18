@@ -241,6 +241,7 @@ func TestClusterSmoke(t *testing.T) {
 			Hours  float64 `json:"hours"`
 		}
 		var todo struct{ Data item }
+		s.request(t, "PATCH", base+"/permissions", owner.token, map[string]bool{"can_edit_kanban": true}, 200, nil)
 		s.request(t, "POST", base+"/todo", member.token, map[string]string{"title": "Cluster temporal", "assigned_to": member.id, "status": "todo"}, 201, &todo)
 		if todo.Data.ID == "" {
 			t.Fatal("TODO sin id")

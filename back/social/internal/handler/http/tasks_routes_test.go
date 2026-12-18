@@ -10,6 +10,7 @@ import (
 	"github.com/gin-gonic/gin"
 	"github.com/google/uuid"
 	"github.com/kurovoxx/tallerintegracion3/back/social/internal/middleware"
+	"github.com/kurovoxx/tallerintegracion3/back/social/internal/model"
 	"github.com/kurovoxx/tallerintegracion3/back/social/internal/service"
 )
 
@@ -78,10 +79,21 @@ func TestTodoTaskIdRoutes_Contrato(t *testing.T) {
 	e.tStore.AddGroup(other, admin)
 	body := map[string]any{"title": "T1"}
 
-	// Crear como miembro.
+	// La membresía sola no permite escribir.
+	expect(t, e.do(http.MethodPost, "/groups/"+gid+"/todo", member, body), http.StatusForbidden)
+	e.tStore.SetPermissions(gid, member, model.MemberPermissions{CanEditKanban: true})
 	w := e.do(http.MethodPost, "/groups/"+gid+"/todo", member, body)
 	expect(t, w, http.StatusCreated)
 	tid := decode(t, w)["data"].(map[string]any)["id"].(string)
+
+	// Mover y cambiar el título requieren el mismo permiso. Revocarlo
+	// impide también eliminar tareas propias.
+	path := "/groups/" + gid + "/todo/" + tid
+	expect(t, e.do(http.MethodPatch, path, member, map[string]any{"status": "in_progress"}), http.StatusOK)
+	e.tStore.SetPermissions(gid, member, model.MemberPermissions{CanCreateMeetings: true})
+	expect(t, e.do(http.MethodPatch, path, member, map[string]any{"status": "done"}), http.StatusForbidden)
+	expect(t, e.do(http.MethodPatch, path, member, map[string]any{"title": "X"}), http.StatusForbidden)
+	expect(t, e.do(http.MethodDelete, path, member, nil), http.StatusForbidden)
 
 	// Extraño no puede ni crear.
 	w = e.do(http.MethodPost, "/groups/"+gid+"/todo", stranger, body)
@@ -102,7 +114,7 @@ func TestTodoTaskIdRoutes_Contrato(t *testing.T) {
 	expect(t, w, http.StatusOK)
 
 	// DELETE extraño sobre tarea existente => 403 (no 404: primero membresía).
-	w = e.do(http.MethodPost, "/groups/"+gid+"/todo", member, body)
+	w = e.do(http.MethodPost, "/groups/"+gid+"/todo", admin, body)
 	expect(t, w, http.StatusCreated)
 	tid2 := decode(t, w)["data"].(map[string]any)["id"].(string)
 	w = e.do(http.MethodDelete, "/groups/"+gid+"/todo/"+tid2, stranger, nil)
