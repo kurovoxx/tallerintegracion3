@@ -10,6 +10,7 @@ import (
 	"github.com/gin-gonic/gin"
 	"github.com/google/uuid"
 	"github.com/kurovoxx/tallerintegracion3/back/social/internal/middleware"
+	"github.com/kurovoxx/tallerintegracion3/back/social/internal/model"
 	"github.com/kurovoxx/tallerintegracion3/back/social/internal/service"
 )
 
@@ -93,6 +94,7 @@ func TestMartin_TodoCreateList_Unit(t *testing.T) {
 	e := newMartinEnv()
 	gid, _, member, stranger := martinIDs()
 	e.tStore.AddGroup(gid, uuid.NewString(), member)
+	e.tStore.SetPermissions(gid, member, model.MemberPermissions{CanEditKanban: true})
 
 	w := e.doMartin(http.MethodPost, "/groups/"+gid+"/todo", member, map[string]any{"title": "T1", "status": "in_progress"})
 	expect(t, w, http.StatusCreated)
@@ -125,6 +127,7 @@ func TestMartin_TodoPatchDelete_Unit(t *testing.T) {
 	e := newMartinEnv()
 	gid, admin, member, _ := martinIDs()
 	e.tStore.AddGroup(gid, admin, member)
+	e.tStore.SetPermissions(gid, member, model.MemberPermissions{CanEditKanban: true})
 	other := uuid.NewString()
 	e.tStore.AddGroup(other, admin)
 

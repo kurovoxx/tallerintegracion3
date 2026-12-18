@@ -16,6 +16,7 @@ import 'sprint_editor_dialog.dart';
 import 'sprint_excel_import.dart';
 import 'sprint_import_dialog.dart';
 import 'sprint_template.dart';
+import '../groups/group_refresh.dart';
 
 // ---------------------------------------------------------------------------
 // Modelo de datos (tipeado + store estático en memoria para aguantar el hot
@@ -136,7 +137,13 @@ class SprintSheetScreen extends StatefulWidget {
   State<SprintSheetScreen> createState() => _SprintSheetScreenState();
 }
 
-class _SprintSheetScreenState extends State<SprintSheetScreen> {
+class _SprintSheetScreenState extends State<SprintSheetScreen>
+    with GroupRefresh<SprintSheetScreen> {
+  @override
+  Future<void> refreshGroup() async {
+    if (!_loadingReal && !_importingReal && !_creatingReal) await _loadReal();
+  }
+
   late final SocialService _social;
   bool _loadingReal = false;
   String? _realError;
@@ -1407,8 +1414,10 @@ class _SprintSheetScreenState extends State<SprintSheetScreen> {
               // Con grupo: tabla rica con datos reales. Sin grupo: la misma
               // tabla como vista previa local de ejemplo, rotulada.
               if (showPanel) const SizedBox(height: 12),
-              _buildHeader(),
-              const SizedBox(height: 12),
+              if (!hasGroupToolbar) ...[
+                _buildHeader(),
+                const SizedBox(height: 12),
+              ],
               _buildSprintSelector(),
               const SizedBox(height: 16),
               _buildMetricsBar(),

@@ -186,7 +186,8 @@ func TestMartinE2E_TodoJourney(t *testing.T) {
 	gid, ownerTok, memberTok := e.setupGroup(owner, member)
 	strangerTok := e.mintToken(stranger)
 
-	m := e.mustStatus(http.MethodPost, "/groups/"+gid+"/todo", memberTok, map[string]any{"title": "E2E-T1"}, http.StatusCreated)
+	e.mustStatus(http.MethodPost, "/groups/"+gid+"/todo", memberTok, map[string]any{"title": "Sin permiso"}, http.StatusForbidden)
+	m := e.mustStatus(http.MethodPost, "/groups/"+gid+"/todo", ownerTok, map[string]any{"title": "E2E-T1"}, http.StatusCreated)
 	tid := e2eDataID(t, m)
 
 	m = e.mustStatus(http.MethodGet, "/groups/"+gid+"/todo", memberTok, nil, http.StatusOK)

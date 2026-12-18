@@ -12,6 +12,7 @@ import '../notes/latex_support.dart';
 import '../notes/note_interaction_bar.dart';
 import '../notes/note_markdown_body.dart';
 import '../notes/notes_api.dart' show NoteInteractions, NotesApi;
+import 'group_refresh.dart';
 
 /// Pestaña "NOTAS" de la vista de grupo: lista y abre las notas compartidas
 /// con el grupo, permite compartir una nota propia eligiendo modo
@@ -36,7 +37,13 @@ class GroupNotesTab extends StatefulWidget {
   State<GroupNotesTab> createState() => _GroupNotesTabState();
 }
 
-class _GroupNotesTabState extends State<GroupNotesTab> {
+class _GroupNotesTabState extends State<GroupNotesTab>
+    with GroupRefresh<GroupNotesTab> {
+  @override
+  Future<void> refreshGroup() async {
+    if (!_loading) await _load();
+  }
+
   late final NotesSharingService _service;
   late final NotesApi _notesApi;
 
@@ -300,11 +307,7 @@ class _GroupNotesTabState extends State<GroupNotesTab> {
           final compact = constraints.maxWidth < 420 || textScale > 1.3;
           return Row(
             children: [
-              Icon(
-                Icons.description_rounded,
-                size: 16,
-                color: AppColors.text,
-              ),
+              Icon(Icons.description_rounded, size: 16, color: AppColors.text),
               const SizedBox(width: AppDimens.spaceSm),
               const Expanded(
                 child: Text(
@@ -318,36 +321,37 @@ class _GroupNotesTabState extends State<GroupNotesTab> {
                   ),
                 ),
               ),
-              const SizedBox(width: AppDimens.spaceSm),
-              // Solo admins: habilita a todos los miembros a compartir notas.
-              Flexible(
-                child: GroupPermissionSwitch(
-                  groupId: _groupId,
-                  permission: GroupPermission.shareNotes,
-                  label: compact
-                      ? 'TODOS COMPARTEN'
-                      : 'TODOS PUEDEN COMPARTIR APUNTES',
-                ),
-              ),
-              const SizedBox(width: AppDimens.spaceSm),
-              if (compact)
-                NeobrutalistIconButton(
-                  icon: Icons.refresh_rounded,
-                  tooltip: 'Refrescar',
-                  size: 40,
-                  onPressed: _loading ? null : _load,
-                )
-              else
-                NeobrutalistButton(
-                  label: 'Refrescar',
-                  icon: Icons.refresh_rounded,
-                  variant: NeobrutalistButtonVariant.secondary,
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: AppDimens.spaceMd,
-                    vertical: AppDimens.spaceSm,
+              if (!hasGroupToolbar) ...[
+                const SizedBox(width: AppDimens.spaceSm),
+                Flexible(
+                  child: GroupPermissionSwitch(
+                    groupId: _groupId,
+                    permission: GroupPermission.shareNotes,
+                    label: compact
+                        ? 'TODOS COMPARTEN'
+                        : 'TODOS PUEDEN COMPARTIR APUNTES',
                   ),
-                  onPressed: _loading ? null : _load,
                 ),
+                const SizedBox(width: AppDimens.spaceSm),
+                if (compact)
+                  NeobrutalistIconButton(
+                    icon: Icons.refresh_rounded,
+                    tooltip: 'Refrescar',
+                    size: 40,
+                    onPressed: _loading ? null : _load,
+                  )
+                else
+                  NeobrutalistButton(
+                    label: 'Refrescar',
+                    icon: Icons.refresh_rounded,
+                    variant: NeobrutalistButtonVariant.secondary,
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: AppDimens.spaceMd,
+                      vertical: AppDimens.spaceSm,
+                    ),
+                    onPressed: _loading ? null : _load,
+                  ),
+              ],
             ],
           );
         },

@@ -10,6 +10,7 @@ import '../../core/services/session_manager.dart';
 import '../../core/services/social_service.dart';
 import '../../core/theme/app_theme.dart';
 import '../../core/widgets/app_error_dialog.dart';
+import '../groups/group_refresh.dart';
 
 // Chat grupal con Stream: token real de GET /groups/:id/stream-token,
 // conexión directa con el SDK y mensajes en vivo. Sin conversación
@@ -33,7 +34,19 @@ class GroupChatScreen extends StatefulWidget {
 
 enum _ChatPhase { loading, live, unavailable }
 
-class _GroupChatScreenState extends State<GroupChatScreen> {
+class _GroupChatScreenState extends State<GroupChatScreen>
+    with GroupRefresh<GroupChatScreen> {
+  @override
+  Future<void> refreshGroup() async {
+    if (_phase == _ChatPhase.loading || _sending) return;
+    final session = _session;
+    _session = null;
+    await _subscription?.cancel();
+    _subscription = null;
+    await session?.close();
+    if (mounted) await _connect();
+  }
+
   late final SocialService _social;
   late StreamChatConnector _connector;
   final TextEditingController _controller = TextEditingController();

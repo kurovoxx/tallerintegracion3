@@ -4,6 +4,7 @@ import '../../core/models/social_models.dart';
 import '../../core/services/social_service.dart';
 import '../../core/theme/app_theme.dart';
 import '../../core/widgets/app_error_dialog.dart';
+import '../../core/widgets/neobrutalism.dart';
 
 /// Qué permiso de grupo controla el switch.
 enum GroupPermission { shareNotes, createMeetings, editKanban }
@@ -20,13 +21,15 @@ class GroupPermissionSwitch extends StatefulWidget {
     required this.groupId,
     required this.permission,
     required this.label,
+    this.defaults,
     SocialService? service,
   }) : _serviceOverride = service;
 
   final String? groupId;
   final GroupPermission permission;
+  final GroupMemberDefaults? defaults;
 
-  /// Texto corto en mayúsculas, p. ej. "TODOS PUEDEN AGENDAR".
+  /// Texto corto, p. ej. "TODOS PUEDEN AGENDAR".
   final String label;
   final SocialService? _serviceOverride;
 
@@ -73,13 +76,23 @@ class _GroupPermissionSwitchState extends State<GroupPermissionSwitch> {
   Future<void> _load() async {
     if (_groupId.isEmpty) return;
     try {
-      final detail = await _service.getGroup(_groupId);
-      if (detail.role != 'admin') return;
-      final defaults = await _service.getGroupPermissions(_groupId);
+      if (widget.defaults == null) {
+        final detail = await _service.getGroup(_groupId);
+        if (!mounted) return;
+        if (detail.role != 'admin') {
+          setState(() => _isAdmin = false);
+          return;
+        }
+      }
+      final defaults =
+          widget.defaults ?? await _service.getGroupPermissions(_groupId);
       if (!mounted) return;
       final notifier = _shared.putIfAbsent(_key, () => ValueNotifier(false));
       notifier.value = _read(defaults);
-      notifier.addListener(_onShared);
+      if (_value != notifier) {
+        _value?.removeListener(_onShared);
+        notifier.addListener(_onShared);
+      }
       setState(() {
         _isAdmin = true;
         _value = notifier;
@@ -174,6 +187,112 @@ class _GroupPermissionSwitchState extends State<GroupPermissionSwitch> {
             ),
           ],
         ),
+      ),
+    );
+  }
+}
+
+/// Una consulta por apertura para los tres permisos del grupo.
+class GroupPermissionsMenu extends StatelessWidget {
+  const GroupPermissionsMenu({
+    super.key,
+    required this.groupId,
+    required this.service,
+  });
+  final String groupId;
+  final SocialService service;
+
+  @override
+  Widget build(BuildContext context) {
+    return MenuAnchor(
+      style: MenuStyle(
+        backgroundColor: WidgetStatePropertyAll(AppColors.surface),
+        elevation: const WidgetStatePropertyAll(0),
+        shape: WidgetStatePropertyAll(
+          RoundedRectangleBorder(
+            side: BorderSide(
+              color: AppColors.outline,
+              width: AppDimens.borderWidth,
+            ),
+          ),
+        ),
+        padding: const WidgetStatePropertyAll(
+          EdgeInsets.all(AppDimens.spaceMd),
+        ),
+      ),
+      builder: (context, controller, child) => NeobrutalistButton(
+        label: 'Permisos globales',
+        icon: Icons.admin_panel_settings_outlined,
+        trailing: Icon(
+          Icons.arrow_drop_down_rounded,
+          size: 18,
+          color: AppColors.onPrimary,
+        ),
+        padding: const EdgeInsets.symmetric(
+          horizontal: AppDimens.spaceSm,
+          vertical: AppDimens.spaceMd,
+        ),
+        onPressed: controller.isOpen
+            ? controller.close
+            : () => controller.open(),
+      ),
+      menuChildren: [_PermissionsPanel(groupId: groupId, service: service)],
+    );
+  }
+}
+
+class _PermissionsPanel extends StatefulWidget {
+  const _PermissionsPanel({required this.groupId, required this.service});
+  final String groupId;
+  final SocialService service;
+  @override
+  State<_PermissionsPanel> createState() => _PermissionsPanelState();
+}
+
+class _PermissionsPanelState extends State<_PermissionsPanel> {
+  late final _defaults = widget.service.getGroupPermissions(widget.groupId);
+
+  @override
+  Widget build(BuildContext context) {
+    return SizedBox(
+      width: 300,
+      child: FutureBuilder<GroupMemberDefaults>(
+        future: _defaults,
+        builder: (context, snapshot) {
+          if (snapshot.hasError) {
+            return const Text(
+              'No se pudieron cargar los permisos. Vuelve a abrir el menú.',
+            );
+          }
+          if (!snapshot.hasData) return const LinearProgressIndicator();
+          return Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              const Text(
+                'Todos los integrantes pueden',
+                style: TextStyle(fontWeight: FontWeight.w900),
+              ),
+              for (final (permission, label) in const [
+                (
+                  GroupPermission.editKanban,
+                  'Editar tareas de Sprint y Kanban',
+                ),
+                (GroupPermission.createMeetings, 'Agendar reuniones'),
+                (GroupPermission.shareNotes, 'Compartir apuntes'),
+              ]) ...[
+                const SizedBox(height: AppDimens.spaceMd),
+                GroupPermissionSwitch(
+                  groupId: widget.groupId,
+                  service: widget.service,
+                  permission: permission,
+                  label: label,
+                  defaults: snapshot.requireData,
+                ),
+              ],
+            ],
+          );
+        },
       ),
     );
   }

@@ -18,6 +18,8 @@ import '../workspace/sprint_sheet_screen.dart';
 import 'group_github_tab.dart';
 import 'group_members_tab.dart';
 import 'group_notes_tab.dart';
+import 'group_permission_switch.dart';
+import 'group_refresh.dart';
 
 class GroupDetailScreen extends StatefulWidget {
   final Map<String, dynamic> group;
@@ -37,6 +39,19 @@ class GroupDetailScreen extends StatefulWidget {
 class _GroupDetailScreenState extends State<GroupDetailScreen>
     with SingleTickerProviderStateMixin {
   late TabController _tabController;
+  final _refresh = GroupRefreshController();
+  bool _refreshing = false;
+
+  Future<void> _reloadGroup() async {
+    if (_refreshing || _loadingHeader) return;
+    setState(() => _refreshing = true);
+    try {
+      await Future.wait([_loadHeader(), _refresh.refresh()]);
+    } finally {
+      if (mounted) setState(() => _refreshing = false);
+    }
+  }
+
   int _currentIndex = 0;
 
   final List<String> _tabs = const [
@@ -87,6 +102,7 @@ class _GroupDetailScreenState extends State<GroupDetailScreen>
   void didUpdateWidget(GroupDetailScreen oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (oldWidget.group['id']?.toString() != widget.group['id']?.toString()) {
+      _detail = null;
       _memberCount = _countOf(widget.group);
       _maybeLoadHeader();
     }
@@ -122,7 +138,7 @@ class _GroupDetailScreenState extends State<GroupDetailScreen>
     });
     try {
       final d = await _service.getGroup(id);
-      if (!mounted) return;
+      if (!mounted || id != _realGroupId()) return;
       setState(() {
         _detail = d;
         _loadedForId = id;
@@ -132,13 +148,13 @@ class _GroupDetailScreenState extends State<GroupDetailScreen>
         _memberCount = d.memberCount;
       });
     } on SocialApiException catch (_) {
-      if (!mounted) return;
+      if (!mounted || id != _realGroupId()) return;
       setState(() {
         _headerError = 'No se pudo cargar el grupo.';
         _loadingHeader = false;
       });
     } catch (_) {
-      if (!mounted) return;
+      if (!mounted || id != _realGroupId()) return;
       setState(() {
         _headerError = 'No se pudo cargar el grupo.';
         _loadingHeader = false;
@@ -384,7 +400,7 @@ class _GroupDetailScreenState extends State<GroupDetailScreen>
     }
   }
 
-  bool get _isAdmin => _detail?.role == 'admin';
+  bool get _isAdmin => _headerError == null && _detail?.role == 'admin';
 
   bool get _hasGroup {
     final id = widget.group['id']?.toString().trim() ?? '';
@@ -433,7 +449,7 @@ class _GroupDetailScreenState extends State<GroupDetailScreen>
         ],
       );
     }
-    if (_loadingHeader) {
+    if (_loadingHeader && _detail == null) {
       return Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
@@ -550,9 +566,46 @@ class _GroupDetailScreenState extends State<GroupDetailScreen>
 
   @override
   Widget build(BuildContext context) {
-    final uct = AppThemeController.isUct;
     final groupId = _realGroupId();
+    final screen = _buildScreen(context, groupId);
+    if (groupId == null) return screen;
+    return GroupRefreshScope(
+      key: ValueKey(groupId),
+      controller: _refresh,
+      child: screen,
+    );
+  }
 
+  Widget _buildScreen(BuildContext context, String? groupId) {
+    final uct = AppThemeController.isUct;
+    final compact =
+        context.isCompact || MediaQuery.textScalerOf(context).scale(1) > 1.3;
+    final controls = Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        if (_isAdmin && groupId != null) ...[
+          Flexible(
+            child: GroupPermissionsMenu(groupId: groupId, service: _service),
+          ),
+          const SizedBox(width: AppDimens.spaceMd),
+        ],
+        if (compact)
+          NeobrutalistIconButton(
+            icon: Icons.refresh_rounded,
+            tooltip: 'Recargar grupo',
+            size: kMinInteractiveDimension,
+            onPressed: _refreshing || _loadingHeader ? null : _reloadGroup,
+          )
+        else
+          NeobrutalistButton(
+            label: _refreshing ? 'Recargando…' : 'Recargar',
+            icon: Icons.refresh_rounded,
+            variant: NeobrutalistButtonVariant.secondary,
+            onPressed: _refreshing || _loadingHeader ? null : _reloadGroup,
+          ),
+      ],
+    );
+    final secondRow = groupId != null && compact && _isAdmin;
     return Scaffold(
       backgroundColor: AppColors.bg,
       appBar: AppBar(
@@ -568,7 +621,29 @@ class _GroupDetailScreenState extends State<GroupDetailScreen>
           onPressed: () => Navigator.of(context).pop(),
         ),
         title: _buildHeaderTitle(groupId),
+        toolbarHeight: 64,
+        bottom: secondRow
+            ? PreferredSize(
+                preferredSize: const Size.fromHeight(64),
+                child: Padding(
+                  padding: const EdgeInsets.only(
+                    left: AppDimens.spaceMd,
+                    right: AppDimens.spaceMd,
+                    bottom: AppDimens.spaceSm,
+                  ),
+                  child: Align(
+                    alignment: Alignment.centerRight,
+                    child: controls,
+                  ),
+                ),
+              )
+            : null,
         actions: [
+          if (groupId != null && !secondRow)
+            Padding(
+              padding: const EdgeInsets.only(right: AppDimens.spaceMd),
+              child: controls,
+            ),
           if (_isAdmin)
             IconButton(
               icon: Icon(Icons.edit_rounded, color: AppColors.appBarFg),
@@ -689,7 +764,7 @@ class _GroupDetailScreenState extends State<GroupDetailScreen>
                 GroupNotesTab(groupId: groupId),
                 GroupDiscordTab(groupId: groupId, service: _service),
                 GroupGitHubTab(groupId: groupId),
-                GroupMembersTab(groupId: groupId),
+                GroupMembersTab(groupId: groupId, service: _service),
               ],
             ),
           ),
@@ -723,7 +798,13 @@ class GroupDiscordTab extends StatefulWidget {
   State<GroupDiscordTab> createState() => _GroupDiscordTabState();
 }
 
-class _GroupDiscordTabState extends State<GroupDiscordTab> {
+class _GroupDiscordTabState extends State<GroupDiscordTab>
+    with GroupRefresh<GroupDiscordTab> {
+  @override
+  Future<void> refreshGroup() async {
+    if (!_loadingRole && !_loadingConfig) await _loadRole();
+  }
+
   late final SocialService _social;
   bool _loadingRole = false;
   bool _isAdmin = false;
@@ -752,6 +833,8 @@ class _GroupDiscordTabState extends State<GroupDiscordTab> {
     if (!_hasGroup) return;
     if (!mounted) return;
     setState(() {
+      _isAdmin = false;
+      _config = null;
       _loadingRole = true;
       _loadingConfig = true;
     });

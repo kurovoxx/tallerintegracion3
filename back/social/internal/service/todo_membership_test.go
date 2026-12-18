@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	"github.com/google/uuid"
+	"github.com/kurovoxx/tallerintegracion3/back/social/internal/model"
 )
 
 func todoSeamSetup() (gid, admin, member, stranger string, store *MemoryTodoStore) {
@@ -55,7 +56,7 @@ func TestTodoAssignee_DebeSerMiembro(t *testing.T) {
 		t.Fatalf("reasignar a extraño debe dar ErrAssigneeNotMember, got %v", err)
 	}
 	// Sin asignado sigue válido.
-	if _, err := svc.CreateTodo(context.Background(), gid, member, "", "Libre", "", "", ""); err != nil {
+	if _, err := svc.CreateTodo(context.Background(), gid, admin, "", "Libre", "", "", ""); err != nil {
 		t.Fatalf("sin asignado no debe fallar: %v", err)
 	}
 }
@@ -77,5 +78,42 @@ func TestTodoCrossGroup_404(t *testing.T) {
 	}
 	if _, err := svc.DeleteTodo(context.Background(), other, admin, tid.String()); err != ErrTodoNotFound {
 		t.Fatalf("delete de otro grupo debe dar ErrTodoNotFound, got %v", err)
+	}
+}
+
+func TestTodoEffectivePermission(t *testing.T) {
+	ctx := context.Background()
+	gid, _, member, _, store := todoSeamSetup()
+	svc := NewTodoService(store)
+	for _, tc := range []struct {
+		name                         string
+		global, own, denied, allowed bool
+	}{
+		{"sin permiso", false, false, false, false},
+		{"global activo", true, false, false, true},
+		{"revocación individual", true, false, true, false},
+		{"global apagado con permiso individual", false, true, false, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			store.SetPermissions(gid, member, model.EffectiveMemberPermissions(model.RoleMember,
+				model.MemberPermissions{CanEditKanban: tc.own}, model.MemberPermissions{CanEditKanban: tc.global},
+				model.MemberPermissionDenials{DenyEditKanban: tc.denied}))
+			if _, err := svc.ListTodos(ctx, gid, member, "", ""); err != nil {
+				t.Fatalf("lectura: %v", err)
+			}
+			task, err := svc.CreateTodo(ctx, gid, member, "", "T", "", "", "")
+			if !tc.allowed {
+				if err != ErrForbidden {
+					t.Fatalf("crear: se esperaba ErrForbidden, got %v", err)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, err := svc.DeleteTodo(ctx, gid, member, uuidStr(task.Task.ID)); err != nil {
+				t.Fatalf("eliminar: %v", err)
+			}
+		})
 	}
 }

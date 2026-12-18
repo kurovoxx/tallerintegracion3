@@ -84,7 +84,7 @@ func (h *TodoHandler) CreateTodo(c *gin.Context) {
 		case errors.Is(err, service.ErrBoardNotFound):
 			fail(c, "CreateTodo", http.StatusNotFound, "board_not_found", "board not found in group")
 		case errors.Is(err, service.ErrForbidden):
-			fail(c, "CreateTodo", http.StatusForbidden, "forbidden", "you must be a member of the group")
+			fail(c, "CreateTodo", http.StatusForbidden, "forbidden", "you need permission to edit kanban tasks")
 		case errors.Is(err, service.ErrInvalidGroupID):
 			fail(c, "CreateTodo", http.StatusBadRequest, "invalid_group_id", err.Error())
 		case errors.Is(err, service.ErrInvalidBoardID):
@@ -222,7 +222,7 @@ func (h *TodoHandler) UpdateTodo(c *gin.Context) {
 		case errors.Is(err, service.ErrTodoNotFound):
 			fail(c, "UpdateTodo", http.StatusNotFound, "todo_not_found", "todo not found")
 		case errors.Is(err, service.ErrForbidden):
-			fail(c, "UpdateTodo", http.StatusForbidden, "forbidden", "you must be a member of the group")
+			fail(c, "UpdateTodo", http.StatusForbidden, "forbidden", "you need permission to edit kanban tasks")
 		case errors.Is(err, service.ErrInvalidGroupID):
 			fail(c, "UpdateTodo", http.StatusBadRequest, "invalid_group_id", err.Error())
 		case errors.Is(err, service.ErrInvalidTodoID):
@@ -285,7 +285,7 @@ func (h *TodoHandler) DeleteTodo(c *gin.Context) {
 		case errors.Is(err, service.ErrTodoNotFound):
 			fail(c, "DeleteTodo", http.StatusNotFound, "todo_not_found", "todo not found")
 		case errors.Is(err, service.ErrForbidden):
-			fail(c, "DeleteTodo", http.StatusForbidden, "forbidden", "you must be a member of the group")
+			fail(c, "DeleteTodo", http.StatusForbidden, "forbidden", "you need permission to edit kanban tasks")
 		case errors.Is(err, service.ErrInvalidGroupID):
 			fail(c, "DeleteTodo", http.StatusBadRequest, "invalid_group_id", err.Error())
 		case errors.Is(err, service.ErrInvalidTodoID):
