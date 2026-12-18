@@ -1,5 +1,6 @@
 import 'support/service_uri.dart';
 
+import 'dart:async';
 import 'dart:convert';
 
 import 'package:flutter_test/flutter_test.dart';
@@ -57,6 +58,104 @@ void main() {
     expect(ov.sidebarGroups.single.name, 'G1');
     expect(ov.groupsCount, 1);
     expect(ov.adminGroupsCount, 1);
+  });
+
+  test(
+    'getOverview y listPendingInvitations comparten la petición en vuelo',
+    () async {
+      SessionManager.saveSession('jwt-test', {'id': 'u'});
+      addTearDown(SessionManager.clear);
+      var overviewCalls = 0;
+      var invitationCalls = 0;
+      final gate = Completer<void>();
+      final service = SocialService(
+        client: MockClient((request) async {
+          final path = request.url.servicePath;
+          if (path == '/me/overview') {
+            overviewCalls++;
+            await gate.future;
+            return http.Response(
+              jsonEncode(<String, dynamic>{
+                'user_id': 'u',
+                'sidebar': {'groups': []},
+                'groups': [],
+                'stats': {'groups_count': 0, 'admin_groups_count': 0},
+              }),
+              200,
+              headers: {'content-type': 'application/json'},
+            );
+          }
+          if (path == '/group-invitations/pending') {
+            invitationCalls++;
+            await gate.future;
+            return http.Response(
+              jsonEncode({'data': []}),
+              200,
+              headers: {'content-type': 'application/json'},
+            );
+          }
+          return http.Response('{}', 404);
+        }),
+      );
+      addTearDown(service.dispose);
+
+      final firstOverview = service.getOverview();
+      final secondOverview = service.getOverview();
+      final firstInvitations = service.listPendingInvitations();
+      final secondInvitations = service.listPendingInvitations();
+      gate.complete();
+      final results = await Future.wait<Object>([
+        firstOverview,
+        secondOverview,
+        firstInvitations,
+        secondInvitations,
+      ]);
+      expect(results, hasLength(4));
+      expect(overviewCalls, 1);
+      expect(invitationCalls, 1);
+
+      // Terminada la petición, la siguiente vuelve a consultar al backend.
+      await service.getOverview();
+      await service.listPendingInvitations();
+      expect(overviewCalls, 2);
+      expect(invitationCalls, 2);
+    },
+  );
+
+  test('un fallo en vuelo no queda cacheado y permite reintentar', () async {
+    SessionManager.saveSession('jwt-test', {'id': 'u'});
+    addTearDown(SessionManager.clear);
+    var calls = 0;
+    final service = SocialService(
+      client: MockClient((request) async {
+        calls++;
+        if (calls == 1) {
+          await Future<void>.delayed(Duration.zero);
+          return http.Response('{"error":{"message":"boom"}}', 500);
+        }
+        return http.Response(
+          jsonEncode(<String, dynamic>{
+            'user_id': 'u',
+            'sidebar': {'groups': []},
+            'groups': [],
+            'stats': {'groups_count': 0, 'admin_groups_count': 0},
+          }),
+          200,
+          headers: {'content-type': 'application/json'},
+        );
+      }),
+    );
+    addTearDown(service.dispose);
+
+    final first = service.getOverview();
+    final shared = service.getOverview();
+    expect(first, same(shared));
+    await expectLater(first, throwsA(isA<SocialApiException>()));
+    await expectLater(shared, throwsA(isA<SocialApiException>()));
+
+    final retry = await service.getOverview();
+    expect(retry.userId, 'u');
+    expect(calls, 2);
   });
 
   test('kickMember/banMember/leaveGroup envían cleanup_shared_notes', () async {

@@ -25,7 +25,7 @@ Future<void> main() async {
   runApp(
     TallerIntegracionApp(
       home: hasPersistedSession
-          ? MainShell(userData: SessionManager.user, initialIndex: 7)
+          ? MainShell(userData: SessionManager.user, initialIndex: 0)
           : const LoginScreen(),
     ),
   );

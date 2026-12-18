@@ -143,7 +143,7 @@ class _LoginScreenState extends State<LoginScreen> {
           MaterialPageRoute(
             builder: (_) => MainShell(
               userData: result.data,
-              initialIndex: 7, // Perfil de Usuario
+              initialIndex: 0, // Inicio
             ),
           ),
         );

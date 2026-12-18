@@ -27,11 +27,11 @@ Map<String, dynamic> _taskJson(double estimated) => {
   'estimated_hours': estimated,
 };
 
-/// Abre Editar desde el menú de la fila.
+/// Abre Editar desde el detalle de la fila.
 Future<void> _openEditDialog(WidgetTester tester) async {
-  await tester.tap(find.byIcon(Icons.more_vert_rounded).first);
+  await tester.tap(find.textContaining('Tarea Horas').first);
   await tester.pumpAndSettle();
-  await tester.tap(find.text('Editar'));
+  await tester.tap(find.text('EDITAR TAREA'));
   await tester.pumpAndSettle();
 }
 

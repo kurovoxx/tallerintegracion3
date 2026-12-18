@@ -321,7 +321,7 @@ void main() {
       await tester.pumpWidget(
         MaterialApp(
           home: MainShell(
-            initialIndex: 6,
+            initialIndex: 7,
             service: social,
             profileService: profiles,
             adminApi: AdminApi(

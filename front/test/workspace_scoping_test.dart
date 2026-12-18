@@ -262,7 +262,7 @@ void main() {
     expect(find.textContaining('Tarea Sprint A'), findsOneWidget);
     expect(find.text('Ana Administradora'), findsWidgets);
     // Cabecera de fecha real, sin duplicar día/nombre.
-    expect(find.text('29/09'), findsWidgets);
+    expect(find.text('29 SEP'), findsWidgets);
     expect(find.text('VER GRÁFICO BURNDOWN'), findsOneWidget);
     expect(find.text('SPRINT 1'), findsWidgets);
     expect(tester.takeException(), isNull);
