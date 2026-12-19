@@ -19,7 +19,7 @@ func TestHTTPRouterContract(t *testing.T) {
 	auth := middleware.NewAuthMiddleware(&middleware.SimpleHS256Validator{Secret: []byte("router-test")})
 	svc := service.NewNoteService(service.NewMemoryNoteStore(), service.NewMemoryAttachmentStore(), service.NewMemorySavedStore(), service.NewMemoryLikeStore(), service.NewMemorySharedStore(), drive.NewMockClient(), service.NewMemorySocialResolver())
 	svc.SetPublicSnapshotStore(service.NewMemoryPublicSnapshotStore())
-	r := newHTTPRouter(svc, &config.Config{StorageMode: "mock"}, auth)
+	r := newHTTPRouter(svc, nil, &config.Config{StorageMode: "mock"}, auth)
 	expected := map[string]bool{
 		"GET /health": true, "GET /health/drive": true,
 		"POST /notes": false, "GET /notes/me": false, "GET /notes/saved": false, "GET /notes/public": false,
