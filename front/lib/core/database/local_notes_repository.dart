@@ -47,6 +47,7 @@ class LocalNotesRepository {
             createSnapshot: note.createSnapshot == null
                 ? const Value.absent()
                 : Value(note.createSnapshot),
+            tagsJson: Value(note.tagsJson),
           ),
         );
     if (!note.needsSync && !note.content.contains('attachment-pending://')) {
@@ -123,6 +124,7 @@ class LocalNotesRepository {
         title: temp.title,
         content: temp.content,
         visibility: temp.visibility,
+        tagsJson: temp.tagsJson,
         updatedAt: temp.updatedAt,
         ownerUserId: temp.ownerUserId ?? existing?.ownerUserId,
         needsSync: edited,
@@ -156,6 +158,7 @@ class LocalNotesRepository {
               title: Value(promoted.title),
               content: Value(promoted.content),
               visibility: Value(promoted.visibility),
+              tagsJson: Value(promoted.tagsJson),
               updatedAt: Value(promoted.updatedAt),
               ownerUserId: Value(promoted.ownerUserId),
               needsSync: Value(promoted.needsSync),
@@ -241,6 +244,7 @@ class LocalNotesRepository {
             '''
         SELECT n.id, n.title, n.content, n.visibility, n.updated_at, n.owner_user_id, n.version, n.needs_sync,
                n.create_key, n.create_snapshot,
+               n.tags_json,
                bm25(local_notes_fts, 2.0, 1.0) AS score
         FROM local_notes n
         JOIN local_notes_fts fts ON n.rowid = fts.rowid
@@ -263,6 +267,7 @@ class LocalNotesRepository {
           ownerUserId: row.readNullable<String>('owner_user_id'),
           createKey: row.readNullable<String>('create_key'),
           createSnapshot: row.readNullable<String>('create_snapshot'),
+          tagsJson: row.readNullable<String>('tags_json'),
           needsSync: row.read<bool>('needs_sync'),
         );
       }).toList();

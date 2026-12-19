@@ -23,6 +23,7 @@ class PublicNotesScreen extends StatefulWidget {
     this.api,
     this.onNoteCopied,
     this.imageClient,
+    this.initialTag,
   });
 
   final NotesApi? api;
@@ -30,6 +31,7 @@ class PublicNotesScreen extends StatefulWidget {
 
   /// Cliente HTTP inyectable (pruebas) para las imágenes del apunte abierto.
   final http.Client? imageClient;
+  final String? initialTag;
 
   @override
   State<PublicNotesScreen> createState() => _PublicNotesScreenState();
@@ -51,6 +53,13 @@ class _PublicNotesScreenState extends State<PublicNotesScreen> {
   @override
   void initState() {
     super.initState();
+    final initialTag = widget.initialTag?.trim().replaceFirst(
+      RegExp(r'^#'),
+      '',
+    );
+    if (initialTag != null && initialTag.isNotEmpty) {
+      _search.text = '#${initialTag.toLowerCase()}';
+    }
     _load();
   }
 
@@ -74,7 +83,8 @@ class _PublicNotesScreenState extends State<PublicNotesScreen> {
     });
     try {
       final page = await _api.listPublic(
-        query: _search.text,
+        query: _tagFromQuery(_search.text) == null ? _search.text : '',
+        tag: _tagFromQuery(_search.text),
         cursor: more ? _cursor : null,
       );
       if (!mounted || seq != _seq) return;
@@ -85,9 +95,7 @@ class _PublicNotesScreenState extends State<PublicNotesScreen> {
         // like entre dos páginas puede repetir una nota del borde (el keyset
         // usa likes_count, que es mutable).
         final merged = more ? [..._items, ...page.items] : page.items;
-        _items = _sortedByLikes({
-          for (final it in merged) it.id: it,
-        }.values);
+        _items = _sortedByLikes({for (final it in merged) it.id: it}.values);
         _cursor = page.nextCursor;
       });
     } on NotesApiException catch (e) {
@@ -111,6 +119,23 @@ class _PublicNotesScreenState extends State<PublicNotesScreen> {
     _debounce = Timer(const Duration(milliseconds: 350), _load);
   }
 
+  String? _tagFromQuery(String value) {
+    final query = value.trim().replaceAll(RegExp(r'\s+'), ' ');
+    if (!RegExp(
+      r'^#[a-z0-9_áéíóúüñ](?:[a-z0-9_ ,áéíóúüñ\-–]{0,98}[a-z0-9_áéíóúüñ])?$',
+      caseSensitive: false,
+    ).hasMatch(query)) {
+      return null;
+    }
+    return query.substring(1).toLowerCase();
+  }
+
+  void _selectTag(String tag) {
+    _debounce?.cancel();
+    _search.text = '#$tag';
+    _load();
+  }
+
   void _updateItem(PublicNoteSummary item, NoteInteractions state) {
     setState(() {
       _items = _sortedByLikes([
@@ -120,6 +145,7 @@ class _PublicNotesScreenState extends State<PublicNotesScreen> {
               id: it.id,
               authorPublicId: it.authorPublicId,
               title: it.title,
+              tags: it.tags,
               subjectId: it.subjectId,
               createdAt: it.createdAt,
               updatedAt: it.updatedAt,
@@ -133,9 +159,7 @@ class _PublicNotesScreenState extends State<PublicNotesScreen> {
 
   /// Más «me gusta» arriba. Empate: el más reciente primero y, si persiste,
   /// el id (orden estable entre páginas). Replica el ORDER BY del backend.
-  List<PublicNoteSummary> _sortedByLikes(
-    Iterable<PublicNoteSummary> items,
-  ) {
+  List<PublicNoteSummary> _sortedByLikes(Iterable<PublicNoteSummary> items) {
     final out = items.toList();
     out.sort((a, b) {
       final byLikes = b.interactions.likesCount.compareTo(
@@ -239,12 +263,15 @@ class _PublicNotesScreenState extends State<PublicNotesScreen> {
                     fontSize: 14,
                     color: AppColors.text,
                   ),
-                  decoration: appInputDecoration('Buscar por título…').copyWith(
-                    prefixIcon: Icon(
-                      Icons.search_rounded,
-                      color: AppColors.border,
-                    ),
-                  ),
+                  decoration:
+                      appInputDecoration(
+                        'Buscar por título o etiqueta (#ola)…',
+                      ).copyWith(
+                        prefixIcon: Icon(
+                          Icons.search_rounded,
+                          color: AppColors.border,
+                        ),
+                      ),
                 ),
                 const SizedBox(height: AppDimens.spaceMd),
                 NotesFilterChips<PublicSavedFilter>(
@@ -325,6 +352,7 @@ class _PublicNotesScreenState extends State<PublicNotesScreen> {
             note: note,
             api: _api,
             onOpen: () => _open(note),
+            onTagTap: _selectTag,
             onChanged: (s) => _updateItem(note, s),
           ),
         ),
@@ -349,12 +377,14 @@ class PublicNoteCard extends StatelessWidget {
     required this.api,
     this.onOpen,
     this.onChanged,
+    this.onTagTap,
   });
 
   final PublicNoteSummary note;
   final NotesApi api;
   final VoidCallback? onOpen;
   final ValueChanged<NoteInteractions>? onChanged;
+  final ValueChanged<String>? onTagTap;
 
   @override
   Widget build(BuildContext context) {
@@ -393,6 +423,26 @@ class PublicNoteCard extends StatelessWidget {
             ],
           ),
           const SizedBox(height: AppDimens.spaceMd),
+          if (note.tags.isNotEmpty) ...[
+            Wrap(
+              spacing: AppDimens.spaceSm,
+              runSpacing: AppDimens.spaceSm,
+              children: [
+                for (final tag in note.tags)
+                  NeobrutalistButton(
+                    key: ValueKey('public-note-tag-$tag'),
+                    label: '#$tag',
+                    variant: NeobrutalistButtonVariant.secondary,
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: AppDimens.spaceSm,
+                      vertical: AppDimens.spaceXs,
+                    ),
+                    onPressed: onTagTap == null ? null : () => onTagTap!(tag),
+                  ),
+              ],
+            ),
+            const SizedBox(height: AppDimens.spaceMd),
+          ],
           Wrap(
             spacing: AppDimens.spaceSm,
             runSpacing: AppDimens.spaceSm,

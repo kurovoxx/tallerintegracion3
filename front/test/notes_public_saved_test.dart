@@ -183,6 +183,49 @@ void main() {
     expect(find.text('Redes'), findsOneWidget);
   });
 
+  testWidgets('públicos: tocar etiqueta filtra la lista por esa etiqueta', (
+    tester,
+  ) async {
+    const career = 'educación de párvulos – prosecución de estudios';
+    const faculty =
+        'facultad de ciencias jurídicas, económicas y administrativas';
+    final requests = <Uri>[];
+    final api = await _api(
+      MockClient((req) async {
+        if (req.url.path == '/notes/public') {
+          requests.add(req.url);
+          return _json({
+            'items': [
+              {
+                'id': _a,
+                'title': 'Apunte con etiqueta',
+                'tags': [career, faculty],
+                ..._stats(_a),
+              },
+            ],
+            'next_cursor': '',
+          }, 200);
+        }
+        return _json({}, 404);
+      }),
+    );
+    await tester.pumpWidget(MaterialApp(home: PublicNotesScreen(api: api)));
+    await tester.pumpAndSettle();
+    expect(find.text('Apunte con etiqueta'), findsOneWidget);
+
+    await tester.tap(find.byKey(const Key('public-note-tag-$faculty')));
+    await tester.pumpAndSettle();
+    expect(requests.last.queryParameters['tag'], faculty);
+    expect(requests.last.queryParameters['q'], isNull);
+
+    await tester.tap(find.byKey(const Key('public-note-tag-$career')));
+    await tester.pumpAndSettle();
+
+    expect(requests, isNotEmpty);
+    expect(requests.last.queryParameters['tag'], career);
+    expect(requests.last.queryParameters['q'], isNull);
+  });
+
   testWidgets('públicos: ordena por me gusta y reordena al likear', (
     tester,
   ) async {

@@ -35,6 +35,7 @@ import 'drive_sync_signal.dart';
 import 'note_copy_runner.dart';
 import 'note_file_picker.dart';
 import 'note_id_search_screen.dart';
+import 'note_tag_suggestions.dart';
 import 'notes_api.dart';
 import 'public_notes_screen.dart';
 import 'saved_notes_screen.dart';
@@ -788,6 +789,11 @@ class AllNotesScreenState extends State<AllNotesScreen> {
                     title: n['title'] as String? ?? 'Sin título',
                     content: n['content'] as String? ?? latest?.content ?? '',
                     visibility: n['visibility'] as String? ?? 'private',
+                    tagsJson: jsonEncode(
+                      (n['tags'] as List? ?? const [])
+                          .whereType<String>()
+                          .toList(),
+                    ),
                     updatedAt: n['updated_at'] != null
                         ? DateTime.tryParse(n['updated_at'].toString()) ??
                               DateTime.now()
@@ -907,6 +913,7 @@ class AllNotesScreenState extends State<AllNotesScreen> {
       content: intent.content,
       visibility: intent.visibility,
       subjectId: intent.subjectId,
+      tags: intent.tags,
       idempotencyKey: intent.key,
     );
     if (realId == null || realId.isEmpty) {
@@ -1383,6 +1390,7 @@ class AllNotesScreenState extends State<AllNotesScreen> {
     required String content,
     required String visibility,
     String? subjectId,
+    List<String> tags = const <String>[],
     String? idempotencyKey,
   }) {
     final key = idempotencyKey ?? '';
@@ -1392,6 +1400,7 @@ class AllNotesScreenState extends State<AllNotesScreen> {
         content: content,
         visibility: visibility,
         subjectId: subjectId,
+        tags: tags,
         idempotencyKey: null,
       );
     }
@@ -1404,6 +1413,7 @@ class AllNotesScreenState extends State<AllNotesScreen> {
       content: content,
       visibility: visibility,
       subjectId: subjectId,
+      tags: tags,
       idempotencyKey: key,
     );
     _inflightCreates[scopedKey] = future;
@@ -1419,13 +1429,15 @@ class AllNotesScreenState extends State<AllNotesScreen> {
     required String content,
     required String visibility,
     String? subjectId,
+    List<String> tags = const <String>[],
     String? idempotencyKey,
   }) async {
     final url = '$notesBaseUrl/notes';
-    final body = <String, String>{
+    final body = <String, dynamic>{
       'title': title,
       'content': content,
       'visibility': visibility,
+      'tags': tags,
       if (subjectId != null && subjectId.trim().isNotEmpty)
         'subject_id': subjectId.trim(),
     };
@@ -1488,10 +1500,12 @@ class AllNotesScreenState extends State<AllNotesScreen> {
     String content,
     String visibility,
     String? subjectId,
-  ) => jsonEncode(<String, String>{
+    List<String> tags,
+  ) => jsonEncode(<String, dynamic>{
     'title': title,
     'content': content,
     'visibility': visibility,
+    'tags': tags,
     if (subjectId != null && subjectId.trim().isNotEmpty)
       'subject_id': subjectId.trim(),
   });
@@ -1523,6 +1537,9 @@ class AllNotesScreenState extends State<AllNotesScreen> {
               _withoutPendingAttachments(note.content),
           visibility: map['visibility'] as String? ?? note.visibility,
           subjectId: map['subject_id'] as String?,
+          tags: (map['tags'] as List? ?? _decodeStoredNoteTags(note.tagsJson))
+              .whereType<String>()
+              .toList(growable: false),
         );
       } catch (_) {
         // Snapshot corrupto: se reutiliza la MISMA clave con el payload actual.
@@ -1539,6 +1556,7 @@ class AllNotesScreenState extends State<AllNotesScreen> {
       snapshotContent,
       note.visibility,
       subjectId,
+      _decodeStoredNoteTags(note.tagsJson),
     );
     if (!_useMemoryFallback && _repo != null) {
       try {
@@ -1559,6 +1577,7 @@ class AllNotesScreenState extends State<AllNotesScreen> {
       content: snapshotContent,
       visibility: note.visibility,
       subjectId: subjectId,
+      tags: _decodeStoredNoteTags(note.tagsJson),
     );
   }
 
@@ -1574,6 +1593,7 @@ class AllNotesScreenState extends State<AllNotesScreen> {
       content: intent.content,
       visibility: intent.visibility,
       subjectId: intent.subjectId,
+      tags: intent.tags,
       idempotencyKey: intent.key,
     );
   }
@@ -1622,6 +1642,7 @@ class AllNotesScreenState extends State<AllNotesScreen> {
               title: temp.title,
               content: temp.content,
               visibility: temp.visibility,
+              tagsJson: temp.tagsJson,
               updatedAt: temp.updatedAt,
               ownerUserId: temp.ownerUserId ?? _ownerId(),
               needsSync: true,
@@ -1658,6 +1679,7 @@ class AllNotesScreenState extends State<AllNotesScreen> {
       title: current.title,
       content: current.content,
       visibility: current.visibility,
+      tagsJson: current.tagsJson,
       updatedAt: current.updatedAt,
       ownerUserId: current.ownerUserId,
       needsSync: current.needsSync,
@@ -1790,6 +1812,7 @@ class AllNotesScreenState extends State<AllNotesScreen> {
       content: intent.content,
       visibility: intent.visibility,
       subjectId: intent.subjectId,
+      tags: intent.tags,
       idempotencyKey: intent.key,
     );
     if (realId == null || realId.isEmpty || !_sessionStillOwner()) return;
@@ -2252,6 +2275,7 @@ class AllNotesScreenState extends State<AllNotesScreen> {
           title: remote.data?['title'] as String? ?? title,
           content: content,
           visibility: savedVisibility,
+          tagsJson: note.tagsJson,
           updatedAt: DateTime.now(),
         ),
       );
@@ -2997,6 +3021,7 @@ class AllNotesScreenState extends State<AllNotesScreen> {
           likesCount: _likesCount[opened.id] ?? 0,
           isLiked: _isLiked[opened.id] ?? false,
           isSaved: _isSaved[opened.id] ?? false,
+          onTagTap: (tag) => unawaited(_openPublicNotes(initialTag: tag)),
           resources: _mockResourcesFor(opened.id),
           onToggleLike: () => _toggleLike(opened),
           onToggleSave: () => _toggleSave(opened),
@@ -3179,7 +3204,7 @@ class AllNotesScreenState extends State<AllNotesScreen> {
       insetPadding: _noteEditorInset(context),
       dialog: _CreateNoteDialog(
         initialTitle: initialTitle ?? '',
-        onCreate: (title, content, visibility, attachments) async {
+        onCreate: (title, content, visibility, tags, attachments) async {
           final revision = SessionManager.revision.value;
           final note = LocalNote(
             needsSync: false,
@@ -3187,6 +3212,7 @@ class AllNotesScreenState extends State<AllNotesScreen> {
             title: title,
             content: content,
             visibility: visibility,
+            tagsJson: jsonEncode(tags),
             updatedAt: DateTime.now(),
             ownerUserId: _ownerId(),
           );
@@ -3731,11 +3757,12 @@ class AllNotesScreenState extends State<AllNotesScreen> {
   }
 
   /// Apuntes públicos de otros usuarios con like/guardar en cada tarjeta.
-  Future<void> _openPublicNotes() async {
+  Future<void> _openPublicNotes({String? initialTag}) async {
     await Navigator.of(context).push(
       MaterialPageRoute<void>(
         builder: (_) => PublicNotesScreen(
           api: NotesApi(baseUrl: notesBaseUrl),
+          initialTag: initialTag,
           onNoteCopied: () async {
             if (!_useMemoryFallback && _repo != null) {
               await _syncFromBackend();
@@ -4768,13 +4795,28 @@ class _CreateIntent {
     required this.title,
     required this.content,
     required this.visibility,
+    required this.tags,
     this.subjectId,
   });
   final String key;
   final String title;
   final String content;
   final String visibility;
+  final List<String> tags;
   final String? subjectId;
+}
+
+List<String> _decodeStoredNoteTags(String? tagsJson) {
+  if (tagsJson == null || tagsJson.isEmpty) return const <String>[];
+  try {
+    final decoded = jsonDecode(tagsJson);
+    if (decoded is List) {
+      return decoded.whereType<String>().toList(growable: false);
+    }
+  } on FormatException {
+    return const <String>[];
+  }
+  return const <String>[];
 }
 
 /// Resultado de empujar una creación pendiente: UUID confirmado (o null),
@@ -4797,6 +4839,7 @@ class _NoteDetailSheet extends StatefulWidget {
   final int likesCount;
   final bool isLiked;
   final bool isSaved;
+  final ValueChanged<String>? onTagTap;
   final List<Map<String, dynamic>> resources;
   final VoidCallback onToggleLike;
   final VoidCallback onToggleSave;
@@ -4827,6 +4870,7 @@ class _NoteDetailSheet extends StatefulWidget {
     required this.likesCount,
     required this.isLiked,
     required this.isSaved,
+    this.onTagTap,
     this.resources = const [],
     required this.onToggleLike,
     required this.onToggleSave,
@@ -5807,6 +5851,29 @@ class _NoteDetailSheetState extends State<_NoteDetailSheet> {
         ),
       ],
       const SizedBox(height: 16),
+      if (!_editing &&
+          _decodeStoredNoteTags(widget.note.tagsJson).isNotEmpty) ...[
+        Wrap(
+          spacing: AppDimens.spaceSm,
+          runSpacing: AppDimens.spaceSm,
+          children: [
+            for (final tag in _decodeStoredNoteTags(widget.note.tagsJson))
+              NeobrutalistButton(
+                key: ValueKey('note-detail-tag-$tag'),
+                label: '#$tag',
+                variant: NeobrutalistButtonVariant.secondary,
+                padding: const EdgeInsets.symmetric(
+                  horizontal: AppDimens.spaceSm,
+                  vertical: AppDimens.spaceXs,
+                ),
+                onPressed: widget.onTagTap == null
+                    ? null
+                    : () => widget.onTagTap!(tag),
+              ),
+          ],
+        ),
+        const SizedBox(height: AppDimens.spaceMd),
+      ],
       if (_editing) ...[
         const AppFieldLabel('TÍTULO'),
         const SizedBox(height: 4),
@@ -6105,6 +6172,7 @@ class _CreateNoteDialog extends StatefulWidget {
     String title,
     String content,
     String visibility,
+    List<String> tags,
     List<_DriveUploadResult> attachments,
   )
   onCreate;
@@ -6121,8 +6189,11 @@ class _CreateNoteDialog extends StatefulWidget {
 class _CreateNoteDialogState extends State<_CreateNoteDialog> {
   late final TextEditingController _titleCtrl;
   late final TextEditingController _contentCtrl;
+  late final TextEditingController _tagCtrl;
   late final FocusNode _titleFocus;
   String? _titleError;
+  String? _tagError;
+  final List<String> _tags = [];
   String _visibility = 'private';
   bool _submitting = false;
   // Adjuntos que ya viven en Drive: se registran contra la nota cuando el
@@ -6136,6 +6207,7 @@ class _CreateNoteDialogState extends State<_CreateNoteDialog> {
     super.initState();
     _titleCtrl = TextEditingController(text: widget.initialTitle);
     _contentCtrl = TextEditingController();
+    _tagCtrl = TextEditingController();
     _titleFocus = FocusNode();
     _titleCtrl.addListener(_onTitleChanged);
     _contentCtrl.addListener(_onContentChanged);
@@ -6158,6 +6230,7 @@ class _CreateNoteDialogState extends State<_CreateNoteDialog> {
     _contentCtrl.removeListener(_onContentChanged);
     _titleCtrl.dispose();
     _contentCtrl.dispose();
+    _tagCtrl.dispose();
     _titleFocus.dispose();
     super.dispose();
   }
@@ -6176,12 +6249,87 @@ class _CreateNoteDialogState extends State<_CreateNoteDialog> {
         _titleCtrl.text.trim(),
         sanitizeNoteMarkdown(_contentCtrl.text.trim()),
         _visibility,
+        List.unmodifiable(_tags),
         List.unmodifiable(_pendingAttachments),
       );
     } finally {
       if (mounted) Navigator.of(context).pop();
     }
   }
+
+  void _addTag() {
+    _addTagValue(_tagCtrl.text);
+  }
+
+  void _addTagValue(String raw) {
+    final tag = raw
+        .trim()
+        .replaceFirst(RegExp(r'^#'), '')
+        .replaceAll(RegExp(r'\s+'), ' ')
+        .toLowerCase();
+    if (tag.isEmpty) return;
+    final validSingleCharacter = RegExp(r'^[a-z0-9_áéíóúüñ]$').hasMatch(tag);
+    final validMultiCharacter = RegExp(
+      r'^[a-z0-9_áéíóúüñ][a-z0-9_ ,áéíóúüñ\-–]{0,98}[a-z0-9_áéíóúüñ]$',
+    ).hasMatch(tag);
+    if (tag.runes.length > 100 ||
+        (!validSingleCharacter && !validMultiCharacter)) {
+      setState(
+        () => _tagError =
+            'Usa letras, números, espacios, comas, guiones o _ '
+            '(máx. 100 caracteres).',
+      );
+      return;
+    }
+    if (_tags.contains(tag)) {
+      _tagCtrl.clear();
+      setState(() => _tagError = null);
+      return;
+    }
+    if (_tags.length >= 10) {
+      setState(() => _tagError = 'Puedes agregar hasta 10 etiquetas.');
+      return;
+    }
+    setState(() {
+      _tags.add(tag);
+      _tagCtrl.clear();
+      _tagError = null;
+    });
+  }
+
+  List<String> get _tagSuggestions {
+    final query = _foldTagSearch(
+      _tagCtrl.text.trim().replaceFirst(RegExp(r'^#'), ''),
+    );
+    if (query.isEmpty) return const <String>[];
+    final matches = noteTagSuggestions
+        .toSet()
+        .where(
+          (suggestion) =>
+              _foldTagSearch(suggestion).contains(query) &&
+              !_tags.contains(suggestion.toLowerCase()),
+        )
+        .toList();
+    matches.sort((a, b) {
+      final aStartsWithQuery = _foldTagSearch(a).startsWith(query);
+      final bStartsWithQuery = _foldTagSearch(b).startsWith(query);
+      if (aStartsWithQuery != bStartsWithQuery) {
+        return aStartsWithQuery ? -1 : 1;
+      }
+      return a.compareTo(b);
+    });
+    return matches.take(8).toList(growable: false);
+  }
+
+  String _foldTagSearch(String value) => value
+      .toLowerCase()
+      .replaceAll('á', 'a')
+      .replaceAll('é', 'e')
+      .replaceAll('í', 'i')
+      .replaceAll('ó', 'o')
+      .replaceAll('ú', 'u')
+      .replaceAll('ü', 'u')
+      .replaceAll('ñ', 'n');
 
   void _onAttachmentUploaded(_DriveUploadResult result) {
     _pendingAttachments.add(result);
@@ -6305,6 +6453,97 @@ class _CreateNoteDialogState extends State<_CreateNoteDialog> {
           },
           onPreviewResource: _showResource,
         ),
+        const SizedBox(height: 12),
+        const AppFieldLabel('ETIQUETAS'),
+        const SizedBox(height: 4),
+        Row(
+          children: [
+            Expanded(
+              child: TextField(
+                key: const Key('create-note-tag-input'),
+                controller: _tagCtrl,
+                textInputAction: TextInputAction.done,
+                onSubmitted: (_) => _addTag(),
+                onChanged: (_) => setState(() => _tagError = null),
+                decoration: appInputDecoration(
+                  'Escribe una etiqueta, ej. #ola',
+                ).copyWith(errorText: _tagError),
+              ),
+            ),
+            const SizedBox(width: AppDimens.spaceSm),
+            NeobrutalistIconButton(
+              key: const Key('create-note-add-tag'),
+              icon: Icons.add_rounded,
+              tooltip: 'Agregar etiqueta',
+              variant: NeobrutalistButtonVariant.accent,
+              onPressed: _addTag,
+            ),
+          ],
+        ),
+        if (_tagSuggestions.isNotEmpty) ...[
+          const SizedBox(height: AppDimens.spaceSm),
+          Container(
+            key: const Key('create-note-tag-suggestions'),
+            padding: const EdgeInsets.all(AppDimens.spaceSm),
+            decoration: BoxDecoration(
+              color: AppColors.surface,
+              border: Border.all(
+                color: AppColors.outline,
+                width: AppDimens.borderWidth,
+              ),
+              boxShadow: AppShadows.badge,
+            ),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                const AppFieldLabel('CARRERAS, CURSOS Y FACULTADES'),
+                const SizedBox(height: AppDimens.spaceSm),
+                for (final suggestion in _tagSuggestions) ...[
+                  NeobrutalistButton(
+                    key: ValueKey('note-tag-suggestion-$suggestion'),
+                    label: suggestion,
+                    variant: NeobrutalistButtonVariant.secondary,
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: AppDimens.spaceSm,
+                      vertical: AppDimens.spaceSm,
+                    ),
+                    expand: true,
+                    onPressed: () => _addTagValue(suggestion),
+                  ),
+                  if (suggestion != _tagSuggestions.last)
+                    const SizedBox(height: AppDimens.spaceSm),
+                ],
+              ],
+            ),
+          ),
+        ],
+        if (_tags.isNotEmpty) ...[
+          const SizedBox(height: AppDimens.spaceSm),
+          Wrap(
+            spacing: AppDimens.spaceSm,
+            runSpacing: AppDimens.spaceSm,
+            children: [
+              for (final tag in _tags)
+                Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    NeobrutalistBadge(
+                      label: '#$tag',
+                      tone: NeobrutalistTone.accent,
+                      compact: true,
+                    ),
+                    NeobrutalistIconButton(
+                      key: ValueKey('create-note-remove-tag-$tag'),
+                      icon: Icons.close_rounded,
+                      tooltip: 'Quitar #$tag',
+                      size: 32,
+                      onPressed: () => setState(() => _tags.remove(tag)),
+                    ),
+                  ],
+                ),
+            ],
+          ),
+        ],
         const SizedBox(height: 12),
         _VisibilitySelector(
           value: _visibility,

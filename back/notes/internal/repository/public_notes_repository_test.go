@@ -96,15 +96,16 @@ func TestListPublicSQL_OrdenaPorLikesYKeysetDeTresColumnas(t *testing.T) {
 	_, _, err := repo.ListPublic(
 		context.Background(), db,
 		"00000000-0000-4000-8000-000000000001", "", "",
-		"00000000-0000-4000-8000-000000000002", 20,
+		"", "00000000-0000-4000-8000-000000000002", 20,
 	)
 	if err == nil {
 		t.Fatal("se esperaba el error de captura")
 	}
 	query := normalizeSQL(db.sql)
 	for _, required := range []string{
-		"AND (likes_count, created_at, id) < (SELECT likes_count, created_at, id FROM notes.notes WHERE id = $4::uuid)",
-		"ORDER BY likes_count DESC, created_at DESC, id DESC LIMIT $5",
+		"AND ($4::text = '' OR EXISTS (SELECT 1 FROM notes.note_tags nt WHERE nt.note_id = n.id AND nt.tag = $4::text))",
+		"AND (n.likes_count, n.created_at, n.id) < (SELECT likes_count, created_at, id FROM notes.notes WHERE id = $5::uuid)",
+		"ORDER BY n.likes_count DESC, n.created_at DESC, n.id DESC LIMIT $6",
 	} {
 		if !strings.Contains(query, required) {
 			t.Fatalf("la SQL no contiene %q:\n%s", required, query)
@@ -113,8 +114,8 @@ func TestListPublicSQL_OrdenaPorLikesYKeysetDeTresColumnas(t *testing.T) {
 	if strings.Contains(query, "(created_at, id) <") {
 		t.Fatalf("el keyset viejo de dos columnas no debe volver:\n%s", query)
 	}
-	if len(db.args) != 5 {
-		t.Fatalf("args = %v, want [exclude query subject cursor limit+1]", db.args)
+	if len(db.args) != 6 {
+		t.Fatalf("args = %v, want [exclude query subject tag cursor limit+1]", db.args)
 	}
 }
 
@@ -123,19 +124,19 @@ func TestListPublicSQL_SinCursorOrdenaPorLikes(t *testing.T) {
 	repo := NewNoteRepository(nil)
 	_, _, err := repo.ListPublic(
 		context.Background(), db,
-		"00000000-0000-4000-8000-000000000001", "", "", "", 20,
+		"00000000-0000-4000-8000-000000000001", "", "", "", "", 20,
 	)
 	if err == nil {
 		t.Fatal("se esperaba el error de captura")
 	}
 	query := normalizeSQL(db.sql)
-	if !strings.Contains(query, "ORDER BY likes_count DESC, created_at DESC, id DESC LIMIT $4") {
+	if !strings.Contains(query, "ORDER BY n.likes_count DESC, n.created_at DESC, n.id DESC LIMIT $5") {
 		t.Fatalf("la SQL sin cursor no ordena por likes:\n%s", query)
 	}
 	if strings.Contains(query, "(likes_count, created_at, id) <") {
 		t.Fatalf("la SQL sin cursor no debe incluir keyset:\n%s", query)
 	}
-	if len(db.args) != 4 {
-		t.Fatalf("args = %v, want [exclude query subject limit+1]", db.args)
+	if len(db.args) != 5 {
+		t.Fatalf("args = %v, want [exclude query subject tag limit+1]", db.args)
 	}
 }

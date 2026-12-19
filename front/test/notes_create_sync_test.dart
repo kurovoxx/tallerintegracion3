@@ -85,6 +85,7 @@ void main() {
         remote[realId] = {
           'id': realId,
           'title': b['title'],
+          'tags': b['tags'],
           'user_id': 'owner',
           'version': getVersion(),
           'content': b['content'],
@@ -252,6 +253,68 @@ void main() {
             !c.endsWith('/stats'),
       ),
       everyElement('GET /notes/$realId'),
+    );
+    await t.pumpWidget(const SizedBox());
+  });
+
+  testWidgets('crear con etiquetas las sincroniza al backend', (t) async {
+    final db = AppDatabase.forTesting(NativeDatabase.memory());
+    final remote = <String, Map<String, dynamic>>{};
+    await setup(
+      t,
+      db: db,
+      mock: buildMock(
+        calls: [],
+        remote: remote,
+        getVersion: () => 1,
+        bumpVersion: () {},
+      ),
+    );
+    await openCreate(t);
+    await t.enterText(
+      find.byKey(const Key('create-note-tag-input')),
+      '#prosecucion',
+    );
+    await t.pumpAndSettle();
+    final careerSuggestion = find.byKey(
+      const Key(
+        'note-tag-suggestion-Educación de Párvulos – Prosecución de Estudios',
+      ),
+    );
+    expect(careerSuggestion, findsOneWidget);
+    await t.tap(careerSuggestion);
+    await t.pumpAndSettle();
+    final tagInput = find.byKey(const Key('create-note-tag-input'));
+    await t.enterText(tagInput, '#quimica analitica');
+    await t.pumpAndSettle();
+    final courseSuggestion = find.byKey(
+      const Key('note-tag-suggestion-Química Analítica'),
+    );
+    expect(courseSuggestion, findsOneWidget);
+    await t.tap(courseSuggestion);
+    await t.pumpAndSettle();
+    await t.enterText(tagInput, '#facultad de ciencias juridicas');
+    await t.pumpAndSettle();
+    final facultySuggestion = find.byKey(
+      const Key(
+        'note-tag-suggestion-Facultad de Ciencias Jurídicas, Económicas y Administrativas',
+      ),
+    );
+    expect(facultySuggestion, findsOneWidget);
+    await t.tap(facultySuggestion);
+    await t.pumpAndSettle();
+    await submitCreate(t, 'Apunte etiquetado', 'Contenido');
+    await waitFor(t, () => remote.containsKey(realId));
+
+    expect(remote[realId]!['tags'], [
+      'educación de párvulos – prosecución de estudios',
+      'química analítica',
+      'facultad de ciencias jurídicas, económicas y administrativas',
+    ]);
+    final local = await db.select(db.localNotes).getSingle();
+    expect(
+      local.tagsJson,
+      '["educación de párvulos – prosecución de estudios","química analítica","facultad de ciencias jurídicas, económicas y administrativas"]',
     );
     await t.pumpWidget(const SizedBox());
   });

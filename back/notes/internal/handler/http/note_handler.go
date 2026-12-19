@@ -133,10 +133,11 @@ func NewNoteHandler(svc *service.NoteService) *NoteHandler {
 
 // POST /notes
 type createRequest struct {
-	Title      string  `json:"title" binding:"required,max=300"`
-	SubjectID  *string `json:"subject_id" binding:"omitempty,uuid"`
-	Visibility string  `json:"visibility" binding:"required,oneof=public private"`
-	Content    *string `json:"content"` // opcional para compatibilidad con spec TAREA
+	Title      string   `json:"title" binding:"required,max=300"`
+	SubjectID  *string  `json:"subject_id" binding:"omitempty,uuid"`
+	Visibility string   `json:"visibility" binding:"required,oneof=public private"`
+	Content    *string  `json:"content"` // opcional para compatibilidad con spec TAREA
+	Tags       []string `json:"tags"`
 }
 
 // validateNoteID valida formato UUID del path param antes de llegar al store.
@@ -188,7 +189,7 @@ func (h *NoteHandler) Create(c *gin.Context) {
 	idemKey := c.GetHeader("X-Idempotency-Key")
 	// Firma canónica alineada con el servicio:
 	// (ctx, userID, title, subjectID, visibility, content, idempotencyKey).
-	note, err := h.svc.Create(c.Request.Context(), userID, req.Title, req.SubjectID, req.Visibility, req.Content, idemKey)
+	note, err := h.svc.CreateWithTags(c.Request.Context(), userID, req.Title, req.SubjectID, req.Visibility, req.Content, req.Tags, idemKey)
 	if err != nil {
 		handleServiceError(c, err)
 		return
@@ -226,6 +227,7 @@ func (h *NoteHandler) Get(c *gin.Context) {
 		"version":     note.Version,
 		"created_at":  note.CreatedAt.UTC().Format(time.RFC3339),
 		"updated_at":  note.UpdatedAt.UTC().Format(time.RFC3339),
+		"tags":        note.Tags,
 	}
 	if note.SubjectID != nil {
 		resp["subject_id"] = *note.SubjectID
@@ -312,6 +314,7 @@ func (h *NoteHandler) ListMy(c *gin.Context) {
 		if n.SubjectID != nil {
 			item["subject_id"] = *n.SubjectID
 		}
+		item["tags"] = n.Tags
 		if n.ExternalFileID != nil {
 			item["external_file_id"] = *n.ExternalFileID
 		}
@@ -837,6 +840,7 @@ func (h *NoteHandler) ListPublic(c *gin.Context) {
 		c.Request.Context(), userID,
 		strings.TrimSpace(c.Query("q")),
 		strings.ToLower(strings.TrimSpace(c.Query("subject_id"))),
+		strings.TrimPrefix(strings.ToLower(strings.TrimSpace(c.Query("tag"))), "#"),
 		c.Query("cursor"), limit,
 	)
 	if err != nil {

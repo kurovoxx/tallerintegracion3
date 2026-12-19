@@ -24,6 +24,7 @@ class LocalNotes extends Table {
   // para reutilizarse tras reiniciar y evitar duplicados en PG/Drive.
   TextColumn get createKey => text().nullable()();
   TextColumn get createSnapshot => text().nullable()();
+  TextColumn get tagsJson => text().nullable()();
   BoolColumn get needsSync => boolean().withDefault(const Constant(false))();
 
   @override
@@ -131,7 +132,7 @@ class AppDatabase extends _$AppDatabase {
   AppDatabase.forTesting(super.e);
 
   @override
-  int get schemaVersion => 6;
+  int get schemaVersion => 7;
 
   /// Bandera de disponibilidad del motor FTS5.
   /// true si la tabla virtual y sus triggers se crearon correctamente
@@ -294,6 +295,14 @@ END
         await _createTableIfMissing(
           'unit_grade_links',
           () => m.createTable(unitGradeLinks),
+        );
+      }
+      if (from < 7) {
+        await _addColumnIfMissing(
+          m,
+          'local_notes',
+          'tags_json',
+          () => m.addColumn(localNotes, localNotes.tagsJson),
         );
       }
     },

@@ -15,15 +15,16 @@ type NoteAccessResponse struct {
 }
 
 type Note struct {
-	ID               string  `json:"id"`
-	UserID           string  `json:"user_id"`
-	SubjectID        *string `json:"subject_id,omitempty"`
-	Title            string  `json:"title"`
-	ExternalFileID   *string `json:"external_file_id,omitempty"`
-	Visibility       string  `json:"visibility"` // public | private
-	LikesCount       int     `json:"likes_count"`
-	ForkedFromNoteID *string `json:"forked_from_note_id,omitempty"`
-	SyncStatus       string  `json:"sync_status,omitempty"` // synced | failed_sync
+	ID               string   `json:"id"`
+	UserID           string   `json:"user_id"`
+	SubjectID        *string  `json:"subject_id,omitempty"`
+	Title            string   `json:"title"`
+	Tags             []string `json:"tags,omitempty"`
+	ExternalFileID   *string  `json:"external_file_id,omitempty"`
+	Visibility       string   `json:"visibility"` // public | private
+	LikesCount       int      `json:"likes_count"`
+	ForkedFromNoteID *string  `json:"forked_from_note_id,omitempty"`
+	SyncStatus       string   `json:"sync_status,omitempty"` // synced | failed_sync
 	// Version es el contador de versionado optimista: se incrementa en cada
 	// Update de metadata y permite detectar escrituras concurrentes (409).
 	Version   int64     `json:"version"`
@@ -172,6 +173,7 @@ type PublicNoteView struct {
 	ID         string    `json:"id"`
 	UserID     string    `json:"-"`
 	Title      string    `json:"title"`
+	Tags       []string  `json:"tags"`
 	SubjectID  *string   `json:"subject_id,omitempty"`
 	Visibility string    `json:"visibility"`
 	LikesCount int       `json:"likes_count"`

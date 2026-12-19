@@ -73,7 +73,7 @@ func TestAuthorPublicID_GuardadosYPublicos(t *testing.T) {
 	}
 
 	fake.calls = 0
-	pub, _, err := svc.ListPublic(ctx, me, "", "", "", 0)
+	pub, _, err := svc.ListPublic(ctx, me, "", "", "", "", 0)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -107,7 +107,7 @@ func TestAuthorPublicID_IdentityCaido_Degrada(t *testing.T) {
 	if err != nil || len(saved) != 1 || saved[0].AuthorPublicID != "" {
 		t.Fatalf("debe degradar sin código: %+v, %v", saved, err)
 	}
-	pub, _, err := svc.ListPublic(ctx, me, "", "", "", 0)
+	pub, _, err := svc.ListPublic(ctx, me, "", "", "", "", 0)
 	if err != nil || len(pub) != 1 || pub[0].AuthorPublicID != "" {
 		t.Fatalf("debe degradar sin código: %+v, %v", pub, err)
 	}

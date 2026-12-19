@@ -105,8 +105,10 @@ func (r *NoteRepository) GetByID(ctx context.Context, db DBTX, id string) (*mode
 		db = r.pool
 	}
 	var n model.Note
-	query := `SELECT id, user_id, subject_id, title, external_file_id, visibility, likes_count, forked_from_note_id, sync_status, version, created_at, updated_at FROM notes.notes WHERE id = $1`
-	err := db.QueryRow(ctx, query, id).Scan(&n.ID, &n.UserID, &n.SubjectID, &n.Title, &n.ExternalFileID, &n.Visibility, &n.LikesCount, &n.ForkedFromNoteID, &n.SyncStatus, &n.Version, &n.CreatedAt, &n.UpdatedAt)
+	query := `SELECT n.id, n.user_id, n.subject_id, n.title, n.external_file_id, n.visibility, n.likes_count, n.forked_from_note_id, n.sync_status, n.version, n.created_at, n.updated_at,
+		COALESCE((SELECT array_agg(tag ORDER BY tag) FROM notes.note_tags WHERE note_id = n.id), ARRAY[]::text[])
+		FROM notes.notes n WHERE n.id = $1`
+	err := db.QueryRow(ctx, query, id).Scan(&n.ID, &n.UserID, &n.SubjectID, &n.Title, &n.ExternalFileID, &n.Visibility, &n.LikesCount, &n.ForkedFromNoteID, &n.SyncStatus, &n.Version, &n.CreatedAt, &n.UpdatedAt, &n.Tags)
 	if err != nil {
 		if err == pgx.ErrNoRows {
 			return nil, nil
@@ -140,7 +142,7 @@ var likeEscaper = strings.NewReplacer(`\`, `\\`, `%`, `\%`, `_`, `\_`)
 // excludeUserID), más recientes primero, con búsqueda literal en el título y
 // filtro opcional por materia. cursor = id del último apunte de la página
 // anterior (keyset sobre created_at, id).
-func (r *NoteRepository) ListPublic(ctx context.Context, db DBTX, excludeUserID, query, subjectID, cursor string, limit int) ([]*model.Note, string, error) {
+func (r *NoteRepository) ListPublic(ctx context.Context, db DBTX, excludeUserID, query, subjectID, tag, cursor string, limit int) ([]*model.Note, string, error) {
 	if db == nil {
 		db = r.pool
 	}
@@ -152,24 +154,26 @@ func (r *NoteRepository) ListPublic(ctx context.Context, db DBTX, excludeUserID,
 		pattern = "%" + likeEscaper.Replace(q) + "%"
 	}
 	sql := `
-		SELECT id, user_id, subject_id, title, external_file_id, visibility, likes_count, forked_from_note_id, sync_status, version, created_at, updated_at
-		FROM notes.notes
-		WHERE visibility = 'public' AND user_id <> $1::uuid
-		  AND external_file_id IS NOT NULL
-		  AND ($2::text = '' OR title ILIKE $2::text ESCAPE '\')
-		  AND ($3::text = '' OR subject_id = NULLIF($3::text, '')::uuid)`
-	args := []any{excludeUserID, pattern, subjectID}
+		SELECT n.id, n.user_id, n.subject_id, n.title, n.external_file_id, n.visibility, n.likes_count, n.forked_from_note_id, n.sync_status, n.version, n.created_at, n.updated_at,
+		       COALESCE((SELECT array_agg(nt.tag ORDER BY nt.tag) FROM notes.note_tags nt WHERE nt.note_id = n.id), ARRAY[]::text[])
+		FROM notes.notes n
+		WHERE n.visibility = 'public' AND n.user_id <> $1::uuid
+		  AND n.external_file_id IS NOT NULL
+		  AND ($2::text = '' OR n.title ILIKE $2::text ESCAPE '\')
+		  AND ($3::text = '' OR n.subject_id = NULLIF($3::text, '')::uuid)
+		  AND ($4::text = '' OR EXISTS (SELECT 1 FROM notes.note_tags nt WHERE nt.note_id = n.id AND nt.tag = $4::text))`
+	args := []any{excludeUserID, pattern, subjectID, tag}
 	if cursor != "" {
 		// El keyset debe usar la MISMA clave de orden (likes_count, created_at,
 		// id): con solo created_at, las páginas saldrían desordenadas respecto
 		// del ORDER BY. La subconsulta resuelve la fila del cursor por id.
-		sql += ` AND (likes_count, created_at, id) < (SELECT likes_count, created_at, id FROM notes.notes WHERE id = $4::uuid)`
+		sql += fmt.Sprintf(` AND (n.likes_count, n.created_at, n.id) < (SELECT likes_count, created_at, id FROM notes.notes WHERE id = $%d::uuid)`, len(args)+1)
 		args = append(args, cursor)
 	}
 	args = append(args, limit+1)
 	// Más «me gusta» arriba; empate: el más reciente y luego el id para que el
 	// keyset sea determinista.
-	sql += fmt.Sprintf(" ORDER BY likes_count DESC, created_at DESC, id DESC LIMIT $%d", len(args))
+	sql += fmt.Sprintf(" ORDER BY n.likes_count DESC, n.created_at DESC, n.id DESC LIMIT $%d", len(args))
 	rows, err := db.Query(ctx, sql, args...)
 	if err != nil {
 		return nil, "", fmt.Errorf("list public notes: %w", err)
@@ -178,7 +182,7 @@ func (r *NoteRepository) ListPublic(ctx context.Context, db DBTX, excludeUserID,
 	var notes []*model.Note
 	for rows.Next() {
 		var n model.Note
-		if err := rows.Scan(&n.ID, &n.UserID, &n.SubjectID, &n.Title, &n.ExternalFileID, &n.Visibility, &n.LikesCount, &n.ForkedFromNoteID, &n.SyncStatus, &n.Version, &n.CreatedAt, &n.UpdatedAt); err != nil {
+		if err := rows.Scan(&n.ID, &n.UserID, &n.SubjectID, &n.Title, &n.ExternalFileID, &n.Visibility, &n.LikesCount, &n.ForkedFromNoteID, &n.SyncStatus, &n.Version, &n.CreatedAt, &n.UpdatedAt, &n.Tags); err != nil {
 			return nil, "", fmt.Errorf("scan public note: %w", err)
 		}
 		notes = append(notes, &n)
@@ -194,6 +198,34 @@ func (r *NoteRepository) ListPublic(ctx context.Context, db DBTX, excludeUserID,
 	return notes, next, nil
 }
 
+func (r *NoteRepository) SetTags(ctx context.Context, noteID, userID string, tags []string) error {
+	tx, err := r.pool.Begin(ctx)
+	if err != nil {
+		return fmt.Errorf("begin set note tags: %w", err)
+	}
+	defer tx.Rollback(ctx)
+
+	var ownsNote bool
+	if err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM notes.notes WHERE id = $1::uuid AND user_id = $2::uuid)`, noteID, userID).Scan(&ownsNote); err != nil {
+		return fmt.Errorf("check note for tags: %w", err)
+	}
+	if !ownsNote {
+		return fmt.Errorf("set tags: note not found")
+	}
+	if _, err := tx.Exec(ctx, `DELETE FROM notes.note_tags WHERE note_id = $1::uuid`, noteID); err != nil {
+		return fmt.Errorf("delete note tags: %w", err)
+	}
+	for _, tag := range tags {
+		if _, err := tx.Exec(ctx, `INSERT INTO notes.note_tags (note_id, tag) VALUES ($1::uuid, $2)`, noteID, tag); err != nil {
+			return fmt.Errorf("insert note tag: %w", err)
+		}
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return fmt.Errorf("commit note tags: %w", err)
+	}
+	return nil
+}
+
 func (r *NoteRepository) ListByUser(ctx context.Context, db DBTX, userID string, cursor string, limit int) ([]*model.Note, string, error) {
 	if db == nil {
 		db = r.pool
@@ -205,14 +237,16 @@ func (r *NoteRepository) ListByUser(ctx context.Context, db DBTX, userID string,
 	var err error
 	if cursor == "" {
 		rows, err = db.Query(ctx, `
-			SELECT id, user_id, subject_id, title, external_file_id, visibility, likes_count, forked_from_note_id, sync_status, version, created_at, updated_at
-			FROM notes.notes WHERE user_id = $1 ORDER BY created_at DESC, id DESC LIMIT $2`, userID, limit+1)
+			SELECT n.id, n.user_id, n.subject_id, n.title, n.external_file_id, n.visibility, n.likes_count, n.forked_from_note_id, n.sync_status, n.version, n.created_at, n.updated_at,
+			       COALESCE((SELECT array_agg(tag ORDER BY tag) FROM notes.note_tags WHERE note_id = n.id), ARRAY[]::text[])
+			FROM notes.notes n WHERE n.user_id = $1 ORDER BY n.created_at DESC, n.id DESC LIMIT $2`, userID, limit+1)
 	} else {
 		rows, err = db.Query(ctx, `
-			SELECT id, user_id, subject_id, title, external_file_id, visibility, likes_count, forked_from_note_id, sync_status, version, created_at, updated_at
-			FROM notes.notes
-			WHERE user_id = $1 AND (created_at, id) < ((SELECT created_at FROM notes.notes WHERE id = $2), $2::uuid)
-			ORDER BY created_at DESC, id DESC LIMIT $3`, userID, cursor, limit+1)
+			SELECT n.id, n.user_id, n.subject_id, n.title, n.external_file_id, n.visibility, n.likes_count, n.forked_from_note_id, n.sync_status, n.version, n.created_at, n.updated_at,
+			       COALESCE((SELECT array_agg(tag ORDER BY tag) FROM notes.note_tags WHERE note_id = n.id), ARRAY[]::text[])
+			FROM notes.notes n
+			WHERE n.user_id = $1 AND (n.created_at, n.id) < ((SELECT created_at FROM notes.notes WHERE id = $2), $2::uuid)
+			ORDER BY n.created_at DESC, n.id DESC LIMIT $3`, userID, cursor, limit+1)
 	}
 	if err != nil {
 		return nil, "", fmt.Errorf("list notes: %w", err)
@@ -221,7 +255,7 @@ func (r *NoteRepository) ListByUser(ctx context.Context, db DBTX, userID string,
 	var notes []*model.Note
 	for rows.Next() {
 		var n model.Note
-		if err := rows.Scan(&n.ID, &n.UserID, &n.SubjectID, &n.Title, &n.ExternalFileID, &n.Visibility, &n.LikesCount, &n.ForkedFromNoteID, &n.SyncStatus, &n.Version, &n.CreatedAt, &n.UpdatedAt); err != nil {
+		if err := rows.Scan(&n.ID, &n.UserID, &n.SubjectID, &n.Title, &n.ExternalFileID, &n.Visibility, &n.LikesCount, &n.ForkedFromNoteID, &n.SyncStatus, &n.Version, &n.CreatedAt, &n.UpdatedAt, &n.Tags); err != nil {
 			return nil, "", fmt.Errorf("scan note: %w", err)
 		}
 		notes = append(notes, &n)

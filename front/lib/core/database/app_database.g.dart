@@ -113,6 +113,17 @@ class $LocalNotesTable extends LocalNotes
     type: DriftSqlType.string,
     requiredDuringInsert: false,
   );
+  static const VerificationMeta _tagsJsonMeta = const VerificationMeta(
+    'tagsJson',
+  );
+  @override
+  late final GeneratedColumn<String> tagsJson = GeneratedColumn<String>(
+    'tags_json',
+    aliasedName,
+    true,
+    type: DriftSqlType.string,
+    requiredDuringInsert: false,
+  );
   static const VerificationMeta _needsSyncMeta = const VerificationMeta(
     'needsSync',
   );
@@ -139,6 +150,7 @@ class $LocalNotesTable extends LocalNotes
     ownerUserId,
     createKey,
     createSnapshot,
+    tagsJson,
     needsSync,
   ];
   @override
@@ -218,6 +230,12 @@ class $LocalNotesTable extends LocalNotes
         ),
       );
     }
+    if (data.containsKey('tags_json')) {
+      context.handle(
+        _tagsJsonMeta,
+        tagsJson.isAcceptableOrUnknown(data['tags_json']!, _tagsJsonMeta),
+      );
+    }
     if (data.containsKey('needs_sync')) {
       context.handle(
         _needsSyncMeta,
@@ -269,6 +287,10 @@ class $LocalNotesTable extends LocalNotes
         DriftSqlType.string,
         data['${effectivePrefix}create_snapshot'],
       ),
+      tagsJson: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}tags_json'],
+      ),
       needsSync: attachedDatabase.typeMapping.read(
         DriftSqlType.bool,
         data['${effectivePrefix}needs_sync'],
@@ -292,6 +314,7 @@ class LocalNote extends DataClass implements Insertable<LocalNote> {
   final String? ownerUserId;
   final String? createKey;
   final String? createSnapshot;
+  final String? tagsJson;
   final bool needsSync;
   const LocalNote({
     required this.id,
@@ -303,6 +326,7 @@ class LocalNote extends DataClass implements Insertable<LocalNote> {
     this.ownerUserId,
     this.createKey,
     this.createSnapshot,
+    this.tagsJson,
     required this.needsSync,
   });
   @override
@@ -324,6 +348,9 @@ class LocalNote extends DataClass implements Insertable<LocalNote> {
     }
     if (!nullToAbsent || createSnapshot != null) {
       map['create_snapshot'] = Variable<String>(createSnapshot);
+    }
+    if (!nullToAbsent || tagsJson != null) {
+      map['tags_json'] = Variable<String>(tagsJson);
     }
     map['needs_sync'] = Variable<bool>(needsSync);
     return map;
@@ -348,6 +375,9 @@ class LocalNote extends DataClass implements Insertable<LocalNote> {
       createSnapshot: createSnapshot == null && nullToAbsent
           ? const Value.absent()
           : Value(createSnapshot),
+      tagsJson: tagsJson == null && nullToAbsent
+          ? const Value.absent()
+          : Value(tagsJson),
       needsSync: Value(needsSync),
     );
   }
@@ -367,6 +397,7 @@ class LocalNote extends DataClass implements Insertable<LocalNote> {
       ownerUserId: serializer.fromJson<String?>(json['ownerUserId']),
       createKey: serializer.fromJson<String?>(json['createKey']),
       createSnapshot: serializer.fromJson<String?>(json['createSnapshot']),
+      tagsJson: serializer.fromJson<String?>(json['tagsJson']),
       needsSync: serializer.fromJson<bool>(json['needsSync']),
     );
   }
@@ -383,6 +414,7 @@ class LocalNote extends DataClass implements Insertable<LocalNote> {
       'ownerUserId': serializer.toJson<String?>(ownerUserId),
       'createKey': serializer.toJson<String?>(createKey),
       'createSnapshot': serializer.toJson<String?>(createSnapshot),
+      'tagsJson': serializer.toJson<String?>(tagsJson),
       'needsSync': serializer.toJson<bool>(needsSync),
     };
   }
@@ -397,6 +429,7 @@ class LocalNote extends DataClass implements Insertable<LocalNote> {
     Value<String?> ownerUserId = const Value.absent(),
     Value<String?> createKey = const Value.absent(),
     Value<String?> createSnapshot = const Value.absent(),
+    Value<String?> tagsJson = const Value.absent(),
     bool? needsSync,
   }) => LocalNote(
     id: id ?? this.id,
@@ -410,6 +443,7 @@ class LocalNote extends DataClass implements Insertable<LocalNote> {
     createSnapshot: createSnapshot.present
         ? createSnapshot.value
         : this.createSnapshot,
+    tagsJson: tagsJson.present ? tagsJson.value : this.tagsJson,
     needsSync: needsSync ?? this.needsSync,
   );
   LocalNote copyWithCompanion(LocalNotesCompanion data) {
@@ -429,6 +463,7 @@ class LocalNote extends DataClass implements Insertable<LocalNote> {
       createSnapshot: data.createSnapshot.present
           ? data.createSnapshot.value
           : this.createSnapshot,
+      tagsJson: data.tagsJson.present ? data.tagsJson.value : this.tagsJson,
       needsSync: data.needsSync.present ? data.needsSync.value : this.needsSync,
     );
   }
@@ -445,6 +480,7 @@ class LocalNote extends DataClass implements Insertable<LocalNote> {
           ..write('ownerUserId: $ownerUserId, ')
           ..write('createKey: $createKey, ')
           ..write('createSnapshot: $createSnapshot, ')
+          ..write('tagsJson: $tagsJson, ')
           ..write('needsSync: $needsSync')
           ..write(')'))
         .toString();
@@ -461,6 +497,7 @@ class LocalNote extends DataClass implements Insertable<LocalNote> {
     ownerUserId,
     createKey,
     createSnapshot,
+    tagsJson,
     needsSync,
   );
   @override
@@ -476,6 +513,7 @@ class LocalNote extends DataClass implements Insertable<LocalNote> {
           other.ownerUserId == this.ownerUserId &&
           other.createKey == this.createKey &&
           other.createSnapshot == this.createSnapshot &&
+          other.tagsJson == this.tagsJson &&
           other.needsSync == this.needsSync);
 }
 
@@ -489,6 +527,7 @@ class LocalNotesCompanion extends UpdateCompanion<LocalNote> {
   final Value<String?> ownerUserId;
   final Value<String?> createKey;
   final Value<String?> createSnapshot;
+  final Value<String?> tagsJson;
   final Value<bool> needsSync;
   final Value<int> rowid;
   const LocalNotesCompanion({
@@ -501,6 +540,7 @@ class LocalNotesCompanion extends UpdateCompanion<LocalNote> {
     this.ownerUserId = const Value.absent(),
     this.createKey = const Value.absent(),
     this.createSnapshot = const Value.absent(),
+    this.tagsJson = const Value.absent(),
     this.needsSync = const Value.absent(),
     this.rowid = const Value.absent(),
   });
@@ -514,6 +554,7 @@ class LocalNotesCompanion extends UpdateCompanion<LocalNote> {
     this.ownerUserId = const Value.absent(),
     this.createKey = const Value.absent(),
     this.createSnapshot = const Value.absent(),
+    this.tagsJson = const Value.absent(),
     this.needsSync = const Value.absent(),
     this.rowid = const Value.absent(),
   }) : id = Value(id),
@@ -530,6 +571,7 @@ class LocalNotesCompanion extends UpdateCompanion<LocalNote> {
     Expression<String>? ownerUserId,
     Expression<String>? createKey,
     Expression<String>? createSnapshot,
+    Expression<String>? tagsJson,
     Expression<bool>? needsSync,
     Expression<int>? rowid,
   }) {
@@ -543,6 +585,7 @@ class LocalNotesCompanion extends UpdateCompanion<LocalNote> {
       if (ownerUserId != null) 'owner_user_id': ownerUserId,
       if (createKey != null) 'create_key': createKey,
       if (createSnapshot != null) 'create_snapshot': createSnapshot,
+      if (tagsJson != null) 'tags_json': tagsJson,
       if (needsSync != null) 'needs_sync': needsSync,
       if (rowid != null) 'rowid': rowid,
     });
@@ -558,6 +601,7 @@ class LocalNotesCompanion extends UpdateCompanion<LocalNote> {
     Value<String?>? ownerUserId,
     Value<String?>? createKey,
     Value<String?>? createSnapshot,
+    Value<String?>? tagsJson,
     Value<bool>? needsSync,
     Value<int>? rowid,
   }) {
@@ -571,6 +615,7 @@ class LocalNotesCompanion extends UpdateCompanion<LocalNote> {
       ownerUserId: ownerUserId ?? this.ownerUserId,
       createKey: createKey ?? this.createKey,
       createSnapshot: createSnapshot ?? this.createSnapshot,
+      tagsJson: tagsJson ?? this.tagsJson,
       needsSync: needsSync ?? this.needsSync,
       rowid: rowid ?? this.rowid,
     );
@@ -606,6 +651,9 @@ class LocalNotesCompanion extends UpdateCompanion<LocalNote> {
     if (createSnapshot.present) {
       map['create_snapshot'] = Variable<String>(createSnapshot.value);
     }
+    if (tagsJson.present) {
+      map['tags_json'] = Variable<String>(tagsJson.value);
+    }
     if (needsSync.present) {
       map['needs_sync'] = Variable<bool>(needsSync.value);
     }
@@ -627,6 +675,7 @@ class LocalNotesCompanion extends UpdateCompanion<LocalNote> {
           ..write('ownerUserId: $ownerUserId, ')
           ..write('createKey: $createKey, ')
           ..write('createSnapshot: $createSnapshot, ')
+          ..write('tagsJson: $tagsJson, ')
           ..write('needsSync: $needsSync, ')
           ..write('rowid: $rowid')
           ..write(')'))
@@ -2185,6 +2234,7 @@ typedef $$LocalNotesTableCreateCompanionBuilder =
       Value<String?> ownerUserId,
       Value<String?> createKey,
       Value<String?> createSnapshot,
+      Value<String?> tagsJson,
       Value<bool> needsSync,
       Value<int> rowid,
     });
@@ -2199,6 +2249,7 @@ typedef $$LocalNotesTableUpdateCompanionBuilder =
       Value<String?> ownerUserId,
       Value<String?> createKey,
       Value<String?> createSnapshot,
+      Value<String?> tagsJson,
       Value<bool> needsSync,
       Value<int> rowid,
     });
@@ -2254,6 +2305,11 @@ class $$LocalNotesTableFilterComposer
 
   ColumnFilters<String> get createSnapshot => $composableBuilder(
     column: $table.createSnapshot,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get tagsJson => $composableBuilder(
+    column: $table.tagsJson,
     builder: (column) => ColumnFilters(column),
   );
 
@@ -2317,6 +2373,11 @@ class $$LocalNotesTableOrderingComposer
     builder: (column) => ColumnOrderings(column),
   );
 
+  ColumnOrderings<String> get tagsJson => $composableBuilder(
+    column: $table.tagsJson,
+    builder: (column) => ColumnOrderings(column),
+  );
+
   ColumnOrderings<bool> get needsSync => $composableBuilder(
     column: $table.needsSync,
     builder: (column) => ColumnOrderings(column),
@@ -2365,6 +2426,9 @@ class $$LocalNotesTableAnnotationComposer
     builder: (column) => column,
   );
 
+  GeneratedColumn<String> get tagsJson =>
+      $composableBuilder(column: $table.tagsJson, builder: (column) => column);
+
   GeneratedColumn<bool> get needsSync =>
       $composableBuilder(column: $table.needsSync, builder: (column) => column);
 }
@@ -2409,6 +2473,7 @@ class $$LocalNotesTableTableManager
                 Value<String?> ownerUserId = const Value.absent(),
                 Value<String?> createKey = const Value.absent(),
                 Value<String?> createSnapshot = const Value.absent(),
+                Value<String?> tagsJson = const Value.absent(),
                 Value<bool> needsSync = const Value.absent(),
                 Value<int> rowid = const Value.absent(),
               }) => LocalNotesCompanion(
@@ -2421,6 +2486,7 @@ class $$LocalNotesTableTableManager
                 ownerUserId: ownerUserId,
                 createKey: createKey,
                 createSnapshot: createSnapshot,
+                tagsJson: tagsJson,
                 needsSync: needsSync,
                 rowid: rowid,
               ),
@@ -2435,6 +2501,7 @@ class $$LocalNotesTableTableManager
                 Value<String?> ownerUserId = const Value.absent(),
                 Value<String?> createKey = const Value.absent(),
                 Value<String?> createSnapshot = const Value.absent(),
+                Value<String?> tagsJson = const Value.absent(),
                 Value<bool> needsSync = const Value.absent(),
                 Value<int> rowid = const Value.absent(),
               }) => LocalNotesCompanion.insert(
@@ -2447,6 +2514,7 @@ class $$LocalNotesTableTableManager
                 ownerUserId: ownerUserId,
                 createKey: createKey,
                 createSnapshot: createSnapshot,
+                tagsJson: tagsJson,
                 needsSync: needsSync,
                 rowid: rowid,
               ),

@@ -62,11 +62,55 @@ func publicNotesTestPool(t *testing.T) *pgxpool.Pool {
 			version bigint NOT NULL DEFAULT 1,
 			created_at timestamptz NOT NULL,
 			updated_at timestamptz NOT NULL
+		);
+		CREATE TABLE notes.note_tags (
+			note_id uuid NOT NULL REFERENCES notes.notes(id) ON DELETE CASCADE,
+			tag varchar(100) NOT NULL,
+			PRIMARY KEY (note_id, tag)
 		);`)
 	if err != nil {
 		t.Fatal(err)
 	}
 	return pool
+}
+
+func TestListPublicPostgresFiltraTagExacta(t *testing.T) {
+	pool := publicNotesTestPool(t)
+	ctx := context.Background()
+	repo := NewNoteRepository(pool)
+	author := uuid.NewString()
+	reader := uuid.NewString()
+	ids := []string{uuid.NewString(), uuid.NewString()}
+	for i, id := range ids {
+		_, err := pool.Exec(ctx, `
+			INSERT INTO notes.notes
+				(id, user_id, title, external_file_id, visibility, created_at, updated_at)
+			VALUES ($1, $2, $3, $4, 'public', now(), now())`,
+			id, author, "note", "drive-"+id)
+		if err != nil {
+			t.Fatal(err)
+		}
+		tag := "educación de párvulos – prosecución de estudios"
+		if i == 1 {
+			tag += " avanzado"
+		}
+		if _, err := pool.Exec(ctx, `INSERT INTO notes.note_tags (note_id, tag) VALUES ($1, $2)`, id, tag); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	notes, _, err := repo.ListPublic(
+		ctx, nil, reader, "", "", "educación de párvulos – prosecución de estudios", "", 20,
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(notes) != 1 || notes[0].ID != ids[0] {
+		t.Fatalf("búsqueda por etiqueta = %+v, se esperaba solo %s", notes, ids[0])
+	}
+	if len(notes[0].Tags) != 1 || notes[0].Tags[0] != "educación de párvulos – prosecución de estudios" {
+		t.Fatalf("tags de respuesta = %#v", notes[0].Tags)
+	}
 }
 
 // TestListPublicByUserPostgres ejecuta la consulta keyset real contra
