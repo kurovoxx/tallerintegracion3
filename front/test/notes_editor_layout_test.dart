@@ -21,6 +21,7 @@ void main() {
     SharedPreferences.setMockInitialValues({});
     await SessionManager.saveSession(jwt(), {'id': 'owner'});
     final db = AppDatabase.forTesting(NativeDatabase.memory());
+    addTearDown(db.close);
     notesHttpClientOverride = MockClient((r) async {
       if (r.url.servicePath == '/notes/me') {
         return http.Response(

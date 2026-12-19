@@ -133,7 +133,7 @@ EdgeInsets _noteEditorInset(BuildContext context) {
 
 /// Alto mínimo útil para que el editor se estire con `Expanded`; con menos
 /// (teclado abierto, ventana muy baja) todo el formulario pasa a hacer scroll.
-const double _noteEditorExpandMinHeight = 520;
+const double _noteEditorExpandMinHeight = 640;
 
 class AllNotesScreen extends StatefulWidget {
   const AllNotesScreen({
@@ -6592,7 +6592,7 @@ class _CreateNoteDialogState extends State<_CreateNoteDialog> {
                 const SizedBox(height: 8),
                 ConstrainedBox(
                   constraints: BoxConstraints(
-                    maxHeight: constraints.maxHeight * 0.4,
+                    maxHeight: constraints.maxHeight * 0.3,
                   ),
                   child: SingleChildScrollView(child: footer),
                 ),
