@@ -210,6 +210,14 @@ func (p *PGSharedStore) ListNotesWithPendingPermissionSync(ctx context.Context, 
 	return p.repo.ListNotesWithPendingPermissionSync(ctx, nil, limit)
 }
 
+func (p *PGSharedStore) ListNotesWithRestrictedShares(ctx context.Context, limit int, afterNoteID string) ([]string, error) {
+	return p.repo.ListNotesWithRestrictedShares(ctx, nil, limit, afterNoteID)
+}
+
+func (p *PGSharedStore) ListNotesWithLinkShares(ctx context.Context, limit int, afterNoteID string) ([]string, error) {
+	return p.repo.ListNotesWithLinkShares(ctx, nil, limit, afterNoteID)
+}
+
 func (p *PGSharedStore) ListManagedPermissions(ctx context.Context, noteID string) ([]*model.DriveManagedPermission, error) {
 	return p.repo.ListManagedPermissions(ctx, nil, noteID)
 }

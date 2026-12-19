@@ -13,6 +13,7 @@ import (
 	"github.com/gin-gonic/gin"
 	"github.com/kurovoxx/tallerintegracion3/back/notes/internal/drive"
 	"github.com/kurovoxx/tallerintegracion3/back/notes/internal/middleware"
+	"github.com/kurovoxx/tallerintegracion3/back/notes/internal/model"
 	"github.com/kurovoxx/tallerintegracion3/back/notes/internal/service"
 	"github.com/kurovoxx/tallerintegracion3/back/notes/internal/utils"
 )
@@ -960,7 +961,15 @@ func (h *NoteHandler) Share(c *gin.Context) {
 		handleServiceError(c, err)
 		return
 	}
-	c.JSON(http.StatusCreated, gin.H{"shared_note_id": shared.ID})
+	resp := gin.H{"shared_note_id": shared.ID}
+	// Link compartido en grupo: la URL usa el origen público configurado de la
+	// app (misma ruta autenticada /notes/<uuid>); Restricted nunca expone URL.
+	if shared.AccessMode == "link" {
+		if linkURL := h.svc.GroupNoteLinkURL(noteID); linkURL != "" {
+			resp["link_url"] = linkURL
+		}
+	}
+	c.JSON(http.StatusCreated, resp)
 }
 
 // POST /notes/{id}/share-link
@@ -1123,10 +1132,17 @@ func (h *NoteHandler) ListGroupNotes(c *gin.Context) {
 			limit = v
 		}
 	}
-	notes, next, err := h.svc.ListGroupNotes(c.Request.Context(), userID, groupID, cursor, limit)
+	// ListGroupNotePairs expone junto a cada nota su vínculo (access_mode,
+	// shared_note_id, permission_sync_status) para que el frontend muestre el
+	// enlace solo en Link y permita retirar shares propios tras recargar.
+	pairs, next, err := h.svc.ListGroupNotePairs(c.Request.Context(), userID, groupID, cursor, limit)
 	if err != nil {
 		handleServiceError(c, err)
 		return
+	}
+	notes := make([]*model.Note, 0, len(pairs))
+	for _, p := range pairs {
+		notes = append(notes, p.Note)
 	}
 	// is_liked por nota en una consulta por página (no N+1): la pestaña de
 	// notas del grupo muestra el corazón propio sin pedir /stats por nota.
@@ -1135,18 +1151,49 @@ func (h *NoteHandler) ListGroupNotes(c *gin.Context) {
 		handleServiceError(c, err)
 		return
 	}
-	out := make([]gin.H, 0, len(notes))
-	for _, n := range notes {
+	// Perfil público del autor en una sola llamada batch por página. Nunca se
+	// expone user_id (UUID interno), correo ni datos privados; author_* solo
+	// contiene public_id, nombre visible y miniatura data URL de imagen.
+	authorProfiles := h.svc.GroupNoteAuthorProfiles(c.Request.Context(), pairs)
+	isGroupAdmin := h.svc.IsGroupAdmin(c.Request.Context(), userID, groupID)
+	out := make([]gin.H, 0, len(pairs))
+	for _, p := range pairs {
+		n := p.Note
 		isLiked := false
 		if st := stats[n.ID]; st != nil {
 			isLiked = st.IsLiked
 		}
 		item := gin.H{
-			"id": n.ID, "user_id": n.UserID, "title": n.Title,
+			"id": n.ID, "title": n.Title,
 			"visibility": n.Visibility, "likes_count": n.LikesCount,
 			"is_liked":   isLiked,
 			"version":    n.Version,
+			"can_unshare": n.UserID == userID || isGroupAdmin,
 			"created_at": n.CreatedAt.UTC().Format(time.RFC3339), "updated_at": n.UpdatedAt.UTC().Format(time.RFC3339),
+		}
+		if profile, ok := authorProfiles[n.UserID]; ok {
+			if profile.PublicID != "" {
+				item["author_public_id"] = profile.PublicID
+			}
+			if profile.DisplayName != "" {
+				item["author_display_name"] = profile.DisplayName
+			}
+			if profile.PhotoURL != "" {
+				item["author_photo_url"] = profile.PhotoURL
+			}
+		}
+		if p.Shared != nil {
+			item["access_mode"] = p.Shared.AccessMode
+			item["shared_note_id"] = p.Shared.ID
+			item["permission_sync_status"] = p.Shared.PermissionSyncStatus
+			// Solo Link expone link_url; Restricted no debe revelar una URL de
+			// acceso y, sin origen configurado, se omite para conservar el
+			// contrato anterior (el frontend usa buildNoteLink como fallback).
+			if p.Shared.AccessMode == "link" {
+				if linkURL := h.svc.GroupNoteLinkURL(n.ID); linkURL != "" {
+					item["link_url"] = linkURL
+				}
+			}
 		}
 		out = append(out, item)
 	}

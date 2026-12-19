@@ -132,6 +132,7 @@ func injectIdentityProfiles(svc *service.NoteService, cfg *config.Config) {
 	}
 	svc.SetPublicProfileResolver(client)
 	svc.SetAuthorPublicIDResolver(client)
+	svc.SetAuthorPublicProfileResolver(client)
 }
 
 // newPublicProfileResolver construye el cliente Identity que resuelve
@@ -180,6 +181,7 @@ func runServer(pool *pgxpool.Pool, driveClient drive.Client, cfg *config.Config)
 	svc := service.NewNoteService(noteStore, attStore, savedStore, likeStore, sharedStore, driveClient, social)
 	svc.SetPublicSnapshotStore(publicSnapshotStore)
 	svc.SetPublicViewerBaseURL(cfg.PublicViewerURL)
+	svc.SetPublicAppURL(cfg.PublicAppURL)
 	injectIdentityProfiles(svc, cfg)
 	locationStore := service.NewPGDriveLocationStore(pool)
 	if err := locationStore.EnsureSchema(context.Background()); err != nil {
@@ -237,6 +239,7 @@ func runServerMemory(driveClient drive.Client, cfg *config.Config) {
 	svc := service.NewNoteService(noteStore, attStore, savedStore, likeStore, sharedStore, driveClient, social)
 	svc.SetPublicSnapshotStore(service.NewMemoryPublicSnapshotStore())
 	svc.SetPublicViewerBaseURL(cfg.PublicViewerURL)
+	svc.SetPublicAppURL(cfg.PublicAppURL)
 	injectIdentityProfiles(svc, cfg)
 	svc.SetMemberDirectory(members)
 	tutorConversationStore = service.NewMemoryTutorConversationStore()

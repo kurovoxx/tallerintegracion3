@@ -218,6 +218,7 @@ func (s *NoteService) cleanNoteShares(ctx context.Context, userID, noteID, group
 			return ErrInternalDatabase
 		}
 		removed := make(map[string]bool)
+		removedWasLink := false
 		for _, share := range shares {
 			if share == nil {
 				continue
@@ -236,6 +237,9 @@ func (s *NoteService) cleanNoteShares(ctx context.Context, userID, noteID, group
 				return ErrInternalDatabase
 			}
 			removed[share.ID] = true
+			if share.AccessMode == "link" {
+				removedWasLink = true
+			}
 		}
 		if len(removed) > 0 {
 			if err := s.shared.MarkManagedPermissionsPending(lockCtx, noteID); err != nil {
@@ -250,7 +254,7 @@ func (s *NoteService) cleanNoteShares(ctx context.Context, userID, noteID, group
 		if err != nil {
 			return err
 		}
-		if err := s.syncDrivePermissions(lockCtx, note, desired, true); err != nil {
+		if err := s.syncDrivePermissions(lockCtx, note, desired, true, removedWasLink || hasLinkShare(remaining)); err != nil {
 			return err
 		}
 		remaining, err = s.shared.ListByNote(lockCtx, noteID)

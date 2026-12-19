@@ -33,6 +33,15 @@ type DriveEmailDirectory interface {
 	ListMemberDriveEmails(ctx context.Context, groupID string) ([]string, int, error)
 }
 
+// ConnectedDriveEmailResolver es una capacidad opcional de DriveEmailDirectory:
+// resuelve el correo de la cuenta Google Drive vigente de un usuario concreto.
+// Se usa para excluir del ACL administrado al propio autor (Drive no permite
+// revocar el permiso del owner). PGDriveEmailStore la implementa; los fakes de
+// tests que no la implementan conservan el comportamiento previo.
+type ConnectedDriveEmailResolver interface {
+	ConnectedDriveEmail(ctx context.Context, userID string) (string, error)
+}
+
 // driveEmailDirectory compone Social (user_id de miembros) con la lectura de
 // identity.oauth_connections (correo Google). No conoce roles ni permisos: solo
 // mapea user_id -> correo de la cuenta Drive conectada.
@@ -75,6 +84,19 @@ func (d *driveEmailDirectory) ListMemberDriveEmails(ctx context.Context, groupID
 		emails = append(emails, email)
 	}
 	return emails, withoutDrive, nil
+}
+
+// ConnectedDriveEmail delega en el store subyacente cuando implementa la
+// capacidad opcional; si no, devuelve "" (sin exclusión del autor).
+func (d *driveEmailDirectory) ConnectedDriveEmail(ctx context.Context, userID string) (string, error) {
+	if d == nil || d.store == nil {
+		return "", nil
+	}
+	resolver, ok := d.store.(ConnectedDriveEmailResolver)
+	if !ok {
+		return "", nil
+	}
+	return resolver.ConnectedDriveEmail(ctx, userID)
 }
 
 // PGDriveEmailStore implementa GoogleDriveEmailStore sobre PostgreSQL

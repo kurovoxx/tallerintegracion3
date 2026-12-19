@@ -297,6 +297,72 @@ func (r *SharedRepository) ListNotesWithPendingPermissionSync(ctx context.Contex
 	return out, rows.Err()
 }
 
+// ListNotesWithRestrictedShares devuelve IDs distintos de notas con al menos un
+// share restricted, ordenados por note_id para permitir paginación keyset
+// (afterNoteID) en la convergencia periódica de permisos por membresía.
+func (r *SharedRepository) ListNotesWithRestrictedShares(ctx context.Context, db DBTX, limit int, afterNoteID string) ([]string, error) {
+	if db == nil {
+		db = r.pool
+	}
+	if limit <= 0 || limit > 500 {
+		limit = 50
+	}
+	// Cursor vacío = primera página; NULLIF evita castear '' a uuid y usa el
+	// UUID nulo como cota inferior válida para cualquier note_id.
+	rows, err := db.Query(ctx, `
+		SELECT DISTINCT note_id
+		FROM notes.shared_notes
+		WHERE access_mode = 'restricted'
+		  AND note_id > COALESCE(NULLIF($2::text, '')::uuid, '00000000-0000-0000-0000-000000000000'::uuid)
+		ORDER BY note_id
+		LIMIT $1`, limit, afterNoteID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []string
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		out = append(out, id)
+	}
+	return out, rows.Err()
+}
+
+// ListNotesWithLinkShares devuelve IDs distintos de notas con al menos un
+// share link, ordenados por note_id para permitir paginación keyset
+// (afterNoteID) en la limpieza periódica de ACL públicas legacy.
+func (r *SharedRepository) ListNotesWithLinkShares(ctx context.Context, db DBTX, limit int, afterNoteID string) ([]string, error) {
+	if db == nil {
+		db = r.pool
+	}
+	if limit <= 0 || limit > 500 {
+		limit = 50
+	}
+	rows, err := db.Query(ctx, `
+		SELECT DISTINCT note_id
+		FROM notes.shared_notes
+		WHERE access_mode = 'link'
+		  AND note_id > COALESCE(NULLIF($2::text, '')::uuid, '00000000-0000-0000-0000-000000000000'::uuid)
+		ORDER BY note_id
+		LIMIT $1`, limit, afterNoteID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []string
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		out = append(out, id)
+	}
+	return out, rows.Err()
+}
+
 // ListManagedPermissions devuelve el estado conocido de los permisos de Drive
 // administrados por Notes para una nota (incluye filas pendientes/fallidas).
 func (r *SharedRepository) ListManagedPermissions(ctx context.Context, db DBTX, noteID string) ([]*model.DriveManagedPermission, error) {

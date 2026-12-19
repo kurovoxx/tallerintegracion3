@@ -10,6 +10,8 @@ import (
 	"time"
 
 	identityv1 "github.com/kurovoxx/tallerintegracion3/back/notes/internal/gen/identityv1"
+	"github.com/kurovoxx/tallerintegracion3/back/notes/internal/model"
+	"github.com/kurovoxx/tallerintegracion3/back/notes/internal/utils"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/metadata"
 	"google.golang.org/grpc/status"
@@ -73,6 +75,54 @@ func (c *PublicProfileClient) ResolvePublicProfile(ctx context.Context, publicID
 		return "", ErrUnavailable
 	}
 	return userID, nil
+}
+
+// LookupPublicProfiles resuelve en lote UUID -> perfil público seguro del
+// autor mediante IdentityService.LookupUsers (implementa
+// service.AuthorPublicProfileResolver). Solo conserva public_id válido,
+// display_name y miniatura de foto data URL de imagen (<=120000 caracteres);
+// el correo, UUID y demás campos de LookupUsers se descartan por completo.
+func (c *PublicProfileClient) LookupPublicProfiles(ctx context.Context, userIDs []string) (map[string]model.AuthorPublicProfile, error) {
+	out := map[string]model.AuthorPublicProfile{}
+	if len(userIDs) == 0 {
+		return out, nil
+	}
+	if c == nil || c.client == nil {
+		return nil, ErrUnavailable
+	}
+	callCtx, cancel := context.WithTimeout(ctx, c.timeout)
+	defer cancel()
+	callCtx = metadata.AppendToOutgoingContext(callCtx, metadataInternalKey, c.key)
+	resp, err := c.client.LookupUsers(callCtx, &identityv1.LookupUsersRequest{UserIds: userIDs})
+	if err != nil {
+		return nil, ErrUnavailable
+	}
+	for _, u := range resp.GetUsers() {
+		id := strings.TrimSpace(u.GetUserId())
+		if id == "" {
+			continue
+		}
+		code := utils.NormalizePublicID(u.GetPublicId())
+		if !utils.ValidatePublicID(code) {
+			code = ""
+		}
+		name := strings.TrimSpace(u.GetDisplayName())
+		photo := strings.TrimSpace(u.GetPhotoThumbUrl())
+		if !strings.HasPrefix(photo, "data:image/") ||
+			!strings.Contains(photo, ";base64,") ||
+			len(photo) > 120000 {
+			photo = ""
+		}
+		if code == "" && name == "" && photo == "" {
+			continue
+		}
+		out[id] = model.AuthorPublicProfile{
+			PublicID:    code,
+			DisplayName: name,
+			PhotoURL:    photo,
+		}
+	}
+	return out, nil
 }
 
 // LookupPublicIDs resuelve en lote UUID -> código público mediante

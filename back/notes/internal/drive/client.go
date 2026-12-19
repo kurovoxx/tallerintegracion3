@@ -690,13 +690,7 @@ func (m *MockClient) GrantLinkPermission(ctx context.Context, ownerUserID, fileI
 	return id, nil
 }
 
-func (m *MockClient) RevokePermissionByID(ctx context.Context, ownerUserID, fileID, permissionID string) error {
-	if err := m.checkOAuth(ownerUserID); err != nil {
-		return err
-	}
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	m.RevokeIDCalls = append(m.RevokeIDCalls, GrantCall{FileID: fileID, Email: permissionID, PermissionID: permissionID})
+func (m *MockClient) takeRevokeFailureLocked() error {
 	if m.RevokeFailures > 0 {
 		m.RevokeFailures--
 		if m.RevokeFailure != nil {
@@ -704,8 +698,43 @@ func (m *MockClient) RevokePermissionByID(ctx context.Context, ownerUserID, file
 		}
 		return errors.New("synthetic Drive revoke failure")
 	}
-	if m.RevokeErr != nil {
-		return m.RevokeErr
+	return m.RevokeErr
+}
+
+func (m *MockClient) RevokePermissionByID(ctx context.Context, ownerUserID, fileID, permissionID string) error {
+	if err := m.checkOAuth(ownerUserID); err != nil {
+		return err
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	// Si el ID corresponde a un permiso nominal (clave = correo, valor = ID),
+	// registrar la revocación en RevokeCalls con email + permission ID para
+	// conservar el contrato observable de los tests existentes. Los permisos
+	// anyone/link y los IDs desconocidos siguen registrándose en RevokeIDCalls.
+	nominalEmail := ""
+	if permissionID != "" {
+		for principal, id := range m.permissions[fileID] {
+			if id == permissionID && principal != "" && principal != permissionID {
+				nominalEmail = principal
+				break
+			}
+		}
+	}
+	if nominalEmail != "" {
+		m.RevokeCalls = append(m.RevokeCalls, GrantCall{FileID: fileID, Email: nominalEmail, PermissionID: permissionID})
+		if err := m.takeRevokeFailureLocked(); err != nil {
+			return err
+		}
+		for principal, id := range m.permissions[fileID] {
+			if principal == nominalEmail || id == permissionID {
+				delete(m.permissions[fileID], principal)
+			}
+		}
+		return nil
+	}
+	m.RevokeIDCalls = append(m.RevokeIDCalls, GrantCall{FileID: fileID, Email: permissionID, PermissionID: permissionID})
+	if err := m.takeRevokeFailureLocked(); err != nil {
+		return err
 	}
 	if permissionID == "" {
 		for id, email := range m.permissions[fileID] {
@@ -730,15 +759,8 @@ func (m *MockClient) RevokePermission(ctx context.Context, ownerUserID string, f
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	m.RevokeCalls = append(m.RevokeCalls, GrantCall{FileID: fileID, Email: granteeEmail, PermissionID: m.permissions[fileID][granteeEmail]})
-	if m.RevokeFailures > 0 {
-		m.RevokeFailures--
-		if m.RevokeFailure != nil {
-			return m.RevokeFailure
-		}
-		return errors.New("synthetic Drive revoke failure")
-	}
-	if m.RevokeErr != nil {
-		return m.RevokeErr
+	if err := m.takeRevokeFailureLocked(); err != nil {
+		return err
 	}
 	delete(m.permissions[fileID], granteeEmail)
 	return nil
@@ -749,15 +771,8 @@ func (m *MockClient) RevokeAllPermissions(ctx context.Context, ownerUserID strin
 	}
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	if m.RevokeFailures > 0 {
-		m.RevokeFailures--
-		if m.RevokeFailure != nil {
-			return m.RevokeFailure
-		}
-		return errors.New("synthetic Drive revoke failure")
-	}
-	if m.RevokeErr != nil {
-		return m.RevokeErr
+	if err := m.takeRevokeFailureLocked(); err != nil {
+		return err
 	}
 	delete(m.permissions, fileID)
 	return nil
@@ -782,6 +797,19 @@ func (m *MockClient) HasPermission(fileID, principal string) bool {
 	defer m.mu.RUnlock()
 	for email := range m.permissions[fileID] {
 		if strings.EqualFold(strings.TrimSpace(email), strings.TrimSpace(principal)) {
+			return true
+		}
+	}
+	return false
+}
+
+// HasAnyonePermission reports whether the mock ACL keeps an anyone/link
+// permission (stored with an empty email principal) for fileID.
+func (m *MockClient) HasAnyonePermission(fileID string) bool {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	for _, email := range m.permissions[fileID] {
+		if email == "" {
 			return true
 		}
 	}

@@ -67,6 +67,10 @@ type Config struct {
 	// PublicViewerURL es la base del visor estático de enlaces públicos
 	// (Cloudflare Pages). Vacío => el backend devuelve solo el token.
 	PublicViewerURL string
+	// PublicAppURL es el origen público de la app Sigma Academy para enlaces
+	// autenticados de notas compartidas en modo Link (`<base>/notes/<uuid>`).
+	// Vacío => el backend omite link_url y el frontend usa su fallback local.
+	PublicAppURL string
 }
 
 func Load() *Config {
@@ -110,6 +114,7 @@ func Load() *Config {
 		AITutorTimeout:         42 * time.Second, // IA: presupuesto total 41 s (AI_NOTE_TUTOR_TOTAL_TIMEOUT); Drive ≤15 s; ingress 60 s
 		AITutorMaxContextChars: 40000,
 		PublicViewerURL:        strings.TrimSpace(os.Getenv("PUBLIC_NOTES_VIEWER_URL")),
+		PublicAppURL:           strings.TrimSpace(os.Getenv("PUBLIC_NOTES_APP_URL")),
 	}
 	if cfg.SocialServiceURL == "" {
 		cfg.SocialServiceURL = "http://social:8083"
