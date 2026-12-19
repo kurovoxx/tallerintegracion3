@@ -305,13 +305,6 @@ class _MainShellState extends State<MainShell> {
       pageIndex: _homeIndex,
     ),
     _NavItem(
-      icon: Icons.person_rounded,
-      label: 'Perfil de usuario',
-      short: 'Perfil',
-      section: 'MI PERFIL',
-      pageIndex: _profileIndex,
-    ),
-    _NavItem(
       icon: Icons.person_add_rounded,
       label: 'Seguidos',
       section: 'MI PERFIL',
@@ -655,60 +648,75 @@ class _MainShellState extends State<MainShell> {
         : (profile?.email?.trim().isNotEmpty ?? false)
         ? profile!.email!.trim()
         : null;
-    return Padding(
-      padding: EdgeInsets.all(
-        isCollapsed ? AppDimens.spaceSm : AppDimens.spaceMd,
-      ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: <Widget>[
-          Row(
-            mainAxisAlignment: isCollapsed
-                ? MainAxisAlignment.center
-                : MainAxisAlignment.start,
-            children: <Widget>[
-              UserAvatar(
-                name: name ?? 'Mi cuenta',
-                size: 36,
-                photoUrl: profile?.photoThumbUrl ?? profile?.photoUrl,
-                borderRadius: BorderRadius.circular(AppDimens.radiusSoft),
-              ),
-              if (!isCollapsed) ...<Widget>[
-                const SizedBox(width: AppDimens.spaceSm),
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: <Widget>[
-                      Text(
-                        name ?? 'Mi cuenta',
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: TextStyle(
-                          fontWeight: FontWeight.w900,
-                          fontSize: 12,
-                          color: AppColors.text,
+    final footer = ClickCursor(
+      child: Semantics(
+        button: true,
+        label: 'Ir a mi perfil',
+        child: GestureDetector(
+          key: const ValueKey('sidebar-profile-footer'),
+          behavior: HitTestBehavior.opaque,
+          onTap: () => _onSelectPage(_profileIndex),
+          child: Padding(
+            padding: EdgeInsets.all(
+              isCollapsed ? AppDimens.spaceSm : AppDimens.spaceMd,
+            ),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: <Widget>[
+                Row(
+                  mainAxisAlignment: isCollapsed
+                      ? MainAxisAlignment.center
+                      : MainAxisAlignment.start,
+                  children: <Widget>[
+                    UserAvatar(
+                      key: const ValueKey('sidebar-profile-avatar'),
+                      name: name ?? 'Mi cuenta',
+                      size: 36,
+                      photoUrl: profile?.photoThumbUrl ?? profile?.photoUrl,
+                      borderRadius: BorderRadius.circular(AppDimens.radiusSoft),
+                    ),
+                    if (!isCollapsed) ...<Widget>[
+                      const SizedBox(width: AppDimens.spaceSm),
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: <Widget>[
+                            Text(
+                              name ?? 'Mi cuenta',
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: TextStyle(
+                                fontWeight: FontWeight.w900,
+                                fontSize: 12,
+                                color: AppColors.text,
+                              ),
+                            ),
+                            if (second != null)
+                              Text(
+                                second,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: TextStyle(
+                                  fontWeight: FontWeight.w600,
+                                  fontSize: 11,
+                                  color: AppColors.muted,
+                                ),
+                              ),
+                          ],
                         ),
                       ),
-                      if (second != null)
-                        Text(
-                          second,
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: TextStyle(
-                            fontWeight: FontWeight.w600,
-                            fontSize: 11,
-                            color: AppColors.muted,
-                          ),
-                        ),
                     ],
-                  ),
+                  ],
                 ),
               ],
-            ],
+            ),
           ),
-        ],
+        ),
       ),
     );
+    return isCollapsed
+        ? Tooltip(message: 'Ir a mi perfil', child: footer)
+        : footer;
   }
 }
 

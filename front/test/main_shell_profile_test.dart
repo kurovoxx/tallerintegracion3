@@ -11,6 +11,7 @@ import 'package:taller_integracion_front/core/services/session_manager.dart';
 import 'package:taller_integracion_front/core/services/social_service.dart';
 import 'package:taller_integracion_front/core/widgets/main_shell.dart';
 import 'package:taller_integracion_front/core/widgets/user_avatar.dart';
+import 'package:taller_integracion_front/features/academic/profile_screen.dart';
 
 const _thumb =
     'data:image/png;base64,'
@@ -112,6 +113,43 @@ void main() {
     expect(find.text('Nombre Nuevo'), findsOneWidget);
     expect(find.text('UFRO'), findsOneWidget);
     expect(find.text('Nombre Viejo'), findsNothing);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('sin botón Perfil de usuario: la foto inferior abre el perfil', (
+    tester,
+  ) async {
+    await SessionManager.saveSession('jwt-test', {'id': 'u'});
+    final social = SocialService(
+      client: MockClient((request) async {
+        return http.Response(
+          jsonEncode(_overview),
+          200,
+          headers: {'content-type': 'application/json'},
+        );
+      }),
+    );
+    addTearDown(social.dispose);
+    final profiles = ProfileService(
+      client: MockClient((request) async {
+        return http.Response(
+          jsonEncode(_profile),
+          200,
+          headers: {'content-type': 'application/json'},
+        );
+      }),
+    );
+    addTearDown(profiles.dispose);
+
+    await _pumpShell(tester, social, profiles);
+
+    expect(find.text('Perfil de usuario'), findsNothing);
+    expect(find.byType(ProfileScreen), findsNothing);
+
+    await tester.tap(find.byKey(const ValueKey('sidebar-profile-avatar')));
+    await tester.pumpAndSettle();
+
+    expect(find.byType(ProfileScreen), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
 }
