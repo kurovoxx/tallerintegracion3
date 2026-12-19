@@ -1329,6 +1329,7 @@ func (s *NoteService) ListPublicByPublicID(ctx context.Context, requesterID, raw
 		out = append(out, &model.PublicProfileNoteView{
 			ID:         n.ID,
 			Title:      n.Title,
+			Tags:       append([]string(nil), n.Tags...),
 			SubjectID:  n.SubjectID,
 			Visibility: n.Visibility,
 			LikesCount: st.LikesCount,

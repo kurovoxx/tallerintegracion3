@@ -91,6 +91,7 @@ NotesApi _notesApi({
                 <String, dynamic>{
                   'id': 'n1',
                   'title': 'Apunte público de Ana',
+                  'tags': ['cálculo', 'integrales'],
                   'subject_id': null,
                   'visibility': 'public',
                   'likes_count': 3,
@@ -163,6 +164,14 @@ void main() {
     expect(find.text('Apunte público de Ana'), findsOneWidget);
     expect(
       find.byKey(const ValueKey('public-profile-note-n1')),
+      findsOneWidget,
+    );
+    expect(
+      find.byKey(const ValueKey('public-profile-note-tag-n1-cálculo')),
+      findsOneWidget,
+    );
+    expect(
+      find.byKey(const ValueKey('public-profile-note-tag-n1-integrales')),
       findsOneWidget,
     );
     expect(find.byKey(const Key('like-n1')), findsOneWidget);

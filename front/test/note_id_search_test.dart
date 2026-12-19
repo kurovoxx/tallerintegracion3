@@ -91,6 +91,37 @@ void main() {
     expect(find.byKey(const Key('note-search-copy')), findsOneWidget);
   });
 
+  testWidgets('un apunte propio muestra sus etiquetas al verlo', (
+    tester,
+  ) async {
+    await _pump(
+      tester,
+      MockClient((req) async {
+        expect(req.url.path, '/notes/$_id');
+        return _json({
+          'id': _id,
+          'user_id': 'u',
+          'title': 'Mis integrales',
+          'content': 'Contenido',
+          'visibility': 'private',
+          'is_own': true,
+          'tags': ['cálculo', 'integrales'],
+        }, 200);
+      }),
+    );
+    await _searchFor(tester, _id);
+    expect(find.byKey(const Key('note-search-result')), findsOneWidget);
+    expect(
+      find.byKey(const ValueKey('note-search-tag-cálculo')),
+      findsOneWidget,
+    );
+    expect(
+      find.byKey(const ValueKey('note-search-tag-integrales')),
+      findsOneWidget,
+    );
+    expect(find.byKey(const Key('note-search-copy')), findsNothing);
+  });
+
   testWidgets('404: no existe o sin permiso', (tester) async {
     await _pump(
       tester,

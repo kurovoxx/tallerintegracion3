@@ -365,6 +365,7 @@ class PublicProfileNote {
     required this.id,
     required this.title,
     required this.interactions,
+    this.tags = const <String>[],
     this.subjectId,
     this.visibility = 'public',
     this.isOwn = false,
@@ -374,6 +375,7 @@ class PublicProfileNote {
 
   final String id;
   final String title;
+  final List<String> tags;
   final String? subjectId;
   final String visibility;
 
@@ -387,6 +389,7 @@ class PublicProfileNote {
       PublicProfileNote(
         id: id,
         title: title,
+        tags: tags,
         subjectId: subjectId,
         visibility: visibility,
         isOwn: isOwn,
@@ -400,6 +403,9 @@ class PublicProfileNote {
     return PublicProfileNote(
       id: id,
       title: (j['title'] as String?) ?? 'Sin título',
+      tags: (j['tags'] as List? ?? const []).whereType<String>().toList(
+        growable: false,
+      ),
       subjectId: j['subject_id'] as String?,
       visibility: (j['visibility'] as String?) ?? 'public',
       isOwn: j['is_own'] == true,

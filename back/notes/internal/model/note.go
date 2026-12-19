@@ -45,6 +45,7 @@ type PublicNote struct {
 	UserID     string    `json:"user_id"`
 	SubjectID  *string   `json:"subject_id,omitempty"`
 	Title      string    `json:"title"`
+	Tags       []string  `json:"tags,omitempty"`
 	Visibility string    `json:"visibility"`
 	LikesCount int       `json:"likes_count"`
 	Version    int64     `json:"version"`
@@ -202,6 +203,7 @@ type AuthorPublicProfile struct {
 type PublicProfileNoteView struct {
 	ID         string    `json:"id"`
 	Title      string    `json:"title"`
+	Tags       []string  `json:"tags"`
 	SubjectID  *string   `json:"subject_id,omitempty"`
 	Visibility string    `json:"visibility"`
 	LikesCount int       `json:"likes_count"`

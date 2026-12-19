@@ -176,6 +176,15 @@ func TestListPublicByUserPostgres(t *testing.T) {
 	insertSinArchivo(pNoFile, author, "pública sin archivo", "public", base.Add(8*time.Minute))
 	insertSinArchivo(pNoFileMid, author, "pública sin archivo intermedia", "public", base.Add(210*time.Second))
 
+	// Las etiquetas de los apuntes también viajan en el listado público del
+	// perfil para mostrarlas en la tarjeta antes de abrir el apunte.
+	if _, err := pool.Exec(ctx, `INSERT INTO notes.note_tags (note_id, tag) VALUES ($1, $2)`, p1, "cálculo"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := pool.Exec(ctx, `INSERT INTO notes.note_tags (note_id, tag) VALUES ($1, $2)`, p1, "integrales"); err != nil {
+		t.Fatal(err)
+	}
+
 	page1, next1, err := repo.ListPublicByUser(ctx, nil, author, "", 2)
 	if err != nil {
 		t.Fatal(err)
@@ -185,6 +194,9 @@ func TestListPublicByUserPostgres(t *testing.T) {
 	}
 	if next1 != p2 {
 		t.Fatalf("next_cursor = %q, want %q", next1, p2)
+	}
+	if len(page1[0].Tags) != 2 || page1[0].Tags[0] != "cálculo" || page1[0].Tags[1] != "integrales" {
+		t.Fatalf("tags de la página 1 = %#v, want [cálculo integrales]", page1[0].Tags)
 	}
 	for _, n := range page1 {
 		if n.ID == pPrivate || n.ID == pOther {

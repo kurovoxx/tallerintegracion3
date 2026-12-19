@@ -31,6 +31,7 @@ Map<String, Object?> _note({
   'id': _id,
   'user_id': 'autor',
   'title': 'Física I',
+  'tags': ['física', 'cinemática'],
   'content': content,
   'visibility': 'public',
   'is_own': isOwn,
@@ -102,6 +103,14 @@ void main() {
     );
 
     expect(find.byKey(const Key('note-preview-title')), findsOneWidget);
+    expect(
+      find.byKey(const ValueKey('note-preview-tag-física')),
+      findsOneWidget,
+    );
+    expect(
+      find.byKey(const ValueKey('note-preview-tag-cinemática')),
+      findsOneWidget,
+    );
     expect(find.textContaining('Cinemática'), findsOneWidget);
     // Markdown real: sin asteriscos ni almohadillas crudas.
     expect(find.textContaining('**'), findsNothing);

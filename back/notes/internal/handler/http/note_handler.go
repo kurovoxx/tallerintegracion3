@@ -335,16 +335,17 @@ func (h *NoteHandler) ListMy(c *gin.Context) {
 // No incluye user_id (UUID interno), external_file_id, sync_status ni content:
 // el autor solo se identifica por el public_id de la ruta.
 type publicProfileNoteResponse struct {
-	ID         string  `json:"id"`
-	Title      string  `json:"title"`
-	SubjectID  *string `json:"subject_id,omitempty"`
-	Visibility string  `json:"visibility"`
-	LikesCount int     `json:"likes_count"`
-	SavesCount int     `json:"saves_count"`
-	IsLiked    bool    `json:"is_liked"`
-	IsSaved    bool    `json:"is_saved"`
-	CreatedAt  string  `json:"created_at"`
-	UpdatedAt  string  `json:"updated_at"`
+	ID         string   `json:"id"`
+	Title      string   `json:"title"`
+	Tags       []string `json:"tags"`
+	SubjectID  *string  `json:"subject_id,omitempty"`
+	Visibility string   `json:"visibility"`
+	LikesCount int      `json:"likes_count"`
+	SavesCount int      `json:"saves_count"`
+	IsLiked    bool     `json:"is_liked"`
+	IsSaved    bool     `json:"is_saved"`
+	CreatedAt  string   `json:"created_at"`
+	UpdatedAt  string   `json:"updated_at"`
 
 	// IsOwn: el solicitante es el autor (buscó su propio código). La app
 	// oculta «Guardar» sin conocer el UUID del autor.
@@ -379,9 +380,14 @@ func (h *NoteHandler) ListPublicByPublicID(c *gin.Context) {
 	}
 	out := make([]publicProfileNoteResponse, 0, len(notes))
 	for _, n := range notes {
+		tags := n.Tags
+		if tags == nil {
+			tags = []string{}
+		}
 		out = append(out, publicProfileNoteResponse{
 			ID:         n.ID,
 			Title:      n.Title,
+			Tags:       tags,
 			SubjectID:  n.SubjectID,
 			Visibility: n.Visibility,
 			LikesCount: n.LikesCount,
@@ -1170,10 +1176,10 @@ func (h *NoteHandler) ListGroupNotes(c *gin.Context) {
 		item := gin.H{
 			"id": n.ID, "title": n.Title,
 			"visibility": n.Visibility, "likes_count": n.LikesCount,
-			"is_liked":   isLiked,
-			"version":    n.Version,
+			"is_liked":    isLiked,
+			"version":     n.Version,
 			"can_unshare": n.UserID == userID || isGroupAdmin,
-			"created_at": n.CreatedAt.UTC().Format(time.RFC3339), "updated_at": n.UpdatedAt.UTC().Format(time.RFC3339),
+			"created_at":  n.CreatedAt.UTC().Format(time.RFC3339), "updated_at": n.UpdatedAt.UTC().Format(time.RFC3339),
 		}
 		if profile, ok := authorProfiles[n.UserID]; ok {
 			if profile.PublicID != "" {

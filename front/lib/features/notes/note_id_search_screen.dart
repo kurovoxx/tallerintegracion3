@@ -431,6 +431,22 @@ class NoteSearchResultCard extends StatelessWidget {
               ),
             ],
           ),
+          if (note.tags.isNotEmpty) ...[
+            const SizedBox(height: AppDimens.spaceSm),
+            Wrap(
+              spacing: AppDimens.spaceSm,
+              runSpacing: AppDimens.spaceSm,
+              children: <Widget>[
+                for (final tag in note.tags)
+                  NeobrutalistBadge(
+                    key: ValueKey('note-search-tag-$tag'),
+                    label: '#$tag',
+                    tone: NeobrutalistTone.accent,
+                    compact: true,
+                  ),
+              ],
+            ),
+          ],
           const SizedBox(height: AppDimens.spaceMd),
           Container(
             padding: const EdgeInsets.all(AppDimens.spaceMd),
