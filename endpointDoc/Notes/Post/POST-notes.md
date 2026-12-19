@@ -112,7 +112,7 @@ Finalmente devuelve `201 {"note_id"}`, y la pantalla `AllNotesScreen` utiliza es
 | `service/create_replay_expiry_test.go:18,58` | `TestCreateRetryAfterReplayWindowAdoptsExistingNote`, `TestCreateConcurrentRetriesSameKeyCreateOneNote` | Idempotencia tras expirar y concurrencia | Unitaria |
 | `service/rollback_test.go:532,565,591,621,738,777` | `TestIdempotencyCreate*` | Replay, hash distinto, claim en curso/expirado, recuperación tras crash | Unitaria |
 | `rollback_test.go:926` | `TestCreateAndUpdateSanitizeContent` | Sanitización XSS | Unitaria |
-| `service/drive_permissions_test.go:303` | `TestPublicCreateAndLinkShareFailWhenGrantFails` | Pública: si falla el permiso `anyone`, falla la creación | Unitaria |
+| `service/drive_permissions_test.go:336` | `TestPublicCreateFailsWhenGrantFailsAndLinkShareNeverGrants` | Pública: si falla el permiso `anyone`, falla la creación; un share `link` posterior nunca otorga `anyone` | Unitaria |
 | `back/notes/internal/repository/idempotency_integration_test.go:16,77` | `TestIdempotencyKeyClaimCompleteAndReclaim`, `TestIdempotencyPreassignedResourceID` | Claves en Postgres real | Integración (`NOTES_TEST_DATABASE_URL`) |
 | `back/notes/internal/handler/grpc/server_test.go:223` | `TestCreateNotePersistsAndReturnsID` | Mismo servicio vía gRPC (bufconn) | Unitaria gRPC |
 | `front/test/notes_create_sync_test.dart:211,249,323,350` | tests 7, 8–14, 13, 15 | Flujo de creación y sincronización en la pantalla (HTTP falso) | Widget |
