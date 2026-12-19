@@ -1054,6 +1054,54 @@ func (m *MemorySharedStore) ListNotesWithPendingPermissionSync(ctx context.Conte
 	return ids, nil
 }
 
+// ListNotesWithRestrictedShares replica la consulta PG: notas con algún share
+// restricted, ordenadas por note_id y filtradas a note_id > afterNoteID.
+func (m *MemorySharedStore) ListNotesWithRestrictedShares(ctx context.Context, limit int, afterNoteID string) ([]string, error) {
+	if limit <= 0 || limit > 500 {
+		limit = 50
+	}
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	seen := map[string]bool{}
+	var ids []string
+	for _, s := range m.shared {
+		if s.AccessMode != "restricted" || s.NoteID <= afterNoteID || seen[s.NoteID] {
+			continue
+		}
+		seen[s.NoteID] = true
+		ids = append(ids, s.NoteID)
+	}
+	sort.Strings(ids)
+	if len(ids) > limit {
+		ids = ids[:limit]
+	}
+	return ids, nil
+}
+
+// ListNotesWithLinkShares replica la consulta PG: notas con algún share link,
+// ordenadas por note_id y filtradas a note_id > afterNoteID.
+func (m *MemorySharedStore) ListNotesWithLinkShares(ctx context.Context, limit int, afterNoteID string) ([]string, error) {
+	if limit <= 0 || limit > 500 {
+		limit = 50
+	}
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	seen := map[string]bool{}
+	var ids []string
+	for _, s := range m.shared {
+		if s.AccessMode != "link" || s.NoteID <= afterNoteID || seen[s.NoteID] {
+			continue
+		}
+		seen[s.NoteID] = true
+		ids = append(ids, s.NoteID)
+	}
+	sort.Strings(ids)
+	if len(ids) > limit {
+		ids = ids[:limit]
+	}
+	return ids, nil
+}
+
 func (m *MemorySharedStore) ListManagedPermissions(ctx context.Context, noteID string) ([]*model.DriveManagedPermission, error) {
 	m.mu.RLock()
 	defer m.mu.RUnlock()

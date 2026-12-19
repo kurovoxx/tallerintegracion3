@@ -1,12 +1,13 @@
 // Package interceptor provee los interceptores gRPC del servicio notes
 // (tarea 2): auth JWT de usuario + auth interno servicio-a-servicio
-// (x-internal-key, solo UnshareAll) + logging.
+// (x-internal-key, RPCs internos) + logging.
 //
 // A diferencia de Social (todo interno), Notes expone RPCs de usuario: la
 // mayoría se autentica con el JWT del llamante (metadata "authorization") y
-// solo UnshareAll, que consume Social, usa el secreto compartido. La
-// separación es deliberada para no reintroducir el IDOR que en el HTTP se
-// parchea validando el JWT de usuario en el handler.
+// los RPCs internos que consume Social (UnshareAll, ReconcileGroupPermissions
+// y borrado de cuenta) usan el secreto compartido. La separación es
+// deliberada para no reintroducir el IDOR que en el HTTP se parchea validando
+// el JWT de usuario en el handler.
 package interceptor
 
 import (
@@ -93,12 +94,14 @@ func NewJWTAuth(validator middleware.JWTValidator, gates ...middleware.AccountAc
 	}
 }
 
-// NewAuthRouter enruta la autenticación por método: UnshareAll (servicio-a-
-// servicio) usa el interceptor interno; el resto usa JWT de usuario. Así el
-// servidor monta un solo interceptor de auth encadenado tras el logging.
+// NewAuthRouter enruta la autenticación por método: los RPCs internos
+// servicio-a-servicio usan el interceptor interno; el resto usa JWT de
+// usuario. Así el servidor monta un solo interceptor de auth encadenado tras
+// el logging.
 func NewAuthRouter(jwt, internal grpc.UnaryServerInterceptor) grpc.UnaryServerInterceptor {
 	return func(ctx context.Context, req any, info *grpc.UnaryServerInfo, handler grpc.UnaryHandler) (any, error) {
 		if info.FullMethod == notesv1.NotesService_UnshareAll_FullMethodName ||
+			info.FullMethod == notesv1.NotesService_ReconcileGroupPermissions_FullMethodName ||
 			info.FullMethod == notesv1.NotesService_BeginAccountDeletion_FullMethodName ||
 			info.FullMethod == notesv1.NotesService_AccountDeletionCleanup_FullMethodName {
 			return internal(ctx, req, info, handler)

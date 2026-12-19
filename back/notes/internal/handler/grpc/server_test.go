@@ -218,6 +218,103 @@ func TestUnshareAllWithCorrectInternalKeySucceeds(t *testing.T) {
 	}
 }
 
+func TestReconcileGroupPermissionsWithoutInternalKeyIsUnauthenticated(t *testing.T) {
+	h := newHarness(t)
+	_, err := h.client.ReconcileGroupPermissions(context.Background(), &notesv1.ReconcileGroupPermissionsRequest{
+		GroupId: uuid.NewString(),
+	})
+	wantCode(t, err, codes.Unauthenticated)
+}
+
+func TestReconcileGroupPermissionsWithUserJWTIsUnauthenticated(t *testing.T) {
+	h := newHarness(t)
+	_, err := h.client.ReconcileGroupPermissions(h.userCtx(t, uuid.NewString()), &notesv1.ReconcileGroupPermissionsRequest{
+		GroupId: uuid.NewString(),
+	})
+	wantCode(t, err, codes.Unauthenticated)
+}
+
+func TestReconcileGroupPermissionsWithInvalidInternalKeyIsUnauthenticated(t *testing.T) {
+	h := newHarness(t)
+	_, err := h.client.ReconcileGroupPermissions(h.internalCtx("clave-incorrecta"), &notesv1.ReconcileGroupPermissionsRequest{
+		GroupId: uuid.NewString(),
+	})
+	wantCode(t, err, codes.Unauthenticated)
+}
+
+func TestReconcileGroupPermissionsRejectsInvalidGroup(t *testing.T) {
+	h := newHarness(t)
+	_, err := h.client.ReconcileGroupPermissions(h.internalCtx(testInternalKey), &notesv1.ReconcileGroupPermissionsRequest{
+		GroupId: "no-es-uuid",
+	})
+	wantCode(t, err, codes.InvalidArgument)
+}
+
+// testDriveDirectory implementa service.DriveEmailDirectory en el paquete grpc.
+type testDriveDirectory struct {
+	emails map[string][]string
+}
+
+func (d *testDriveDirectory) ListMemberDriveEmails(_ context.Context, groupID string) ([]string, int, error) {
+	return append([]string(nil), d.emails[groupID]...), 0, nil
+}
+
+// El RPC interno delega en el servicio y converge los permisos Drive de las
+// notas restricted al cambiar los integrantes del grupo.
+func TestReconcileGroupPermissionsWithInternalKeyConverges(t *testing.T) {
+	h := newHarness(t)
+	owner, group := uuid.NewString(), uuid.NewString()
+	h.social.AddAdmin(owner, group)
+	dir := &testDriveDirectory{emails: map[string][]string{
+		group: {"ina@gmail.com"},
+	}}
+	h.svc.SetDriveEmailDirectory(dir)
+
+	ctx := h.userCtx(t, owner)
+	created, err := h.client.CreateNote(ctx, &notesv1.CreateNoteRequest{
+		Title: "restricted", Visibility: "private", Content: strptr("body"),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := h.client.ShareNote(ctx, &notesv1.ShareNoteRequest{
+		NoteId: created.GetNoteId(), GroupId: group, AccessMode: "restricted",
+	}); err != nil {
+		t.Fatalf("share restricted: %v", err)
+	}
+	if len(h.drive.GrantCalls) != 1 || h.drive.GrantCalls[0].Email != "ina@gmail.com" {
+		t.Fatalf("grant inicial inesperado: %v", h.drive.GrantCalls)
+	}
+
+	// Alta de miembro notificada por Social vía RPC interno.
+	dir.emails[group] = []string{"ina@gmail.com", "nuevo@gmail.com"}
+	if _, err := h.client.ReconcileGroupPermissions(h.internalCtx(testInternalKey), &notesv1.ReconcileGroupPermissionsRequest{
+		GroupId: group,
+	}); err != nil {
+		t.Fatalf("reconcile group permissions: %v", err)
+	}
+	if len(h.drive.GrantCalls) != 2 || h.drive.GrantCalls[1].Email != "nuevo@gmail.com" {
+		t.Fatalf("debe concederse el nuevo miembro: %v", h.drive.GrantCalls)
+	}
+
+	// Baja: se revoca el correo del miembro saliente.
+	dir.emails[group] = []string{"nuevo@gmail.com"}
+	if _, err := h.client.ReconcileGroupPermissions(h.internalCtx(testInternalKey), &notesv1.ReconcileGroupPermissionsRequest{
+		GroupId: group,
+	}); err != nil {
+		t.Fatalf("reconcile baja: %v", err)
+	}
+	revoked := false
+	for _, c := range h.drive.RevokeCalls {
+		if c.Email == "ina@gmail.com" {
+			revoked = true
+		}
+	}
+	if !revoked {
+		t.Fatalf("debe revocarse el miembro saliente: %v", h.drive.RevokeCalls)
+	}
+}
+
 // --- Metadata de notas ---
 
 func TestCreateNotePersistsAndReturnsID(t *testing.T) {

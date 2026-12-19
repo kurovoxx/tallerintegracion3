@@ -21,7 +21,7 @@ Edita título, visibilidad y/o contenido de una nota propia con bloqueo optimist
 {"title":"Álgebra lineal","content":"# Matrices\n\nDeterminantes","version":3}
 ```
 
-**Visibilidad public/private en edición:** cambiar `visibility` actualiza `notes.notes.visibility` y recalcula los permisos de Drive: pasar a `public` otorga `anyone`/`reader`; pasar a `private` revoca `anyone` salvo que algún share `link` lo siga necesitando. Los permisos por correo de grupos `restricted` se conservan (`L1263-1291`, `L1333-1337`; ver [COMUN §5](../COMUN-notes.md#5-ciclo-de-vida-de-los-permisos-de-drive)).
+**Visibilidad public/private en edición:** cambiar `visibility` actualiza `notes.notes.visibility` y recalcula los permisos de Drive: pasar a `public` otorga `anyone/reader` (`allowFileDiscovery=false`, `GrantLinkPermission`); pasar a `private` **siempre** revoca `anyone` (por su permission ID almacenado o barrido de ID vacío si falta/Drive responde 400/404) y barre cualquier `anyone` residual antiguo, aunque existan shares `link` o aunque no haya shares, porque un share `link` nunca necesita ni otorga `anyone`. Los permisos por correo de grupos `restricted` se conservan ([COMUN §5](../COMUN-notes.md#5-ciclo-de-vida-de-los-permisos-de-drive)).
 
 ## Res
 
@@ -58,7 +58,7 @@ Edita título, visibilidad y/o contenido de una nota propia con bloqueo optimist
 2. Si cambia `content` y **no** hay `external_file_id`: crea el archivo y guarda su ID (self-healing, `L1201-1239`).
 3. Si solo cambia `title`: renombra el archivo en Drive (`L1240-1262`).
 4. UPDATE condicional por versión en `notes.notes` (`L1302`).
-5. Si cambió la visibilidad o se creó el archivo: sincroniza permisos de Drive y `notes.drive_managed_permissions` (`L1333-1337`). Un fallo aquí **no** revierte el PATCH: queda `failed` para el reconciliador.
+5. Si cambió la visibilidad o se creó el archivo: sincroniza permisos de Drive y `notes.drive_managed_permissions` (`syncDrivePermissions` con `legacyLinkExists`/`sweepLegacyAnyone`; en `public→private` se barre siempre el `anyone` residual; en archivo nuevo se barre residual por si existiera ACL previo). Un fallo aquí **no** revierte el PATCH: los permisos no se marcan `in_sync` hasta aplicarse y queda `failed` para el reconciliador.
 
 **Compensaciones:** si el UPDATE falla tras modificar Drive, se revierte el archivo al snapshot (`compensateDriveUpdate`, `L1346-1355`) y la nota queda `failed_sync`; si la reversión también falla se encola `update_file` en `notes.drive_reconciliation_queue`.
 
@@ -95,7 +95,7 @@ Finalmente devuelve `200 {id, title, visibility, version, updated_at}`, y la pan
 | `note_postgres_edit_test.go:23` | `TestPostgresConsecutiveNoteEdits` | Ediciones consecutivas contra Postgres | Integración (`NOTES_TEST_DATABASE_URL`) |
 | `back/notes/internal/service/note_service_test.go:217,660` | `TestUpdateOnlyAuthor`, `TestEditPrivateNoteForbidden` | Solo el autor edita | Unitaria |
 | `note_service_test.go:970,993,1022` | `TestDriveUpdateSyncsContent`, `TestDriveUpdateRecreatesMissingFile`, `TestDriveUpdateNotFoundMapsNoteUnavailable` | Escritura, self-healing y `note_unavailable` | Unitaria |
-| `service/drive_permissions_test.go:281,368` | `TestVisibilityUpdatesDriveLink`, `TestLegacyPublicNoteRevokesLinkOnVisibilityChange` | Cambio de visibilidad otorga/revoca `anyone` | Unitaria |
+| `service/drive_permissions_test.go:75,314,336,381` | `TestLinkShareDoesNotGrantAnyoneAndKeepsPublicAcl`, `TestVisibilityUpdatesDriveLink`, `TestPublicCreateFailsWhenGrantFailsAndLinkShareNeverGrants`, `TestLegacyPublicNoteRevokesLinkOnVisibilityChange` | Pasar a `public` otorga `anyone`; pasar a `private` siempre revoca/barre `anyone` (incluso con Link); Link nunca otorga `anyone` | Unitaria |
 | `service/remediation_v3_test.go:18,63` | `TestUpdateSnapshotFailureAbortsWithoutMutation`, `TestUpdatePGFailureMarksFailedSync` | Snapshot y `failed_sync` | Unitaria |
 | `service/rollback_test.go:184,217` | `TestRefactorUpdatePGFailureRevertsDrive`, `TestUpdateSelfHealingRollbackOnDBFailure` | Compensaciones | Unitaria |
 | `service/spec95_test.go:99,171` | `TestUpdateIdempotencyReplayAndErrorCleanup`, `TestUpdateIdempotencyInFlightRejectsConcurrent` | Idempotencia en servicio | Unitaria |

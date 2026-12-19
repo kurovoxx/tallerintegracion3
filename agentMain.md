@@ -53,15 +53,69 @@ directamente dentro de la app.
   clona el archivo en el Drive de quien copia).
 - Likes (`POST/DELETE /notes/{id}/like`), con `likes_count` desnormalizado y actualizado
   transaccionalmente.
-- **Compartir con grupo** (`POST /notes/{id}/share`): admite dos modos de acceso —
-  `link` (cualquiera con el enlace puede ver) o `restricted` (permiso nominal por email a
-  cada miembro del grupo). Al compartir, se resuelve una sola vez si el autor es admin del
-  grupo (`is_admin_note`), evitando cruzar al schema de Social en cada lectura posterior.
-- Moderación: un admin del grupo puede retirar un apunte compartido
-  (`DELETE /notes/shared/{id}`) sin borrar el original.
+- **Compartir con grupo** (`POST /notes/{id}/share`): solo el autor de la nota que además
+  sea miembro del grupo y admin o miembro con `can_share_notes` (Social `IsAdmin` /
+  `CanShareNotes`). Admite dos modos de acceso que no se convierten automáticamente entre
+  sí:
+  - `link`: cualquier usuario **autenticado** de Sigma con el ID o el enlace
+    `<origen>/notes/<uuid>` puede leer mediante `GET /notes/:id` (no hay acceso anónimo;
+    solo el autor edita). La lectura es **mediada por el backend** con el token Drive del
+    autor; `link` **no otorga permisos en Drive** (nunca `anyone`/`reader` ni
+    `GrantLinkPermission`; `anyone` queda reservado a `visibility=public`). Los `anyone`
+    residuales de la política anterior se barren por ID almacenado o por barrido de ID
+    vacío si falta o Drive responde 400/404 (nunca por correo; 404 idempotente) y en el
+    reconciliador periódico `reconcileLinkShareNotes`. El backend emite `link_url` solo en
+    shares `link` cuando `PUBLIC_NOTES_APP_URL` es un origen `http`/`https` válido (en k8s
+    el Ingress existente `https://ti3-brojas.dev.censei.cl`); el frontend lo prefiere con
+    `resolveNoteLink` y cae a `buildNoteLink` (web: origen actual; nativo: Pillán) si
+    falta o es inválido. La tarjeta `link` muestra un **control compacto de copia**
+    (`NeobrutalistButton` con icono de copiar, `Copiar`/`Copiando…`, tooltip y semántica
+    `Copiar enlace`, snackbar `Enlace copiado.`, error `No se pudo copiar el enlace.`), sin
+    bloque de URL visible ni `SelectableText`; `restricted` no tiene control de copia. Los
+    textos de modo son los mismos en el modal del grupo y en el modal global. El deep link
+    `/notes/<uuid>` abre el visor autenticado por ID de solo lectura tras el login; no se
+    usa el visor público `/n/<token>` (snapshot anónimo de nota pública).
+  - `restricted`: solo miembros actuales del grupo pueden leer (`Social.IsMember` en cada
+    lectura) y el `.md` se descarga con el token del autor; en Drive se otorga `reader` por
+    correo Google de cada miembro con Drive conectado (el correo Drive del autor se excluye
+    del ACL administrado porque ya es owner; miembros sin Drive se omiten, no generan error
+    de sincronización y pueden leer en Sigma mientras sean miembros). Los cambios de
+    membresía (alta/baja/expulsión/ban/borrado de cuenta) notifican a Notes vía RPC interno
+    `ReconcileGroupPermissions` (best-effort gRPC con `x-internal-key`) y el reconciliador
+    periódico converge como respaldo sin re-compartir manualmente: al conectar Drive más
+    tarde, el siguiente tick (~30 s, lote 20 por cursor keyset, lectura viva de
+    `identity.oauth_connections`) concede `reader` automáticamente. La revocación prefiere
+    el `drive_permission_id` persistido (`RevokePermissionByID`) con fallback al correo
+    Google guardado solo si el ID falta o Drive lo rechaza como inválido (400/404), nunca
+    al correo Sigma, sin tocar owner/miembros vigentes; 404 es idempotente y 403/5xx dejan
+    `failed` para reintento. El cliente real omite `pageToken` vacío (corrige el 403
+    `pageTokenExpired` que dejaba filas `failed` cada tick). El cambio de modalidad usa
+    `DELETE /notes/shared/{id}` + `POST /notes/{id}/share` (el share duplicado da 409):
+    `Link → Restricted` barre el `anyone` residual (por ID o barrido de ID vacío, nunca
+    por correo) y concede `reader` solo a correos Google de miembros, sin volver a otorgar
+    `anyone`; `Restricted → Link` revoca los permisos individuales por ID, conserva al
+    owner, no otorga `anyone` y también barre cualquier `anyone` residual. `anyone` solo
+    permanece en notas `public`. La transición no se marca `in_sync` hasta aplicarse y los
+    fallos parciales quedan `failed`/`pending` para reintento. Los fallos de permisos quedan
+    visibles en `permission_sync_status`; la API/UI de `restricted` no expone `link_url`.
+  Al compartir, se resuelve una sola vez si el autor es admin del grupo
+  (`is_admin_note`), evitando cruzar al schema de Social en cada lectura posterior.
+- Moderación y retiro: un admin del grupo o el autor puede retirar un apunte compartido
+  (`DELETE /notes/shared/{id}`) sin borrar el original. El listado expone `can_unshare`
+  (autor o admin) y ya no expone `user_id`; el frontend habilita "Dejar de compartir" con
+  `can_unshare` más el fallback de vínculo creado en la sesión.
 - Listado de apuntes de un grupo (`GET /groups/{id}/notes`), ordenado por admin primero,
   luego likes, luego seguidores del autor, luego fecha — con índice compuesto que cubre el
-  filtro principal y paginación por cursor donde el orden lo permite.
+  filtro principal y paginación por cursor donde el orden lo permite. Cada nota incluye
+  `can_unshare`, `author_public_id`/`author_display_name`/`author_photo_url` opcionales
+  (perfil público seguro resuelto en lote con Identity, sin correo/UUID interno),
+  `access_mode`, `shared_note_id` y `permission_sync_status` del vínculo, y `link_url`
+  opcional solo en `link` con `PUBLIC_NOTES_APP_URL` configurado (HTTP-only; gRPC no lo
+  incluye). La tarjeta muestra la identidad pública del autor (`GroupNoteAuthor`: foto o
+  iniciales, nombre o fallback `Autor <código>`/`Autor`, hover, tooltip y clic en
+  nombre/avatar que abre el perfil público vía `openPublicProfile` si hay código válido).
+  Las pruebas usan fakes/mocks; la validación en Google Drive real está pendiente (guía
+  práctica en `endpointDoc/Notes/COMUN-notes.md` §8).
 
 ### 2.3 Social — núcleo de grupos
 
@@ -160,9 +214,6 @@ directamente dentro de la app.
 
 - **Feed general de descubrimiento**: cursos/apuntes públicos de la comunidad, con
   búsqueda difusa y actualización periódica (no en vivo). Sigue diferido.
-- **Extensión de `access_mode: restricted`**: hoy no otorga acceso automático a quien se
-  une a un grupo después de que una nota ya fue compartida en ese modo — pendiente de
-  resolver si se vuelve un problema real de uso.
 - **Cifrado de apuntes privados** antes de subirlos a Drive, para que ni Google pueda leer
   su contenido en texto plano.
 

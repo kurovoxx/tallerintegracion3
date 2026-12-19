@@ -21,6 +21,14 @@ func TestLoadSocialServiceURLOverride(t *testing.T) {
 	}
 }
 
+func TestLoadPublicNotesAppURL(t *testing.T) {
+	t.Setenv("PUBLIC_NOTES_APP_URL", "  https://sigma.test/  ")
+	cfg := Load()
+	if cfg.PublicAppURL != "https://sigma.test/" {
+		t.Fatalf("PublicAppURL = %q; want https://sigma.test/", cfg.PublicAppURL)
+	}
+}
+
 func TestLoadSocialTimeout(t *testing.T) {
 	t.Setenv("SOCIAL_TIMEOUT", "1500ms")
 	cfg := Load()

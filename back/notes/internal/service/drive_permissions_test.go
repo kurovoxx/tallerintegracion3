@@ -22,7 +22,7 @@ func TestComputeDesiredDrivePermissions(t *testing.T) {
 	}{
 		{"private", "private", nil, DesiredDrivePermissions{Emails: []string{}}},
 		{"public", "public", nil, DesiredDrivePermissions{Anyone: true, Emails: []string{}}},
-		{"link", "private", []*model.SharedNote{{GroupID: "a", AccessMode: "link"}}, DesiredDrivePermissions{Anyone: true, Emails: []string{}}},
+		{"link", "private", []*model.SharedNote{{GroupID: "a", AccessMode: "link"}}, DesiredDrivePermissions{Emails: []string{}}},
 		{"restricted union", "private", []*model.SharedNote{{GroupID: "a", AccessMode: "restricted"}, {GroupID: "b", AccessMode: "restricted"}}, DesiredDrivePermissions{Emails: []string{"ana@example.com", "ben@example.com", "cal@example.com"}}},
 		{"public restricted", "public", []*model.SharedNote{{GroupID: "a", AccessMode: "restricted"}}, DesiredDrivePermissions{Anyone: true, Emails: []string{"ana@example.com", "ben@example.com"}}},
 	} {
@@ -72,7 +72,7 @@ func TestUnsharePreservesOtherGroupPermissions(t *testing.T) {
 	}
 }
 
-func TestLinkShareLifecyclePreservesPublicAndOtherLinks(t *testing.T) {
+func TestLinkShareDoesNotGrantAnyoneAndKeepsPublicAcl(t *testing.T) {
 	for _, visibility := range []string{"private", "public"} {
 		t.Run(visibility, func(t *testing.T) {
 			svc, d, _, social := newRestrictedService()
@@ -84,6 +84,14 @@ func TestLinkShareLifecyclePreservesPublicAndOtherLinks(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
+			wantGrants := 0
+			if visibility == "public" {
+				wantGrants = 1
+			}
+			if len(d.LinkGrantCalls) != wantGrants {
+				t.Fatalf("initial link grants = %v; want %d", d.LinkGrantCalls, wantGrants)
+			}
+			sweepsBefore := len(d.RevokeIDCalls)
 			sa, err := svc.Share(ctx, owner, n.ID, a, "link")
 			if err != nil {
 				t.Fatal(err)
@@ -92,24 +100,49 @@ func TestLinkShareLifecyclePreservesPublicAndOtherLinks(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if len(d.LinkGrantCalls) != 1 {
-				t.Fatalf("link must be granted once: %v", d.LinkGrantCalls)
+			if len(d.LinkGrantCalls) != wantGrants {
+				t.Fatalf("link share must never grant anyone/reader: %v", d.LinkGrantCalls)
+			}
+			if sa.PermissionSyncStatus != model.PermissionSyncInSync || sb.PermissionSyncStatus != model.PermissionSyncInSync {
+				t.Fatalf("link shares must sync without public ACL: a=%+v b=%+v", sa, sb)
+			}
+			if visibility == "public" {
+				if len(d.RevokeIDCalls) != sweepsBefore {
+					t.Fatalf("public note with link must keep anyone/reader: %v", d.RevokeIDCalls)
+				}
+				if !d.HasAnyonePermission(*n.ExternalFileID) {
+					t.Fatal("public visibility must keep anyone/reader")
+				}
+			} else {
+				// La primera operación Link barre el ACL público legacy por ID
+				// vacío y lo memoriza; el segundo share no vuelve a barrer.
+				if got := len(d.RevokeIDCalls) - sweepsBefore; got != 1 {
+					t.Fatalf("private link must sweep legacy anyone once, got %d (%v)", got, d.RevokeIDCalls)
+				}
+				if d.HasAnyonePermission(*n.ExternalFileID) {
+					t.Fatal("private link note must not keep anyone/reader")
+				}
 			}
 			if err := svc.Unshare(ctx, owner, sa.ID); err != nil {
 				t.Fatal(err)
 			}
-			if len(d.RevokeIDCalls) != 0 {
-				t.Fatal("another link still needs access")
-			}
 			if err := svc.Unshare(ctx, owner, sb.ID); err != nil {
 				t.Fatal(err)
 			}
-			want := 1
 			if visibility == "public" {
-				want = 0
-			}
-			if len(d.RevokeIDCalls) != want {
-				t.Fatalf("revocations = %v; expected %d", d.RevokeIDCalls, want)
+				if len(d.RevokeIDCalls) != sweepsBefore {
+					t.Fatalf("unsharing link must not revoke public visibility: %v", d.RevokeIDCalls)
+				}
+				if !d.HasAnyonePermission(*n.ExternalFileID) {
+					t.Fatal("public ACL must stay after removing link shares")
+				}
+			} else {
+				if got := len(d.RevokeIDCalls) - sweepsBefore; got != 1 {
+					t.Fatalf("unsharing link must not re-sweep memoized file: got %d (%v)", got, d.RevokeIDCalls)
+				}
+				if d.HasAnyonePermission(*n.ExternalFileID) {
+					t.Fatal("private note must never regain anyone/reader")
+				}
 			}
 		})
 	}
@@ -300,7 +333,7 @@ func TestVisibilityUpdatesDriveLink(t *testing.T) {
 	}
 }
 
-func TestPublicCreateAndLinkShareFailWhenGrantFails(t *testing.T) {
+func TestPublicCreateFailsWhenGrantFailsAndLinkShareNeverGrants(t *testing.T) {
 	svc, d, _, social := newRestrictedService()
 	ctx := context.Background()
 	owner, group := uuid.NewString(), uuid.NewString()
@@ -312,53 +345,33 @@ func TestPublicCreateAndLinkShareFailWhenGrantFails(t *testing.T) {
 	if d.FileCount() != 0 {
 		t.Fatal("failed publication left orphan file")
 	}
+	linkGrantsAfterPublicFailure := len(d.LinkGrantCalls)
 	n, err := svc.Create(ctx, owner, "note", nil, "private", stringPtr("body"), "")
 	if err != nil {
 		t.Fatal(err)
 	}
-	// DB-first: el share se persiste aunque el grant de link falle; queda
-	// 'failed' y el reconciliador converge cuando Drive se recupera.
+	// El share Link es mediado por Sigma: nunca llama a GrantLinkPermission,
+	// no depende de LinkGrantErr y no persiste fila anyone administrada.
 	sh, err := svc.Share(ctx, owner, n.ID, group, "link")
 	if err != nil || sh == nil {
-		t.Fatalf("DB-first share must persist: %v %v", sh, err)
+		t.Fatalf("link share must persist without granting Drive anyone: %v %v", sh, err)
 	}
-	if sh.PermissionSyncStatus != model.PermissionSyncFailed {
-		t.Fatalf("share must expose failed convergence: %+v", sh)
+	if sh.PermissionSyncStatus != model.PermissionSyncInSync {
+		t.Fatalf("link share must be in_sync: %+v", sh)
 	}
-	shares, _ := svc.shared.ListByNote(ctx, n.ID)
-	if len(shares) != 1 {
-		t.Fatal("share with failed Drive sync must persist for convergence")
+	if len(d.LinkGrantCalls) != linkGrantsAfterPublicFailure {
+		t.Fatalf("link share must never call GrantLinkPermission: before=%d after=%v", linkGrantsAfterPublicFailure, d.LinkGrantCalls)
 	}
 	rows, _ := svc.shared.ListManagedPermissions(ctx, n.ID)
-	if len(rows) != 1 || rows[0].PrincipalType != model.PermissionPrincipalAnyone || rows[0].SyncStatus != model.PermissionSyncFailed {
-		t.Fatalf("desired-state permission must record the failed link grant: %+v", rows)
+	if len(rows) != 0 {
+		t.Fatalf("link share must not persist managed permissions: %+v", rows)
 	}
-	d.LinkGrantErr = nil
-	grantsBefore := 0
-	for _, call := range d.LinkGrantCalls {
-		if call == *n.ExternalFileID {
-			grantsBefore++
-		}
+	if d.HasAnyonePermission(*n.ExternalFileID) {
+		t.Fatal("link share must not leave anyone/reader on the Drive file")
 	}
-	if err := svc.ReconcilePendingNotes(ctx); err != nil {
-		t.Fatal(err)
-	}
-	grantsAfter := 0
-	for _, call := range d.LinkGrantCalls {
-		if call == *n.ExternalFileID {
-			grantsAfter++
-		}
-	}
-	if grantsAfter != grantsBefore+1 {
-		t.Fatalf("reconciler must retry the link grant once: %v", d.LinkGrantCalls)
-	}
-	rows, _ = svc.shared.ListManagedPermissions(ctx, n.ID)
-	if len(rows) != 1 || rows[0].SyncStatus != model.PermissionSyncInSync {
-		t.Fatalf("link permission must converge to in_sync: %+v", rows)
-	}
-	shares, _ = svc.shared.ListByNote(ctx, n.ID)
+	shares, _ := svc.shared.ListByNote(ctx, n.ID)
 	if len(shares) != 1 || shares[0].PermissionSyncStatus != model.PermissionSyncInSync {
-		t.Fatalf("share must converge to in_sync: %+v", shares)
+		t.Fatalf("share link must persist in_sync: %+v", shares)
 	}
 }
 

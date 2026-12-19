@@ -23,6 +23,9 @@ const (
 	// notesUnshareTimeout acota la llamada de limpieza (gRPC y HTTP) para que
 	// un Notes colgado no retenga la goroutine best-effort de salida de grupo.
 	notesUnshareTimeout = 5 * time.Second
+	// notesReconcileTimeout acota la notificación best-effort de cambio de
+	// membresía a Notes (ReconcileGroupPermissions).
+	notesReconcileTimeout = 5 * time.Second
 )
 
 // NotesUnsharer limpia los apuntes que un usuario compartió en un grupo.
@@ -30,6 +33,14 @@ const (
 // tests.
 type NotesUnsharer interface {
 	UnshareAll(ctx context.Context, userID, groupID string) error
+}
+
+// NotesGroupReconciler notifica a Notes que la membresía de un grupo cambió
+// (alta/baja/expulsión/ban) para que reconverja los permisos Drive de las
+// notas compartidas con ese grupo. Es best-effort y no tiene fallback HTTP: la
+// convergencia periódica de Notes cubre los fallos transitorios.
+type NotesGroupReconciler interface {
+	ReconcileGroupPermissions(ctx context.Context, groupID string) error
 }
 
 // notesGRPCUnsharer llama a Notes por gRPC (notes.v1.NotesService/UnshareAll)
@@ -76,6 +87,27 @@ func (u *notesGRPCUnsharer) UnshareAll(ctx context.Context, userID, groupID stri
 	}
 	_, err = client.UnshareAll(ctx, &notesv1.UnshareAllRequest{
 		UserId:  userID,
+		GroupId: groupID,
+	})
+	return err
+}
+
+// ReconcileGroupPermissions ejecuta el RPC interno que reconverge el ACL de
+// Drive de las notas compartidas con el grupo tras un cambio de membresía.
+func (u *notesGRPCUnsharer) ReconcileGroupPermissions(ctx context.Context, groupID string) error {
+	if u.dial == nil {
+		return errors.New("notes grpc: dialer no configurado")
+	}
+	conn, err := u.dial(u.target)
+	if err != nil {
+		return err
+	}
+	defer conn.Close()
+	client := notesv1.NewNotesServiceClient(conn)
+	if u.apiKey != "" {
+		ctx = metadata.AppendToOutgoingContext(ctx, metadataInternalKey, u.apiKey)
+	}
+	_, err = client.ReconcileGroupPermissions(ctx, &notesv1.ReconcileGroupPermissionsRequest{
 		GroupId: groupID,
 	})
 	return err

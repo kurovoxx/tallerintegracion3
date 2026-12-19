@@ -6,6 +6,7 @@ import 'package:flutter/material.dart';
 import 'core/database/app_database_manager.dart';
 import 'core/services/authed_client.dart';
 import 'core/services/insecure_http.dart';
+import 'core/services/note_links.dart';
 import 'core/services/session_expiry_navigation.dart';
 import 'core/services/session_manager.dart';
 import 'core/theme/app_theme.dart';
@@ -22,11 +23,18 @@ Future<void> main() async {
   await AppThemeController.load();
   SessionManager.onSessionExpired = sessionExpiredNavigator(appNavigatorKey);
   final hasPersistedSession = await AuthedHttp.restorePersistedSession();
+  // Enlace compartido `/notes/<uuid>` (pathname o hash): se conserva el
+  // destino aunque el usuario deba iniciar sesión primero.
+  final initialNoteId = extractDeepLinkedNoteId(Uri.base);
   runApp(
     TallerIntegracionApp(
       home: hasPersistedSession
-          ? MainShell(userData: SessionManager.user, initialIndex: 0)
-          : const LoginScreen(),
+          ? MainShell(
+              userData: SessionManager.user,
+              initialIndex: 0,
+              initialNoteId: initialNoteId,
+            )
+          : LoginScreen(initialNoteId: initialNoteId),
     ),
   );
 }

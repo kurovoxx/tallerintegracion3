@@ -173,6 +173,16 @@ func (s *NotesServer) UnshareAll(ctx context.Context, req *notesv1.UnshareAllReq
 	return &notesv1.UnshareAllResponse{Status: cleanupStatus}, nil
 }
 
+// ReconcileGroupPermissions es servicio-a-servicio (Social → Notes): converge
+// el ACL de Drive de las notas compartidas con el grupo tras un cambio de
+// membresía. Idempotente.
+func (s *NotesServer) ReconcileGroupPermissions(ctx context.Context, req *notesv1.ReconcileGroupPermissionsRequest) (*notesv1.ReconcileGroupPermissionsResponse, error) {
+	if err := s.svc.ReconcileGroupPermissions(ctx, req.GetGroupId()); err != nil {
+		return nil, mapError(err)
+	}
+	return &notesv1.ReconcileGroupPermissionsResponse{}, nil
+}
+
 func (s *NotesServer) BeginAccountDeletion(ctx context.Context, req *notesv1.BeginAccountDeletionRequest) (*notesv1.BeginAccountDeletionResponse, error) {
 	cleanupStatus := s.svc.BeginAccountDeletion(ctx, req.GetUserId())
 	if cleanupStatus == notesv1.AccountCleanupStatus_ACCOUNT_CLEANUP_STATUS_ERROR {

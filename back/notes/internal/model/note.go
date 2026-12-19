@@ -185,6 +185,15 @@ type PublicNoteView struct {
 	AuthorPublicID string `json:"author_public_id,omitempty"`
 }
 
+// AuthorPublicProfile es el subconjunto público y seguro del autor que Notes
+// expone en listados (además del código público). Nunca incluye email ni UUID
+// interno: solo public_id, nombre visible y miniatura de foto data URL.
+type AuthorPublicProfile struct {
+	PublicID    string
+	DisplayName string
+	PhotoURL    string
+}
+
 // PublicProfileNoteView es un elemento de GET /public-users/:public_id/notes.
 // Omite deliberadamente user_id (UUID interno) y cualquier identificador de
 // Drive: el autor solo se identifica por el public_id de la ruta.

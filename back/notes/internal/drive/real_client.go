@@ -563,12 +563,17 @@ func (r *RealDriveClient) RevokePermissionByID(ctx context.Context, ownerUserID,
 	if err != nil {
 		return err
 	}
+	permissionID = strings.TrimSpace(permissionID)
 	ids := []string{permissionID}
 	if permissionID == "" {
 		ids = nil
 		page := ""
 		for {
-			list, err := srv.Permissions.List(fileID).Fields("nextPageToken,permissions(id,type,role)").PageToken(page).Context(ctx).Do()
+			call := srv.Permissions.List(fileID).Fields("nextPageToken,permissions(id,type,role)")
+			if page != "" {
+				call = call.PageToken(page)
+			}
+			list, err := call.Context(ctx).Do()
 			if err != nil {
 				mapped := mapGoogleError("RevokePermissionByID/list", err)
 				if IsNotFound(mapped) {
@@ -599,15 +604,29 @@ func (r *RealDriveClient) RevokePermissionByID(ctx context.Context, ownerUserID,
 }
 
 func (r *RealDriveClient) RevokePermission(ctx context.Context, ownerUserID string, fileID string, granteeEmail string) error {
+	granteeEmail = strings.TrimSpace(granteeEmail)
+	if granteeEmail == "" {
+		// Sin correo Google no hay principal nominal que revocar. Evita listar
+		// el ACL (donde los permisos anyone tienen emailAddress vacío).
+		return nil
+	}
 	srv, err := r.serviceFor(ctx, ownerUserID)
 	if err != nil {
 		return err
 	}
 	page := ""
 	for {
-		list, err := srv.Permissions.List(fileID).Fields("nextPageToken,permissions(id,emailAddress,role)").PageToken(page).Context(ctx).Do()
+		call := srv.Permissions.List(fileID).Fields("nextPageToken,permissions(id,emailAddress,role)")
+		if page != "" {
+			call = call.PageToken(page)
+		}
+		list, err := call.Context(ctx).Do()
 		if err != nil {
-			return mapGoogleError("RevokePermission/list", err)
+			mapped := mapGoogleError("RevokePermission/list", err)
+			if IsNotFound(mapped) {
+				return nil
+			}
+			return mapped
 		}
 		for _, p := range list.Permissions {
 			if p.Role != "owner" && strings.EqualFold(p.EmailAddress, granteeEmail) {

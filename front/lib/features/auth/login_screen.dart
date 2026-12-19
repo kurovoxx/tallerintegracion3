@@ -16,10 +16,13 @@ import 'email_verification_screen.dart';
 import 'password_recovery_screen.dart';
 
 class LoginScreen extends StatefulWidget {
-  const LoginScreen({super.key, this.authService});
+  const LoginScreen({super.key, this.authService, this.initialNoteId});
 
   /// Inyectable para pruebas; por defecto se crea uno propio.
   final AuthService? authService;
+
+  /// Apunte de un deep link `/notes/<uuid>` que debe abrirse tras ingresar.
+  final String? initialNoteId;
 
   @override
   State<LoginScreen> createState() => _LoginScreenState();
@@ -144,6 +147,7 @@ class _LoginScreenState extends State<LoginScreen> {
             builder: (_) => MainShell(
               userData: result.data,
               initialIndex: 0, // Inicio
+              initialNoteId: widget.initialNoteId,
             ),
           ),
         );

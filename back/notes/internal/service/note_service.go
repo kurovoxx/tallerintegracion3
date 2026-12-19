@@ -547,6 +547,14 @@ type SharedStore interface {
 	UpdatePermissionSyncStatus(ctx context.Context, id, status string) error
 	UpdateNotePermissionSyncStatus(ctx context.Context, noteID, status string) error
 	ListNotesWithPendingPermissionSync(ctx context.Context, limit int) ([]string, error)
+	// ListNotesWithRestrictedShares devuelve IDs de notas con al menos un share
+	// restricted, ordenados por note_id y filtrados a note_id > afterNoteID
+	// (paginación keyset para la convergencia periódica de membresía).
+	ListNotesWithRestrictedShares(ctx context.Context, limit int, afterNoteID string) ([]string, error)
+	// ListNotesWithLinkShares devuelve IDs de notas con al menos un share link,
+	// ordenados por note_id y filtrados a note_id > afterNoteID (paginación
+	// keyset para la limpieza periódica de ACL públicas legacy).
+	ListNotesWithLinkShares(ctx context.Context, limit int, afterNoteID string) ([]string, error)
 	ListManagedPermissions(ctx context.Context, noteID string) ([]*model.DriveManagedPermission, error)
 	UpsertManagedPermission(ctx context.Context, permission *model.DriveManagedPermission) (*model.DriveManagedPermission, error)
 	DeleteManagedPermission(ctx context.Context, noteID, principalType, principalKey string) error
@@ -618,6 +626,11 @@ type NoteService struct {
 	// authorPublicIDs resuelve UUID de autor -> código público para mostrarlo
 	// en los listados (guardados y públicos). Nil => se omite el código.
 	authorPublicIDs AuthorPublicIDResolver
+	// authorPublicProfiles resuelve en lote el perfil público seguro del autor
+	// (public_id, display_name, miniatura data URL) para las tarjetas de notas
+	// de grupo. Es una capacidad opcional; nil => se muestran solo campos
+	// disponibles/fallback sin datos sensibles.
+	authorPublicProfiles AuthorPublicProfileResolver
 	// driveEmails resuelve el correo de la cuenta Google Drive de cada miembro
 	// (restricted). Si es nil, se usa members.ListMemberEmails (fallback previo).
 	driveEmails    DriveEmailDirectory
@@ -626,6 +639,9 @@ type NoteService struct {
 	// publicSnapshots sirve enlaces públicos inmutables (visor estático).
 	publicSnapshots PublicSnapshotStore
 	publicViewerURL string
+	// publicAppURL es el origen configurado de la app Sigma para link_url de
+	// shares Link; vacío => los handlers omiten link_url.
+	publicAppURL string
 	// La idempotencia de Create/Copy/Update vive en notes.idempotency_keys
 	// (durable, compartida entre réplicas): no hay caché en memoria que perder
 	// ante un crash ni que purgar por TTL. idemClaimTTL actúa como lease de
@@ -641,6 +657,53 @@ type NoteService struct {
 	// distribuido por nota (pg_advisory_xact_lock en PG) que serializa también
 	// entre réplicas.
 	reconcileMu sync.Mutex
+	// restrictedReconcileCursor es el cursor keyset (note_id) de la convergencia
+	// periódica de notas con shares restricted. Solo lo usa el reconciliador
+	// (bajo reconcileMu). Al agotar la página vuelve a "".
+	restrictedReconcileCursor string
+	// linkReconcileCursor es el cursor keyset (note_id) de la limpieza
+	// periódica de notas con shares link. Solo lo usa el reconciliador (bajo
+	// reconcileMu). Al agotar la página vuelve a "".
+	linkReconcileCursor string
+	// linkAnyoneSweepClean memoriza note_id -> external_file_id cuyo ACL ya se
+	// verificó sin permisos anyone residuales tras un barrido legacy. Evita
+	// re-listar/deletar en Drive en cada reconciliación de notas Link; se
+	// invalida ante transiciones a público, fallos o cambio de archivo.
+	linkAnyoneSweepMu    sync.Mutex
+	linkAnyoneSweepClean map[string]string
+}
+
+func (s *NoteService) linkAnyoneSweepCleanFile(noteID string) string {
+	s.linkAnyoneSweepMu.Lock()
+	defer s.linkAnyoneSweepMu.Unlock()
+	return s.linkAnyoneSweepClean[noteID]
+}
+
+func (s *NoteService) isLinkAnyoneSweepClean(noteID, fileID string) bool {
+	s.linkAnyoneSweepMu.Lock()
+	defer s.linkAnyoneSweepMu.Unlock()
+	return fileID != "" && s.linkAnyoneSweepClean[noteID] == fileID
+}
+
+func (s *NoteService) markLinkAnyoneSweepClean(noteID, fileID string) {
+	if noteID == "" || fileID == "" {
+		return
+	}
+	s.linkAnyoneSweepMu.Lock()
+	defer s.linkAnyoneSweepMu.Unlock()
+	if s.linkAnyoneSweepClean == nil {
+		s.linkAnyoneSweepClean = make(map[string]string)
+	}
+	s.linkAnyoneSweepClean[noteID] = fileID
+}
+
+func (s *NoteService) invalidateLinkAnyoneSweep(noteID string) {
+	if noteID == "" {
+		return
+	}
+	s.linkAnyoneSweepMu.Lock()
+	defer s.linkAnyoneSweepMu.Unlock()
+	delete(s.linkAnyoneSweepClean, noteID)
 }
 
 func (s *NoteService) SetAccountDeletionRepository(repo AccountDeletionStore) {
@@ -1507,6 +1570,7 @@ func (s *NoteService) updateInnerLocked(ctx context.Context, userID string, note
 	newDriveFile := !hasDriveFile && content != nil
 	permissionsChanged := (visibility != nil && *visibility != note.Visibility) || newDriveFile || driveAccountChanged
 	var desiredPermissions DesiredDrivePermissions
+	sweepLegacyAnyone := false
 	if permissionsChanged {
 		shares, policyErr := s.shared.ListByNote(ctx, noteID)
 		if policyErr != nil {
@@ -1522,6 +1586,9 @@ func (s *NoteService) updateInnerLocked(ctx context.Context, userID string, note
 		if visibility != nil {
 			desiredVisibility = *visibility
 		}
+		// Una transición público→privado debe retirar también el ACL anyone
+		// legacy aunque no exista fila administrada (ni share Link).
+		sweepLegacyAnyone = !newDriveFile && note.Visibility == "public" && desiredVisibility == "private"
 		desiredPermissions, policyErr = s.ComputeDesiredDrivePermissions(ctx, desiredVisibility, shares)
 		if policyErr != nil {
 			if newDriveFile {
@@ -1575,7 +1642,7 @@ func (s *NoteService) updateInnerLocked(ctx context.Context, userID string, note
 	// converge el ACL de Drive después. Un fallo de Drive no revierte la
 	// actualización: queda 'failed' y el reconciliador converge.
 	if permissionsChanged {
-		if syncErr := s.syncDrivePermissions(ctx, note, desiredPermissions, !newDriveFile); syncErr != nil {
+		if syncErr := s.syncDrivePermissions(ctx, note, desiredPermissions, !newDriveFile, sweepLegacyAnyone); syncErr != nil {
 			log.Printf("notes: update nota %s: convergencia de permisos diferida: %v", noteID, syncErr)
 		}
 	}
@@ -1642,6 +1709,7 @@ func (s *NoteService) Delete(ctx context.Context, userID string, noteID string) 
 	// 2. Borrar archivo en Drive best-effort (nunca revierte el éxito de PG).
 	// La nota ya no existe: el ACL local se limpia; los permisos de Drive
 	// mueren con el archivo (borrado abajo o por la outbox).
+	s.invalidateLinkAnyoneSweep(noteID)
 	if cleanupErr := s.shared.DeleteManagedPermissionsByNote(ctx, noteID); cleanupErr != nil {
 		log.Printf("notes: delete nota %s: no se pudieron limpiar permisos administrados: %v", noteID, cleanupErr)
 	}
@@ -2383,6 +2451,15 @@ func (s *NoteService) Unlike(ctx context.Context, userID string, noteID string) 
 // el reconciliador converja en el siguiente tick (convergencia ante fallos).
 // Se ejecuta bajo shared.WithNoteLock (lock distribuido por nota) para que dos
 // réplicas no intercalen cambios de ACL de la misma nota.
+func hasLinkShare(shares []*model.SharedNote) bool {
+	for _, sh := range shares {
+		if sh != nil && sh.AccessMode == "link" {
+			return true
+		}
+	}
+	return false
+}
+
 func (s *NoteService) Share(ctx context.Context, ownerID string, noteID string, groupID string, accessMode string) (*model.SharedNote, error) {
 	if !utils.ValidateUUID(noteID) || !utils.ValidateUUID(groupID) {
 		return nil, newServiceErrorMsg(utils.ErrNotFound, "nota o grupo no encontrado")
@@ -2474,8 +2551,10 @@ func (s *NoteService) shareLocked(ctx context.Context, ownerID string, noteID st
 		return nil, ErrInternalDatabase
 	}
 	// 2) Sincronizar Drive; ante fallo queda 'failed' y el reconciliador converge.
+	// Un share Link jamás otorga anyone/reader: además barre cualquier ACL
+	// pública legacy que hubiera quedado de la estrategia anterior.
 	shared.PermissionSyncStatus = model.PermissionSyncInSync
-	if syncErr := s.syncDrivePermissions(ctx, note, desired, true); syncErr != nil {
+	if syncErr := s.syncDrivePermissions(ctx, note, desired, true, accessMode == "link" || hasLinkShare(shares)); syncErr != nil {
 		shared.PermissionSyncStatus = model.PermissionSyncFailed
 		log.Printf("notes: share nota %s grupo %s persistido; convergencia Drive diferida: %v", noteID, groupID, syncErr)
 	}
@@ -2491,13 +2570,13 @@ type DesiredDrivePermissions struct {
 }
 
 func (s *NoteService) ComputeDesiredDrivePermissions(ctx context.Context, visibility string, shares []*model.SharedNote) (DesiredDrivePermissions, error) {
+	// El acceso Link es mediado por Sigma (JWT + API): el archivo de Drive
+	// nunca se abre con anyone/reader por un share Link. Solo una nota con
+	// visibilidad pública conserva el permiso anyone/reader.
 	policy := DesiredDrivePermissions{Anyone: visibility == "public"}
 	groups := map[string]bool{}
 	for _, sh := range shares {
-		if sh.AccessMode == "link" {
-			policy.Anyone = true
-		}
-		if sh.AccessMode != "restricted" || groups[sh.GroupID] {
+		if sh == nil || sh.AccessMode != "restricted" || groups[sh.GroupID] {
 			continue
 		}
 		groups[sh.GroupID] = true
@@ -2581,7 +2660,7 @@ func isPermissionAlreadyExists(err error) bool {
 // El llamador debe sostener el lock distribuido por nota
 // (shared.WithNoteLock), que serializa los cambios de ACL de una nota frente a
 // Share/Unshare/Update y al reconciliador incluso entre réplicas.
-func (s *NoteService) syncDrivePermissions(ctx context.Context, note *model.Note, desired DesiredDrivePermissions, legacyLinkExists bool) error {
+func (s *NoteService) syncDrivePermissions(ctx context.Context, note *model.Note, desired DesiredDrivePermissions, legacyLinkExists bool, sweepLegacyAnyone bool) error {
 	ctx = utils.WithNotesLogger(ctx, utils.NotesLogger(ctx).With("note_id", note.ID))
 	if note == nil {
 		return nil
@@ -2593,8 +2672,23 @@ func (s *NoteService) syncDrivePermissions(ctx context.Context, note *model.Note
 		return s.observedSharedUpdateNotePermissionSyncStatus(ctx, note.ID, model.PermissionSyncInSync)
 	}
 	fileID, ownerID := *note.ExternalFileID, note.UserID
+	// Un estado deseado público implica un ACL anyone activo; el archivo nuevo
+	// también invalida cualquier verificación previa del archivo anterior.
+	if cleanFile := s.linkAnyoneSweepCleanFile(note.ID); desired.Anyone || (cleanFile != "" && cleanFile != fileID) {
+		s.invalidateLinkAnyoneSweep(note.ID)
+	}
+	// El autor es owner del archivo en Drive y no se le puede revocar permiso;
+	// si su correo Google aparece entre los miembros del grupo (p. ej. tras
+	// salir del mismo), se excluye del ACL administrado y solo se limpia la
+	// fila local. La capacidad es opcional para no alterar fakes de tests.
+	ownerEmail, err := s.ownerConnectedDriveEmail(ctx, ownerID)
+	if err != nil {
+		_ = s.observedSharedUpdateNotePermissionSyncStatus(ctx, note.ID, model.PermissionSyncFailed)
+		return ErrInternalDatabase
+	}
 	rows, err := s.shared.ListManagedPermissions(ctx, note.ID)
 	if err != nil {
+		_ = s.observedSharedUpdateNotePermissionSyncStatus(ctx, note.ID, model.PermissionSyncFailed)
 		return ErrInternalDatabase
 	}
 	// Notas públicas previas al desired-state no tienen fila anyone en la
@@ -2623,10 +2717,15 @@ func (s *NoteService) syncDrivePermissions(ctx context.Context, note *model.Note
 	}
 	desiredEmails := make(map[string]bool, len(desired.Emails))
 	for _, email := range desired.Emails {
-		desiredEmails[email] = true
+		normalized := strings.ToLower(strings.TrimSpace(email))
+		if ownerEmail != "" && normalized == ownerEmail {
+			continue
+		}
+		desiredEmails[normalized] = true
 	}
 	existing := make(map[string]*model.DriveManagedPermission, len(desired.Emails))
 	var anyoneRow *model.DriveManagedPermission
+	managedAnyoneForFile := false
 	stale := make([]*model.DriveManagedPermission, 0, len(rows))
 	for _, row := range rows {
 		if row.ExternalFileID != fileID {
@@ -2643,6 +2742,7 @@ func (s *NoteService) syncDrivePermissions(ctx context.Context, note *model.Note
 				stale = append(stale, row)
 			}
 		case model.PermissionPrincipalAnyone:
+			managedAnyoneForFile = true
 			if desired.Anyone {
 				anyoneRow = row
 			} else {
@@ -2671,13 +2771,14 @@ func (s *NoteService) syncDrivePermissions(ctx context.Context, note *model.Note
 
 	// 2) Altas: persistir el estado deseado como 'pending' antes de tocar Drive.
 	toGrant := make([]string, 0, len(desired.Emails))
-	for _, email := range desired.Emails {
+	for email := range desiredEmails {
 		row := existing[email]
 		if row != nil && row.SyncStatus == model.PermissionSyncInSync {
 			continue
 		}
 		toGrant = append(toGrant, email)
 	}
+	sort.Strings(toGrant)
 	needAnyone := desired.Anyone && (anyoneRow == nil || anyoneRow.SyncStatus != model.PermissionSyncInSync)
 	for _, email := range toGrant {
 		if err := s.persistManagedPermission(ctx, note.ID, fileID, model.PermissionPrincipalEmail, email, nil, model.PermissionSyncPending); err != nil {
@@ -2698,18 +2799,27 @@ func (s *NoteService) syncDrivePermissions(ctx context.Context, note *model.Note
 			}
 			continue
 		}
+		if row.PrincipalType == model.PermissionPrincipalEmail && ownerEmail != "" && strings.ToLower(strings.TrimSpace(row.PrincipalKey)) == ownerEmail {
+			// El autor es owner en Drive: no se revoca remotamente, solo se
+			// elimina la fila local obsoleta.
+			if err := s.shared.DeleteManagedPermission(ctx, note.ID, row.PrincipalType, row.PrincipalKey); err != nil {
+				noteErr(ErrInternalDatabase)
+			}
+			continue
+		}
 		driveCtx, cancel := withDriveTimeout(ctx)
 		var revErr error
 		switch row.PrincipalType {
 		case model.PermissionPrincipalAnyone:
 			permissionID := derefOrEmpty(row.DrivePermissionID)
 			revErr = retryDriveOperation(driveCtx, driveRetryMaxAttempts, func() error {
-				return s.observedDriveRevokePermissionByID(driveCtx, ownerID, fileID, permissionID)
+				return s.revokeAnyonePermission(driveCtx, ownerID, fileID, permissionID)
 			})
 		case model.PermissionPrincipalEmail:
-			email := row.PrincipalKey
+			email := strings.TrimSpace(row.PrincipalKey)
+			permissionID := strings.TrimSpace(derefOrEmpty(row.DrivePermissionID))
 			revErr = retryDriveOperation(driveCtx, driveRetryMaxAttempts, func() error {
-				return s.observedDriveRevokePermission(driveCtx, ownerID, fileID, email)
+				return s.revokeEmailPermission(driveCtx, ownerID, fileID, permissionID, email)
 			})
 		}
 		cancel()
@@ -2717,11 +2827,40 @@ func (s *NoteService) syncDrivePermissions(ctx context.Context, note *model.Note
 			if err := s.persistManagedPermission(ctx, note.ID, fileID, row.PrincipalType, row.PrincipalKey, row.DrivePermissionID, model.PermissionSyncFailed); err != nil {
 				noteErr(err)
 			}
+			if row.PrincipalType == model.PermissionPrincipalAnyone {
+				s.invalidateLinkAnyoneSweep(note.ID)
+			}
 			noteErr(ErrDriveUnavailable)
 			continue
 		}
+		if row.PrincipalType == model.PermissionPrincipalAnyone && !desired.Anyone {
+			s.markLinkAnyoneSweepClean(note.ID, fileID)
+		}
 		if err := s.shared.DeleteManagedPermission(ctx, note.ID, row.PrincipalType, row.PrincipalKey); err != nil {
 			noteErr(ErrInternalDatabase)
+		}
+	}
+
+	// 3b) Barrido legacy: una nota no pública con share Link no debe conservar
+	// un permiso anyone/reader creado por la estrategia anterior (o residual de
+	// una visibilidad pública previa). Si no hay fila administrada para este
+	// archivo se consulta/borra el ACL público por ID vacío una sola vez y se
+	// memoriza el archivo verificado; un fallo deja fila 'failed' (sin ID) para
+	// reintentar en la siguiente reconciliación y nunca marca la nota in_sync.
+	if !desired.Anyone && sweepLegacyAnyone && !managedAnyoneForFile && !s.isLinkAnyoneSweepClean(note.ID, fileID) {
+		driveCtx, cancel := withDriveTimeout(ctx)
+		revErr := retryDriveOperation(driveCtx, driveRetryMaxAttempts, func() error {
+			return s.revokeAnyonePermission(driveCtx, ownerID, fileID, "")
+		})
+		cancel()
+		if revErr != nil && !drive.IsNotFound(revErr) {
+			if err := s.persistManagedPermission(ctx, note.ID, fileID, model.PermissionPrincipalAnyone, "", nil, model.PermissionSyncFailed); err != nil {
+				noteErr(err)
+			}
+			s.invalidateLinkAnyoneSweep(note.ID)
+			noteErr(ErrDriveUnavailable)
+		} else {
+			s.markLinkAnyoneSweepClean(note.ID, fileID)
 		}
 	}
 
@@ -2755,6 +2894,9 @@ func (s *NoteService) syncDrivePermissions(ctx context.Context, note *model.Note
 		}
 	}
 	if needAnyone {
+		// Un grant público activa (o intenta activar) anyone/reader: cualquier
+		// verificación previa de ACL limpia deja de ser válida.
+		s.invalidateLinkAnyoneSweep(note.ID)
 		driveCtx, cancel := withDriveTimeout(ctx)
 		var permissionID string
 		grantErr := retryDriveOperation(driveCtx, driveRetryMaxAttempts, func() error {
@@ -2781,12 +2923,113 @@ func (s *NoteService) syncDrivePermissions(ctx context.Context, note *model.Note
 
 	status := model.PermissionSyncInSync
 	if firstErr != nil {
+		s.invalidateLinkAnyoneSweep(note.ID)
 		status = model.PermissionSyncFailed
 	}
 	if err := s.observedSharedUpdateNotePermissionSyncStatus(ctx, note.ID, status); err != nil {
 		noteErr(ErrInternalDatabase)
 	}
 	return firstErr
+}
+
+// isInvalidRevokePermissionIDError reporta si el fallo de revocación por ID
+// habilita el fallback a búsqueda por correo Google: Drive responde 400 para un
+// permission ID inválido y 404 cuando ese ID ya no existe. Errores transitorios
+// o de permisos (403, 5xx, red, timeout) NO habilitan fallback: la fila debe
+// persistir 'failed' y reintentarse con el mismo ID.
+func isInvalidRevokePermissionIDError(err error) bool {
+	if err == nil {
+		return false
+	}
+	if drive.IsNotFound(err) {
+		return true
+	}
+	var de *drive.DriveError
+	if errors.As(err, &de) {
+		return de.Code == 400 || de.Code == 404
+	}
+	return false
+}
+
+// revokeAnyonePermission revoca el permiso anyone/reader de un archivo. Si hay
+// drive_permission_id persistido lo intenta primero; un 400/404 (ID inválido o
+// inexistente) cae al barrido por ID vacío que elimina únicamente permisos
+// anyone de Drive. Nunca usa revocación por correo (no hay correo de anyone) ni
+// el correo de registro de Sigma. 404/not-found es idempotente; 403/5xx/red se
+// propagan para persistir 'failed' y reintentar.
+func (s *NoteService) revokeAnyonePermission(ctx context.Context, ownerUserID, fileID, permissionID string) error {
+	permissionID = strings.TrimSpace(permissionID)
+	if permissionID != "" {
+		err := s.observedDriveRevokePermissionByID(ctx, ownerUserID, fileID, permissionID)
+		if err == nil {
+			return nil
+		}
+		if !isInvalidRevokePermissionIDError(err) {
+			return err
+		}
+	}
+	err := s.observedDriveRevokePermissionByID(ctx, ownerUserID, fileID, "")
+	if err == nil || drive.IsNotFound(err) {
+		return nil
+	}
+	return err
+}
+
+// revokeEmailPermission revoca un permiso nominal. Prefiere el
+// drive_permission_id persistido para no re-listar el ACL; si el ID falta o
+// Drive lo rechaza como inválido/inexistente, cae a revocar por el correo
+// Google almacenado en PrincipalKey (nunca por el correo de registro en Sigma).
+// Un 404/not-found se considera idempotente. Sin ID ni correo no se llama a
+// Drive. Los errores transitorios se propagan para persistir 'failed' y
+// reintentar en la siguiente reconciliación.
+func (s *NoteService) revokeEmailPermission(ctx context.Context, ownerUserID, fileID, permissionID, googleEmail string) error {
+	permissionID = strings.TrimSpace(permissionID)
+	googleEmail = strings.TrimSpace(googleEmail)
+	if permissionID != "" {
+		err := s.observedDriveRevokePermissionByID(ctx, ownerUserID, fileID, permissionID)
+		if err == nil {
+			return nil
+		}
+		if !isInvalidRevokePermissionIDError(err) {
+			return err
+		}
+		if googleEmail == "" {
+			if drive.IsNotFound(err) {
+				return nil // permiso ya ausente: idempotente
+			}
+			return err // ID inválido sin identidad de respaldo: no se inventa correo
+		}
+		fallbackErr := s.observedDriveRevokePermission(ctx, ownerUserID, fileID, googleEmail)
+		if fallbackErr == nil || drive.IsNotFound(fallbackErr) {
+			return nil
+		}
+		return fallbackErr
+	}
+	if googleEmail == "" {
+		// Sin permiso ID ni correo Google no hay principal remoto que revocar;
+		// no se llama a Drive (nunca se usa el correo de registro de Sigma).
+		return nil
+	}
+	err := s.observedDriveRevokePermission(ctx, ownerUserID, fileID, googleEmail)
+	if err == nil || drive.IsNotFound(err) {
+		return nil
+	}
+	return err
+}
+
+// ownerConnectedDriveEmail resuelve el correo Google Drive del autor cuando el
+// directorio inyectado expone la capacidad opcional. Si no está disponible o
+// falla, devuelve "" / error para que el llamador decida.
+func (s *NoteService) ownerConnectedDriveEmail(ctx context.Context, ownerID string) (string, error) {
+	resolver, ok := s.driveEmails.(ConnectedDriveEmailResolver)
+	if !ok {
+		return "", nil
+	}
+	email, err := resolver.ConnectedDriveEmail(ctx, ownerID)
+	if err != nil {
+		return "", err
+	}
+	return strings.ToLower(strings.TrimSpace(email)), nil
 }
 
 // reconcileManagedPermissions converge las notas con permisos pendientes o
@@ -2810,6 +3053,7 @@ func (s *NoteService) reconcileManagedPermissions(ctx context.Context) error {
 		}
 		if note == nil {
 			// Nota borrada: la tabla sin FK puede conservar filas huérfanas.
+			s.invalidateLinkAnyoneSweep(noteID)
 			if err := s.shared.DeleteManagedPermissionsByNote(ctx, noteID); err != nil {
 				result = errors.Join(result, ErrInternalDatabase)
 			}
@@ -2827,7 +3071,7 @@ func (s *NoteService) reconcileManagedPermissions(ctx context.Context) error {
 				_ = s.observedSharedUpdateNotePermissionSyncStatus(lockCtx, noteID, model.PermissionSyncFailed)
 				return nil
 			}
-			return s.syncDrivePermissions(lockCtx, note, desired, true)
+			return s.syncDrivePermissions(lockCtx, note, desired, true, hasLinkShare(shares))
 		})
 		if lockErr != nil {
 			result = errors.Join(result, lockErr)
@@ -2888,6 +3132,7 @@ func (s *NoteService) unshareLocked(ctx context.Context, userID string, sharedNo
 		}
 	}
 	// 1) BD primero: el share deja de existir en la aplicación.
+	removedWasLink := sh.AccessMode == "link"
 	if err := s.observedSharedDelete(ctx, sharedNoteID); err != nil {
 		return ErrInternalDatabase
 	}
@@ -2908,7 +3153,7 @@ func (s *NoteService) unshareLocked(ctx context.Context, userID string, sharedNo
 		_ = s.observedSharedUpdateNotePermissionSyncStatus(ctx, note.ID, model.PermissionSyncFailed)
 		return nil
 	}
-	if syncErr := s.syncDrivePermissions(ctx, note, desired, true); syncErr != nil {
+	if syncErr := s.syncDrivePermissions(ctx, note, desired, true, removedWasLink || hasLinkShare(remaining)); syncErr != nil {
 		log.Printf("notes: unshare nota %s: convergencia Drive diferida: %v", note.ID, syncErr)
 	}
 	return nil
@@ -2955,36 +3200,58 @@ func (s *NoteService) UnshareAll(ctx context.Context, userID string, groupID str
 	return nil
 }
 
-// reconcileGroupNotePermissions recomputa y converge el ACL de Google Drive de
-// cada nota que sigue compartida con groupID, tras una salida/expulsion/ban.
-func (s *NoteService) reconcileGroupNotePermissions(ctx context.Context, groupID string) {
+// ReconcileGroupPermissions recomputa y converge el ACL de Google Drive de
+// todas las notas compartidas con groupID tras un cambio de membresía
+// (alta/baja/expulsion/ban). Es idempotente: las notas ya convergentes no
+// generan llamadas a Drive. Propaga los fallos de convergencia para que el
+// llamante (RPC interno desde Social) los registre; la convergencia periódica
+// del reconciliador cubre los fallos transitorios.
+func (s *NoteService) ReconcileGroupPermissions(ctx context.Context, groupID string) error {
+	if !utils.ValidateUUID(groupID) {
+		return newServiceErrorMsg(utils.ErrBadRequest, "grupo inválido")
+	}
 	seen := make(map[string]bool)
 	cursor := ""
+	var result error
 	for {
+		if err := ctx.Err(); err != nil {
+			return errors.Join(result, err)
+		}
 		shares, next, err := s.shared.ListByGroup(ctx, groupID, 100, cursor)
 		if err != nil {
-			log.Printf("notes: unshare-all grupo %s: no se pudieron listar las notas: %v", groupID, err)
-			return
+			return errors.Join(result, ErrInternalDatabase)
 		}
 		for _, sh := range shares {
 			if sh == nil || seen[sh.NoteID] {
 				continue
 			}
 			seen[sh.NoteID] = true
-			s.reconcileNotePermissions(ctx, sh.NoteID)
+			if err := s.reconcileNotePermissions(ctx, sh.NoteID); err != nil {
+				result = errors.Join(result, err)
+			}
 		}
 		if next == "" {
-			return
+			break
 		}
 		cursor = next
+	}
+	return result
+}
+
+// reconcileGroupNotePermissions es el wrapper best-effort usado por UnshareAll
+// (camino HTTP/gRPC de limpieza): no devuelve error al llamante.
+func (s *NoteService) reconcileGroupNotePermissions(ctx context.Context, groupID string) {
+	if err := s.ReconcileGroupPermissions(ctx, groupID); err != nil {
+		log.Printf("notes: unshare-all grupo %s: convergencia diferida: %v", groupID, err)
 	}
 }
 
 // reconcileNotePermissions recomputa el estado deseado de una nota (union de
 // TODOS sus grupos restricted, link y visibilidad) y lo converge bajo el lock
-// distribuido por nota. Idempotente; no bloquea el camino de usuario.
-func (s *NoteService) reconcileNotePermissions(ctx context.Context, noteID string) {
-	lockErr := s.shared.WithNoteLock(ctx, noteID, func(lockCtx context.Context) error {
+// distribuido por nota. Idempotente; devuelve error si falla el cálculo o la
+// sincronización para que el llamante pueda propagarlo/loguearlo.
+func (s *NoteService) reconcileNotePermissions(ctx context.Context, noteID string) error {
+	return s.shared.WithNoteLock(ctx, noteID, func(lockCtx context.Context) error {
 		note, err := s.observedNotesGetByID(lockCtx, noteID)
 		if err != nil {
 			return ErrInternalDatabase
@@ -2998,13 +3265,73 @@ func (s *NoteService) reconcileNotePermissions(ctx context.Context, noteID strin
 		}
 		desired, err := s.ComputeDesiredDrivePermissions(lockCtx, note.Visibility, shares)
 		if err != nil {
+			// No se puede calcular el estado deseado (p. ej. Social caído):
+			// preservar failed para que el reconciliador lo reintente.
+			_ = s.observedSharedUpdateNotePermissionSyncStatus(lockCtx, noteID, model.PermissionSyncFailed)
 			return err
 		}
-		return s.syncDrivePermissions(lockCtx, note, desired, true)
+		return s.syncDrivePermissions(lockCtx, note, desired, true, hasLinkShare(shares))
 	})
-	if lockErr != nil {
-		log.Printf("notes: unshare-all: convergencia de la nota %s diferida: %v", noteID, lockErr)
+}
+
+// linkReconcileBatch limita cuántas notas con shares link se reconvergen por
+// tick del reconciliador (rotación keyset por note_id).
+const linkReconcileBatch = 20
+
+// reconcileLinkShareNotes converge periódicamente las notas con al menos un
+// share Link: verifica que no quede un ACL anyone/reader legacy (o lo limpia),
+// y mantiene el estado deseado sin tocar notas restricted-only.
+func (s *NoteService) reconcileLinkShareNotes(ctx context.Context) error {
+	noteIDs, err := s.shared.ListNotesWithLinkShares(ctx, linkReconcileBatch, s.linkReconcileCursor)
+	if err != nil {
+		return ErrInternalDatabase
 	}
+	if len(noteIDs) < linkReconcileBatch {
+		s.linkReconcileCursor = ""
+	} else {
+		s.linkReconcileCursor = noteIDs[len(noteIDs)-1]
+	}
+	var result error
+	for _, noteID := range noteIDs {
+		if err := ctx.Err(); err != nil {
+			return errors.Join(result, err)
+		}
+		if err := s.reconcileNotePermissions(ctx, noteID); err != nil {
+			log.Printf("notes: reconciliación periódica link nota %s diferida: %v", noteID, err)
+			result = errors.Join(result, err)
+		}
+	}
+	return result
+}
+
+// restrictedReconcileBatch limita cuántas notas con shares restricted se
+// reconvergen por tick del reconciliador (rotación keyset por note_id).
+const restrictedReconcileBatch = 20
+
+// reconcileRestrictedShareNotes converge periódicamente los permisos Drive de
+// las notas con al menos un share restricted. Es la red de seguridad ante
+// hooks Social→Notes perdidos y cambios de conexión Drive de los miembros.
+func (s *NoteService) reconcileRestrictedShareNotes(ctx context.Context) error {
+	noteIDs, err := s.shared.ListNotesWithRestrictedShares(ctx, restrictedReconcileBatch, s.restrictedReconcileCursor)
+	if err != nil {
+		return ErrInternalDatabase
+	}
+	if len(noteIDs) < restrictedReconcileBatch {
+		s.restrictedReconcileCursor = ""
+	} else {
+		s.restrictedReconcileCursor = noteIDs[len(noteIDs)-1]
+	}
+	var result error
+	for _, noteID := range noteIDs {
+		if err := ctx.Err(); err != nil {
+			return errors.Join(result, err)
+		}
+		if err := s.reconcileNotePermissions(ctx, noteID); err != nil {
+			log.Printf("notes: reconciliación periódica restricted nota %s diferida: %v", noteID, err)
+			result = errors.Join(result, err)
+		}
+	}
+	return result
 }
 
 func (s *NoteService) GetAccess(ctx context.Context, requesterID string, noteID string) (*model.NoteAccessResponse, error) {
@@ -3267,18 +3594,20 @@ func (s *NoteService) ReconcilePendingNotes(ctx context.Context) error {
 	}
 	queueErr := s.reconcileDriveOperations(ctx)
 	permissionErr := s.reconcileManagedPermissions(ctx)
+	restrictedErr := s.reconcileRestrictedShareNotes(ctx)
+	linkErr := s.reconcileLinkShareNotes(ctx)
 	type pendingStore interface {
 		GetPendingSyncNotes(ctx context.Context) ([]*model.Note, error)
 	}
 	ps, ok := s.notes.(pendingStore)
 	if !ok {
-		return errors.Join(queueErr, permissionErr)
+		return errors.Join(queueErr, permissionErr, restrictedErr, linkErr)
 	}
 	notes, err := ps.GetPendingSyncNotes(ctx)
 	if err != nil {
-		return errors.Join(queueErr, permissionErr, ErrInternalDatabase)
+		return errors.Join(queueErr, permissionErr, restrictedErr, linkErr, ErrInternalDatabase)
 	}
-	result := errors.Join(queueErr, permissionErr)
+	result := errors.Join(queueErr, permissionErr, restrictedErr, linkErr)
 	for _, n := range notes {
 		if err := ctx.Err(); err != nil {
 			return errors.Join(result, err)

@@ -34,7 +34,11 @@ var ctx = context.Background()
 
 func newTestSvc() (*GroupService, *MemoryGroupStore) {
 	store := NewMemoryGroupStore()
-	return NewGroupService(store, nil), store
+	svc := NewGroupService(store, nil)
+	// Sin gRPC real en tests unitarios: cada test que lo necesite inyecta un
+	// fake con SetNotesReconciler/SetNotesUnsharer.
+	svc.SetNotesReconciler(nil)
+	return svc, store
 }
 
 type targetGateFake struct {
@@ -704,14 +708,27 @@ func TestLeaveWithoutCleanupDoesNotCallNotes(t *testing.T) {
 
 	svc, store := newTestSvc()
 	svc.SetNotesBaseURL(notes.URL)
+	unsharer := &fakeUnsharer{}
+	reconciler := newFakeReconciler(nil)
+	svc.SetNotesUnsharer(unsharer)
+	svc.SetNotesReconciler(reconciler)
 	g := newGroup(t, svc, uAdmin)
 	joinAs(t, svc, store, g.ID, uMember)
+	// El join ya notificó a Notes; consume esa llamada para aislar la salida.
+	reconciler.waitFor(t, g.ID)
+	unsharer.reset()
+
 	if err := svc.LeaveGroup(ctx, g.ID, uMember, false, "jwt"); err != nil {
 		t.Fatal(err)
 	}
+	if calls := unsharer.snapshot(); len(calls) != 0 {
+		t.Fatalf("sin cleanup_shared_notes no debe llamarse UnshareAll: %+v", calls)
+	}
+	// La reconciliación de permisos SIEMPRE se notifica en cambios de membresía.
+	reconciler.waitFor(t, g.ID)
 	select {
 	case <-called:
-		t.Fatal("no se debe llamar a Notes sin cleanup_shared_notes")
+		t.Fatal("no se debe llamar a Notes por HTTP sin cleanup_shared_notes")
 	case <-time.After(150 * time.Millisecond):
 	}
 }
@@ -1057,6 +1074,54 @@ func (f *fakeUnsharer) snapshot() []unsharerCall {
 	return append([]unsharerCall(nil), f.calls...)
 }
 
+func (f *fakeUnsharer) reset() {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.calls = nil
+}
+
+type fakeReconciler struct {
+	mu     sync.Mutex
+	calls  []string
+	err    error
+	notify chan string
+}
+
+func newFakeReconciler(err error) *fakeReconciler {
+	return &fakeReconciler{err: err, notify: make(chan string, 32)}
+}
+
+func (f *fakeReconciler) ReconcileGroupPermissions(_ context.Context, groupID string) error {
+	f.mu.Lock()
+	f.calls = append(f.calls, groupID)
+	f.mu.Unlock()
+	if f.notify != nil {
+		f.notify <- groupID
+	}
+	return f.err
+}
+
+func (f *fakeReconciler) waitFor(t *testing.T, groupID string) {
+	t.Helper()
+	deadline := time.After(2 * time.Second)
+	for {
+		select {
+		case got := <-f.notify:
+			if got == groupID {
+				return
+			}
+		case <-deadline:
+			t.Fatalf("no se notificó ReconcileGroupPermissions para el grupo %s", groupID)
+		}
+	}
+}
+
+func (f *fakeReconciler) snapshot() []string {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return append([]string(nil), f.calls...)
+}
+
 // gRPC operativo: se usa el unsharer y NO se toca el HTTP legacy.
 func TestLeavePrefersGRPCUnsharer(t *testing.T) {
 	httpCalled := make(chan struct{}, 1)
@@ -1092,13 +1157,14 @@ func TestLeavePrefersGRPCUnsharer(t *testing.T) {
 	}
 }
 
-// fakeNotesServer captura el RPC UnshareAll y su metadata.
+// fakeNotesServer captura los RPCs internos y su metadata.
 type fakeNotesServer struct {
 	notesv1.UnimplementedNotesServiceServer
-	gotUser  string
-	gotGroup string
-	gotKey   string
-	called   chan struct{}
+	gotUser         string
+	gotGroup        string
+	gotKey          string
+	called          chan struct{}
+	reconcileCalled chan struct{}
 }
 
 func (s *fakeNotesServer) UnshareAll(ctx context.Context, req *notesv1.UnshareAllRequest) (*notesv1.UnshareAllResponse, error) {
@@ -1111,6 +1177,19 @@ func (s *fakeNotesServer) UnshareAll(ctx context.Context, req *notesv1.UnshareAl
 	}
 	close(s.called)
 	return &notesv1.UnshareAllResponse{}, nil
+}
+
+func (s *fakeNotesServer) ReconcileGroupPermissions(ctx context.Context, req *notesv1.ReconcileGroupPermissionsRequest) (*notesv1.ReconcileGroupPermissionsResponse, error) {
+	s.gotGroup = req.GetGroupId()
+	if md, ok := metadata.FromIncomingContext(ctx); ok {
+		if v := md.Get(metadataInternalKey); len(v) > 0 {
+			s.gotKey = v[0]
+		}
+	}
+	if s.reconcileCalled != nil {
+		close(s.reconcileCalled)
+	}
+	return &notesv1.ReconcileGroupPermissionsResponse{}, nil
 }
 
 // El cliente gRPC real (bufconn) envía user_id, group_id y x-internal-key.
@@ -1147,6 +1226,89 @@ func TestNotesGRPCUnsharerSendsInternalKey(t *testing.T) {
 	}
 }
 
+// El cliente gRPC real (bufconn) envía group_id y x-internal-key en
+// ReconcileGroupPermissions.
+func TestNotesGRPCReconcileGroupPermissionsSendsInternalKey(t *testing.T) {
+	lis := bufconn.Listen(1024 * 1024)
+	srv := grpc.NewServer()
+	fake := &fakeNotesServer{reconcileCalled: make(chan struct{})}
+	notesv1.RegisterNotesServiceServer(srv, fake)
+	go func() { _ = srv.Serve(lis) }()
+	defer srv.Stop()
+
+	u := newNotesGRPCUnsharer("bufnet", "secreto-interno")
+	u.dial = func(target string) (*grpc.ClientConn, error) {
+		return grpc.NewClient("passthrough:///bufnet",
+			grpc.WithContextDialer(func(ctx context.Context, _ string) (net.Conn, error) {
+				return lis.DialContext(ctx)
+			}),
+			grpc.WithTransportCredentials(insecure.NewCredentials()),
+		)
+	}
+
+	callCtx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancel()
+	if err := u.ReconcileGroupPermissions(callCtx, "grupo-2"); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-fake.reconcileCalled:
+	case <-time.After(2 * time.Second):
+		t.Fatal("el servidor gRPC no recibió el RPC ReconcileGroupPermissions")
+	}
+	if fake.gotGroup != "grupo-2" || fake.gotKey != "secreto-interno" {
+		t.Fatalf("RPC inesperado: group=%q key=%q", fake.gotGroup, fake.gotKey)
+	}
+}
+
+func TestJoinNotifiesNotesReconciler(t *testing.T) {
+	svc, store := newTestSvc()
+	reconciler := newFakeReconciler(nil)
+	svc.SetNotesReconciler(reconciler)
+	g := newGroup(t, svc, uAdmin)
+
+	if err := svc.JoinGroup(ctx, g.ID, tokenOf(t, store, g.ID), uMember); err != nil {
+		t.Fatal(err)
+	}
+	reconciler.waitFor(t, g.ID)
+
+	code := tokenOf(t, store, g.ID)
+	if _, err := svc.JoinByInviteCode(ctx, code, uOther); err != nil {
+		t.Fatal(err)
+	}
+	reconciler.waitFor(t, g.ID)
+}
+
+func TestReconcileFailureDoesNotBreakMembershipChange(t *testing.T) {
+	svc, store := newTestSvc()
+	reconciler := newFakeReconciler(errors.New("notes down"))
+	svc.SetNotesReconciler(reconciler)
+	g := newGroup(t, svc, uAdmin)
+
+	if err := svc.JoinGroup(ctx, g.ID, tokenOf(t, store, g.ID), uMember); err != nil {
+		t.Fatalf("un fallo de reconciliación no debe romper join: %v", err)
+	}
+	reconciler.waitFor(t, g.ID)
+	if err := svc.LeaveGroup(ctx, g.ID, uMember, false, ""); err != nil {
+		t.Fatalf("un fallo de reconciliación no debe romper leave: %v", err)
+	}
+	reconciler.waitFor(t, g.ID)
+}
+
+func TestAccountDeletionNotifiesNotesReconcilerWithoutToken(t *testing.T) {
+	svc, store := newTestSvc()
+	reconciler := newFakeReconciler(nil)
+	svc.SetNotesReconciler(reconciler)
+	g := newGroup(t, svc, uAdmin)
+	joinAs(t, svc, store, g.ID, uMember)
+	reconciler.waitFor(t, g.ID)
+
+	if _, err := svc.HandleAccountDeletion(ctx, uAdmin, ""); err != nil {
+		t.Fatal(err)
+	}
+	reconciler.waitFor(t, g.ID)
+}
+
 // cleanup_shared_notes=true en kick/ban debe llamar a Notes con el EXPULSADO
 // como user_id y el JWT del admin actor (Notes lo autoriza vía IsGroupAdmin).
 func TestKickBanCleanSharedNotes(t *testing.T) {
@@ -1154,7 +1316,7 @@ func TestKickBanCleanSharedNotes(t *testing.T) {
 		path, auth string
 		body       map[string]string
 	}
-	setup := func(t *testing.T) (*GroupService, *MemoryGroupStore, string, chan call) {
+	setup := func(t *testing.T) (*GroupService, *MemoryGroupStore, string, chan call, *fakeReconciler) {
 		t.Helper()
 		got := make(chan call, 1)
 		notes := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -1169,9 +1331,12 @@ func TestKickBanCleanSharedNotes(t *testing.T) {
 		// Transporte HTTP explícito (fallback): valida el wiring de cleanup y el
 		// payload/JWT, sin depender de un Notes gRPC real (que en prod es 1º).
 		svc.SetNotesUnsharer(nil)
+		reconciler := newFakeReconciler(nil)
+		svc.SetNotesReconciler(reconciler)
 		g := newGroup(t, svc, uAdmin)
 		joinAs(t, svc, store, g.ID, uMember)
-		return svc, store, g.ID, got
+		reconciler.waitFor(t, g.ID)
+		return svc, store, g.ID, got, reconciler
 	}
 	expectCleanup := func(t *testing.T, got chan call, gid string) {
 		t.Helper()
@@ -1187,32 +1352,37 @@ func TestKickBanCleanSharedNotes(t *testing.T) {
 	}
 
 	t.Run("kick", func(t *testing.T) {
-		svc, _, gid, got := setup(t)
+		svc, _, gid, got, reconciler := setup(t)
 		if err := svc.KickMember(ctx, gid, uAdmin, uMember, true, "jwt-del-admin"); err != nil {
 			t.Fatal(err)
 		}
 		expectCleanup(t, got, gid)
+		reconciler.waitFor(t, gid)
 	})
 	t.Run("ban", func(t *testing.T) {
-		svc, _, gid, got := setup(t)
+		svc, _, gid, got, reconciler := setup(t)
 		if err := svc.BanMember(ctx, gid, uAdmin, uMember, true, "jwt-del-admin"); err != nil {
 			t.Fatal(err)
 		}
 		expectCleanup(t, got, gid)
+		reconciler.waitFor(t, gid)
 	})
 	t.Run("sin flag no llama", func(t *testing.T) {
-		svc, _, gid, got := setup(t)
+		svc, _, gid, got, reconciler := setup(t)
 		if err := svc.KickMember(ctx, gid, uAdmin, uMember, false, "jwt"); err != nil {
 			t.Fatal(err)
 		}
+		// Sin cleanup_shared_notes no hay UnshareAll, pero la reconciliación de
+		// permisos de Drive sí se notifica siempre.
+		reconciler.waitFor(t, gid)
 		select {
 		case <-got:
-			t.Fatal("no se debe llamar a Notes sin cleanup_shared_notes")
+			t.Fatal("no se debe llamar a UnshareAll sin cleanup_shared_notes")
 		case <-time.After(150 * time.Millisecond):
 		}
 	})
 	t.Run("kick fallido no llama", func(t *testing.T) {
-		svc, _, gid, got := setup(t)
+		svc, _, gid, got, reconciler := setup(t)
 		if err := svc.KickMember(ctx, gid, uAdmin, uStrang, true, "jwt"); err == nil {
 			t.Fatal("se esperaba error al expulsar no-miembro")
 		}
@@ -1220,6 +1390,9 @@ func TestKickBanCleanSharedNotes(t *testing.T) {
 		case <-got:
 			t.Fatal("no se debe llamar a Notes si el kick falló")
 		case <-time.After(150 * time.Millisecond):
+		}
+		if calls := reconciler.snapshot(); len(calls) != 1 {
+			t.Fatalf("no debe reconciliarse si el kick falló: %v", calls)
 		}
 	})
 }

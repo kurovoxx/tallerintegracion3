@@ -361,7 +361,9 @@ func TestE2EShareRestrictedThenUnshareAllCleansUp(t *testing.T) {
 	}
 }
 
-// Flujo link: se otorga permiso anyone y UnshareAll lo revoca por ID.
+// Flujo link: el acceso Link es mediado por Sigma, nunca otorga anyone/reader
+// en Drive; el barrido legacy por ID vacío verifica que no quede ACL pública y
+// UnshareAll limpia el share sin revocar identidades nominales.
 func TestE2EShareLinkThenUnshareAllRevokesLink(t *testing.T) {
 	e := newE2E(t)
 	ctx := context.Background()
@@ -374,8 +376,14 @@ func TestE2EShareLinkThenUnshareAllRevokesLink(t *testing.T) {
 	}); err != nil {
 		t.Fatalf("share link: %v", err)
 	}
-	if len(e.drive.LinkGrantCalls) != 1 {
-		t.Fatalf("esperaba 1 link grant, got %v", e.drive.LinkGrantCalls)
+	if len(e.drive.LinkGrantCalls) != 0 || len(e.drive.GrantCalls) != 0 {
+		t.Fatalf("link no debe otorgar ACL en Drive: links=%v grants=%v", e.drive.LinkGrantCalls, e.drive.GrantCalls)
+	}
+	if rows, _ := e.shared.ListManagedPermissions(ctx, noteID); len(rows) != 0 {
+		t.Fatalf("link no debe persistir filas anyone/email: %+v", rows)
+	}
+	if len(e.drive.RevokeIDCalls) == 0 || e.drive.RevokeIDCalls[0].PermissionID != "" {
+		t.Fatalf("link debe barrer el ACL legacy por ID vacío: %v", e.drive.RevokeIDCalls)
 	}
 	if _, err := e.client.UnshareAll(e.internalCtx(), &notesv1.UnshareAllRequest{
 		UserId: owner, GroupId: group,
@@ -386,8 +394,8 @@ func TestE2EShareLinkThenUnshareAllRevokesLink(t *testing.T) {
 	if len(shares) != 0 {
 		t.Fatalf("share link no limpiado: %+v", shares)
 	}
-	if len(e.drive.RevokeIDCalls) == 0 {
-		t.Fatalf("el permiso link no se revocó: %v", e.drive.RevokeIDCalls)
+	if len(e.drive.RevokeCalls) != 0 {
+		t.Fatalf("unshare link no debe revocar por correo: %v", e.drive.RevokeCalls)
 	}
 }
 

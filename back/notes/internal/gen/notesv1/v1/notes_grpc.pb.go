@@ -7,9 +7,9 @@
 //
 // Auth: el user_id del llamante se extrae del JWT (metadata
 // "authorization: Bearer …", mismo validador HS256 iss=apuntes-auth
-// aud=apuntes-client); NUNCA viaja como campo de request. Excepción:
-// UnshareAll es servicio-a-servicio y se autentica con "x-internal-key"
-// (el user_id ahí es el usuario objetivo de la limpieza, no el llamante).
+// aud=apuntes-client); NUNCA viaja como campo de request. Excepciones
+// servicio-a-servicio: UnshareAll, ReconcileGroupPermissions y los RPCs de
+// borrado de cuenta se autentican con "x-internal-key".
 //
 // Mapeo canónico ServiceError → código gRPC (el detalle snake_case viaja en
 // el status, mismo catálogo que los handlers HTTP):
@@ -51,18 +51,19 @@ import (
 const _ = grpc.SupportPackageIsVersion9
 
 const (
-	NotesService_CreateNote_FullMethodName             = "/notes.v1.NotesService/CreateNote"
-	NotesService_GetNote_FullMethodName                = "/notes.v1.NotesService/GetNote"
-	NotesService_ListMyNotes_FullMethodName            = "/notes.v1.NotesService/ListMyNotes"
-	NotesService_UpdateNote_FullMethodName             = "/notes.v1.NotesService/UpdateNote"
-	NotesService_DeleteNote_FullMethodName             = "/notes.v1.NotesService/DeleteNote"
-	NotesService_ShareNote_FullMethodName              = "/notes.v1.NotesService/ShareNote"
-	NotesService_UnshareNote_FullMethodName            = "/notes.v1.NotesService/UnshareNote"
-	NotesService_ListGroupNotes_FullMethodName         = "/notes.v1.NotesService/ListGroupNotes"
-	NotesService_GetNoteAccess_FullMethodName          = "/notes.v1.NotesService/GetNoteAccess"
-	NotesService_UnshareAll_FullMethodName             = "/notes.v1.NotesService/UnshareAll"
-	NotesService_BeginAccountDeletion_FullMethodName   = "/notes.v1.NotesService/BeginAccountDeletion"
-	NotesService_AccountDeletionCleanup_FullMethodName = "/notes.v1.NotesService/AccountDeletionCleanup"
+	NotesService_CreateNote_FullMethodName                = "/notes.v1.NotesService/CreateNote"
+	NotesService_GetNote_FullMethodName                   = "/notes.v1.NotesService/GetNote"
+	NotesService_ListMyNotes_FullMethodName               = "/notes.v1.NotesService/ListMyNotes"
+	NotesService_UpdateNote_FullMethodName                = "/notes.v1.NotesService/UpdateNote"
+	NotesService_DeleteNote_FullMethodName                = "/notes.v1.NotesService/DeleteNote"
+	NotesService_ShareNote_FullMethodName                 = "/notes.v1.NotesService/ShareNote"
+	NotesService_UnshareNote_FullMethodName               = "/notes.v1.NotesService/UnshareNote"
+	NotesService_ListGroupNotes_FullMethodName            = "/notes.v1.NotesService/ListGroupNotes"
+	NotesService_GetNoteAccess_FullMethodName             = "/notes.v1.NotesService/GetNoteAccess"
+	NotesService_UnshareAll_FullMethodName                = "/notes.v1.NotesService/UnshareAll"
+	NotesService_ReconcileGroupPermissions_FullMethodName = "/notes.v1.NotesService/ReconcileGroupPermissions"
+	NotesService_BeginAccountDeletion_FullMethodName      = "/notes.v1.NotesService/BeginAccountDeletion"
+	NotesService_AccountDeletionCleanup_FullMethodName    = "/notes.v1.NotesService/AccountDeletionCleanup"
 )
 
 // NotesServiceClient is the client API for NotesService service.
@@ -122,6 +123,12 @@ type NotesServiceClient interface {
 	// "x-internal-key", NO con JWT de usuario. El HTTP actual se mantiene como
 	// fallback durante la migración.
 	UnshareAll(ctx context.Context, in *UnshareAllRequest, opts ...grpc.CallOption) (*UnshareAllResponse, error)
+	// ReconcileGroupPermissions recalcula y converge el ACL de Drive de todas
+	// las notas compartidas con un grupo tras un cambio de membresía
+	// (alta/baja/expulsión/ban). INTERNA servicio-a-servicio (Social → Notes):
+	// se autentica con "x-internal-key". Idempotente: las notas ya convergentes
+	// no generan llamadas a Drive.
+	ReconcileGroupPermissions(ctx context.Context, in *ReconcileGroupPermissionsRequest, opts ...grpc.CallOption) (*ReconcileGroupPermissionsResponse, error)
 	// Establece un tombstone durable y espera a que terminen las escrituras
 	// Notes ya iniciadas por el usuario. Tras confirmarlo, sus JWT no permiten
 	// operaciones normales en Notes.
@@ -240,6 +247,16 @@ func (c *notesServiceClient) UnshareAll(ctx context.Context, in *UnshareAllReque
 	return out, nil
 }
 
+func (c *notesServiceClient) ReconcileGroupPermissions(ctx context.Context, in *ReconcileGroupPermissionsRequest, opts ...grpc.CallOption) (*ReconcileGroupPermissionsResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(ReconcileGroupPermissionsResponse)
+	err := c.cc.Invoke(ctx, NotesService_ReconcileGroupPermissions_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
 func (c *notesServiceClient) BeginAccountDeletion(ctx context.Context, in *BeginAccountDeletionRequest, opts ...grpc.CallOption) (*BeginAccountDeletionResponse, error) {
 	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
 	out := new(BeginAccountDeletionResponse)
@@ -317,6 +334,12 @@ type NotesServiceServer interface {
 	// "x-internal-key", NO con JWT de usuario. El HTTP actual se mantiene como
 	// fallback durante la migración.
 	UnshareAll(context.Context, *UnshareAllRequest) (*UnshareAllResponse, error)
+	// ReconcileGroupPermissions recalcula y converge el ACL de Drive de todas
+	// las notas compartidas con un grupo tras un cambio de membresía
+	// (alta/baja/expulsión/ban). INTERNA servicio-a-servicio (Social → Notes):
+	// se autentica con "x-internal-key". Idempotente: las notas ya convergentes
+	// no generan llamadas a Drive.
+	ReconcileGroupPermissions(context.Context, *ReconcileGroupPermissionsRequest) (*ReconcileGroupPermissionsResponse, error)
 	// Establece un tombstone durable y espera a que terminen las escrituras
 	// Notes ya iniciadas por el usuario. Tras confirmarlo, sus JWT no permiten
 	// operaciones normales en Notes.
@@ -364,6 +387,9 @@ func (UnimplementedNotesServiceServer) GetNoteAccess(context.Context, *GetNoteAc
 }
 func (UnimplementedNotesServiceServer) UnshareAll(context.Context, *UnshareAllRequest) (*UnshareAllResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method UnshareAll not implemented")
+}
+func (UnimplementedNotesServiceServer) ReconcileGroupPermissions(context.Context, *ReconcileGroupPermissionsRequest) (*ReconcileGroupPermissionsResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method ReconcileGroupPermissions not implemented")
 }
 func (UnimplementedNotesServiceServer) BeginAccountDeletion(context.Context, *BeginAccountDeletionRequest) (*BeginAccountDeletionResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method BeginAccountDeletion not implemented")
@@ -572,6 +598,24 @@ func _NotesService_UnshareAll_Handler(srv interface{}, ctx context.Context, dec 
 	return interceptor(ctx, in, info, handler)
 }
 
+func _NotesService_ReconcileGroupPermissions_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(ReconcileGroupPermissionsRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(NotesServiceServer).ReconcileGroupPermissions(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: NotesService_ReconcileGroupPermissions_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(NotesServiceServer).ReconcileGroupPermissions(ctx, req.(*ReconcileGroupPermissionsRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
 func _NotesService_BeginAccountDeletion_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
 	in := new(BeginAccountDeletionRequest)
 	if err := dec(in); err != nil {
@@ -654,6 +698,10 @@ var NotesService_ServiceDesc = grpc.ServiceDesc{
 		{
 			MethodName: "UnshareAll",
 			Handler:    _NotesService_UnshareAll_Handler,
+		},
+		{
+			MethodName: "ReconcileGroupPermissions",
+			Handler:    _NotesService_ReconcileGroupPermissions_Handler,
 		},
 		{
 			MethodName: "BeginAccountDeletion",

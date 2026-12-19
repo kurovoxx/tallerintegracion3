@@ -41,7 +41,7 @@ incluyen en este contrato — Academic no forma parte de este sprint.*
 | PATCH | `/profile/me` | campos parciales del perfil | `200` perfil actualizado | `400` `visibility` inválida |
 | POST | `/auth/google-drive/connect` | `{oauth_code}` | `200 {connected: true}` | `400` código inválido/expirado |
 | POST | `/auth/google-calendar/connect` | `{oauth_code}` | `200 {connected: true}` | `400` código inválido/expirado |
-| GET | `/notes/{id}/access` | — | `200 {access_mode, can_read: bool, drive_url}` | `403` sin permiso; `404` nota o vínculo inexistente |
+| GET | `/notes/{id}/access` | — | `200 {can_read, can_write, visibility, access_mode (owner\|public\|link\|restricted), drive_sync_status, drive_access_verified, drive_connection_required, drive_url?}` | `404` nota inaccesible/ausente o sin archivo remoto; `401` sin token; `500` DB/Social |
 
 **Lógica interna, no expuesta como endpoint**: refresco de `access_token` de Drive al
 vencer; marcar `revoked_at` al detectar 401/403 de Google; eliminar nota + `shared_notes`
@@ -62,10 +62,74 @@ si su autor ya no existe en el sistema.
 | POST | `/notes/{id}/copy` | — | `201 {note_id}` (`forked_from_note_id` al original) | `404` original no disponible |
 | POST | `/notes/{id}/like` | — | `201` | `409` ya likeado |
 | DELETE | `/notes/{id}/like` | — | `204` | — |
-| POST | `/notes/{id}/share` | `{group_id, access_mode}` | `201` — resuelve `is_admin_note` vía gRPC a Social | `403` no eres miembro del grupo |
-| DELETE | `/notes/shared/{sharedNoteId}` | — | `204` | `403` no eres autor ni admin del grupo |
-| POST | `/notes/unshare-all` *(interno, gRPC desde Social)* | `{user_id, group_id}` | `204` | — |
-| GET | `/groups/{id}/notes` *(implementado por Notes service, ver nota de propiedad)* | query: `cursor`, `limit` | `200 {items: [...], next_cursor}` — orden: admin primero, luego likes, seguidores, fecha | `403` no eres miembro |
+| POST | `/notes/{id}/share` | `{group_id, access_mode: "link"\|"restricted"}` | `201 {shared_note_id, link_url?}` — autor, miembro del grupo y admin o miembro con `can_share_notes`; resuelve `is_admin_note` vía gRPC a Social; `link_url` solo en `link` con `PUBLIC_NOTES_APP_URL` válido (HTTP-only; gRPC `ShareNote` no lo incluye); Link no otorga `anyone` en Drive (solo `visibility=public` lo conserva); si Drive falla el share persiste con `permission_sync_status=failed` (visible en el listado del grupo y en `GET /notes/{id}/access`) | `400` validación; `403` no eres autor, no eres miembro o no eres admin/miembro con `can_share_notes`; `404` nota; `409 already_shared`; `500` DB/directorio |
+| DELETE | `/notes/shared/{sharedNoteId}` | — | `204` | `403` no eres autor ni admin del grupo; `404` vínculo inexistente |
+| POST | `/notes/unshare-all` *(interno/deprecado; transporte principal gRPC `UnshareAll` desde Social)* | `{user_id, group_id}` | `204` | `400` UUID inválido; `403` no autorizado; `500` DB |
+| GET | `/groups/{id}/notes` *(implementado por Notes service, ver nota de propiedad)* | query: `cursor`, `limit` | `200 {notes: [...], next_cursor}` — cada nota incluye `can_unshare` (autor o admin del grupo), `author_public_id`/`author_display_name`/`author_photo_url` opcionales (perfil público seguro, sin `user_id` ni correo), `access_mode`, `shared_note_id` y `permission_sync_status`; `link_url?` solo en `link` con `PUBLIC_NOTES_APP_URL` válido (HTTP-only; gRPC no lo incluye); orden: admin primero, luego likes, seguidores, fecha | `403` no eres miembro |
+
+**Compartición y reconciliación (Notes):**
+
+- `link` permite leer a cualquier usuario **autenticado** de Sigma que conozca el UUID o
+  abra `<origen>/notes/<uuid>` mediante `GET /notes/:id` (visor por ID de solo lectura;
+  nunca acceso anónimo; solo el autor edita). La lectura es mediada por el backend con el
+  token Drive del autor. `link` **no otorga permisos en Drive**: `anyone/reader`
+  (`allowFileDiscovery=false`) queda reservado a `visibility=public`; los `anyone`
+  residuales de la política anterior se barren por ID almacenado o por barrido de ID vacío
+  si falta o Drive responde 400/404 (nunca por correo; 404 idempotente), en transiciones y
+  en el reconciliador periódico `reconcileLinkShareNotes` (lote 20 por cursor keyset,
+  memoizado por nota→archivo, invalidado si falla/cambia/borra). El origen público se
+  configura con `PUBLIC_NOTES_APP_URL` (origen `http`/`https` sin path/query/fragmento/
+  credenciales; en k8s, `https://ti3-brojas.dev.censei.cl`); el backend emite
+  `link_url = <origen>/notes/<uuid>` solo en Link y lo omite si el origen falta/es
+  inválido, en cuyo caso el frontend usa `resolveNoteLink` con fallback a `buildNoteLink`
+  (web: origen actual; nativo: Pillán). La tarjeta `link` muestra un control compacto de
+  copia (`NeobrutalistButton` con icono de copiar, `Copiar`/`Copiando…`, tooltip y
+  semántica `Copiar enlace`, snackbar `Enlace copiado.`, error `No se pudo copiar el
+  enlace.`), sin URL visible ni `SelectableText`; `restricted` no tiene control de copia.
+  Los textos de modo (`NotesSharingService.linkModeDescription`/`restrictedModeDescription`)
+  son los mismos en el modal del grupo y en el modal global. El visor `/notes/<uuid>` es
+  autenticado y no reutiliza `/n/<token>` (snapshot público anónimo de nota pública). La
+  identidad pública del autor en la tarjeta (`GroupNoteAuthor`) muestra foto/iniciales y
+  nombre o fallback `Autor <código>`/`Autor`, con hover, tooltip y clic en nombre/avatar
+  que abre el perfil público vía `openPublicProfile` si `author_public_id` es válido; un
+  UUID nunca se muestra ni navega.
+- `restricted` limita la lectura a los integrantes actuales del grupo; en Drive se otorga
+  `reader` por correo Google de cada miembro con Drive conectado (nunca correo de registro
+  Sigma). Los cambios de membresía disparan desde Social el RPC interno
+  `notes.v1.NotesService/ReconcileGroupPermissions(group_id)` (gRPC con `x-internal-key`,
+  best-effort) para conceder/revocar permisos Drive automáticamente; el reconciliador
+  periódico de Notes converge como respaldo. La revocación usa primero el
+  `drive_permission_id` persistido y solo cae al correo Google guardado si el ID falta o
+  Drive lo rechaza como inválido (400/404); nunca usa el correo Sigma, trata 404 como
+  idempotente, respeta owner/miembros vigentes y deja `failed` con reintento ante 403/5xx.
+  El correo Google del autor se excluye del ACL administrado porque ya es owner del
+  archivo. La lectura Sigma consulta `Social.IsMember` en cada `GET /notes/:id` y descarga
+  el `.md` con el token del autor: un miembro sin Drive conectado puede leer mientras sea
+  miembro, sin error de sincronización ni permiso con su correo Sigma; si conecta Drive
+  después, el tick periódico (~30 s, lote 20 keyset, lectura viva de
+  `identity.oauth_connections`) le concede `reader` automáticamente. Un fallo de ACL Drive
+  no cambia el acceso en la app y queda visible en `permission_sync_status`. El cambio de
+  modalidad se hace con `DELETE /notes/shared/{id}` + `POST /notes/{id}/share` (el share
+  duplicado da 409): `Link → Restricted` barre el `anyone` residual y concede `reader` solo
+  a correos Google de miembros, sin volver a otorgar `anyone`; `Restricted → Link` revoca
+  los permisos individuales por ID, conserva al owner, no otorga `anyone` y barre
+  residuales antiguos. `anyone/reader` solo permanece en notas `public`. Las transiciones
+  no se marcan `in_sync` hasta aplicarse y los fallos parciales quedan `failed`/`pending`
+  para reintento.
+- `GET /groups/{id}/notes` devuelve la colección bajo la clave `notes` (no `items`) en el
+  contrato vigente del servicio, con `can_unshare` (autor o admin del grupo) y sin
+  `user_id`; los campos opcionales `author_public_id`, `author_display_name` y
+  `author_photo_url` (data URL de imagen ≤120 000 caracteres) se resuelven en un lote por
+  página con Identity `LookupUsers` (best-effort; se descartan correo y UUID). El frontend
+  `SharedGroupNote` parsea esos campos y habilita "Dejar de compartir" con `can_unshare`
+  más el fallback de vínculo creado en la sesión. gRPC `ListGroupNotes` conserva su
+  contrato previo (incluye `user_id` y no incluye los campos HTTP-only). `link_url`,
+  `resolveNoteLink`, revocación, miembros sin Drive/conexión posterior, transiciones,
+  barrido legacy y perfil público del autor están cubiertos por pruebas con fakes/mocks/
+  transporte HTTP falso; la validación en Google Drive real (permiso reader, miembro sin
+  Drive que conecta después, revocación al expulsado, cambio de modalidad, Link sin
+  `anyone` y barrido residual, autoría pública) es manual: ver
+  [COMUN-notes §8](endpointDoc/Notes/COMUN-notes.md#8-validación-manual-pendiente-en-google-drive-real).
 
 **Nota de propiedad de servicio**: aunque la ruta queda anidada bajo `/groups/{id}/...`,
 las tablas consultadas (`shared_notes`, `notes`) pertenecen al schema `notes` — la lógica
@@ -87,7 +151,7 @@ servicio pertenece" son ejes independientes.
 | PATCH | `/groups/{id}/members/{userId}/role` | `{role}` | `200` | `403` no eres admin |
 | POST | `/groups/{id}/transfer-admin` | `{new_admin_user_id}` | `200` | `403` no eres admin |
 | GET | `/groups/{id}/members` | — | `200 {items: [{user_id, role, joined_at}]}` | — |
-| POST | `/groups/{id}/leave` | `{cleanup_shared_notes: bool}` | `204` — si `cleanup_shared_notes`, llama a `/notes/unshare-all`; si eras el único admin se promueve al miembro más antiguo (`joined_at`, RN-GRUPO-10); si eras el último miembro, el grupo se elimina | `403` no eres miembro; `404` el grupo no existe |
+| POST | `/groups/{id}/leave` | `{cleanup_shared_notes: bool}` | `204` — si `cleanup_shared_notes`, llama a gRPC `NotesService/UnshareAll`; todo cambio de membresía notifica además `NotesService/ReconcileGroupPermissions`; si eras el único admin se promueve al miembro más antiguo (`joined_at`, RN-GRUPO-10); si eras el último miembro, el grupo se elimina | `403` no eres miembro; `404` el grupo no existe |
 | gRPC | `Social.AccountDeletionCleanup` *(interno, invocado por Identity — no expuesto por HTTP)* | `{user_id}` | — | sucesión automática de admin (promueve al miembro más antiguo por grupo donde eras único admin); elimina grupos sin más miembros; limpia tus baneos. Idempotente |
 
 **Nota**: se convirtió de endpoint HTTP a llamada gRPC interna para ser consistente con

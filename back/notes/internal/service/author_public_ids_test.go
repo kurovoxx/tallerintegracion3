@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"github.com/google/uuid"
+	"github.com/kurovoxx/tallerintegracion3/back/notes/internal/model"
 )
 
 type fakeAuthorPublicIDs struct {
@@ -109,5 +110,111 @@ func TestAuthorPublicID_IdentityCaido_Degrada(t *testing.T) {
 	pub, _, err := svc.ListPublic(ctx, me, "", "", "", 0)
 	if err != nil || len(pub) != 1 || pub[0].AuthorPublicID != "" {
 		t.Fatalf("debe degradar sin código: %+v, %v", pub, err)
+	}
+}
+
+type fakeAuthorPublicProfiles struct {
+	profiles map[string]model.AuthorPublicProfile
+	err      error
+	calls    int
+	gotIDs   [][]string
+}
+
+func (f *fakeAuthorPublicProfiles) LookupPublicProfiles(_ context.Context, ids []string) (map[string]model.AuthorPublicProfile, error) {
+	f.calls++
+	f.gotIDs = append(f.gotIDs, append([]string(nil), ids...))
+	if f.err != nil {
+		return nil, f.err
+	}
+	out := map[string]model.AuthorPublicProfile{}
+	for _, id := range ids {
+		if p, ok := f.profiles[id]; ok {
+			out[id] = p
+		}
+	}
+	// Incluye un perfil no solicitado para comprobar que se descarta.
+	out["unrequested"] = model.AuthorPublicProfile{
+		PublicID: "a8kp92mqwx7r", DisplayName: "Intruso", PhotoURL: "data:image/png;base64,AAAA",
+	}
+	return out, nil
+}
+
+// GroupNoteAuthorProfiles resuelve el perfil público de los autores en UNA
+// llamada por página, normaliza/acota los campos y descarta datos peligrosos.
+func TestAuthorPublicProfiles_SanitizaYBatchea(t *testing.T) {
+	svc, _, _, _, _, _, _, _ := newTestService()
+	ctx := context.Background()
+	ana, beto, carla := uuid.NewString(), uuid.NewString(), uuid.NewString()
+	validPhoto := "data:image/png;base64,AAAA"
+	fake := &fakeAuthorPublicProfiles{profiles: map[string]model.AuthorPublicProfile{
+		ana: {
+			PublicID:    " A8KP92MQWX7R ",
+			DisplayName: "  Ana  ",
+			PhotoURL:    "  " + validPhoto + "  ",
+		},
+		beto: {
+			PublicID:    "no-es-id",
+			DisplayName: strings.Repeat("x", 101),
+			PhotoURL:    "https://remote.example/photo.png",
+		},
+		carla: {
+			PublicID:    "c8kp92mqwx7s",
+			DisplayName: "Carla",
+			PhotoURL:    "data:image/png;base64," + strings.Repeat("A", 120001),
+		},
+	}}
+	svc.SetAuthorPublicProfileResolver(fake)
+	pairs := []GroupNote{
+		{Note: &model.Note{UserID: ana}},
+		{Note: &model.Note{UserID: ana}},
+		{Note: &model.Note{UserID: beto}},
+		{Note: &model.Note{UserID: carla}},
+		{Note: &model.Note{UserID: "no-uuid"}},
+		{Note: &model.Note{UserID: ""}},
+		{Note: nil},
+	}
+	got := svc.GroupNoteAuthorProfiles(ctx, pairs)
+	if fake.calls != 1 {
+		t.Fatalf("debe resolver los perfiles en una sola llamada, hubo %d", fake.calls)
+	}
+	if len(fake.gotIDs) != 1 || len(fake.gotIDs[0]) != 3 {
+		t.Fatalf("ids consultados inesperados: %+v", fake.gotIDs)
+	}
+	if p, ok := got[ana]; !ok || p.PublicID != "a8kp92mqwx7r" || p.DisplayName != "Ana" || p.PhotoURL != validPhoto {
+		t.Fatalf("perfil de Ana mal normalizado: %+v (ok=%v)", p, ok)
+	}
+	if _, ok := got[beto]; ok {
+		t.Fatalf("perfil de Beto con todos los campos inválidos debe omitirse: %+v", got)
+	}
+	if p, ok := got[carla]; !ok || p.PublicID != "c8kp92mqwx7s" || p.DisplayName != "Carla" || p.PhotoURL != "" {
+		t.Fatalf("foto >120000 debe descartarse conservando campos válidos: %+v (ok=%v)", p, ok)
+	}
+	if _, ok := got["unrequested"]; ok {
+		t.Fatalf("perfil no solicitado debe descartarse: %+v", got)
+	}
+	if len(got) != 2 {
+		t.Fatalf("solo deben mapearse Ana y Carla: %+v", got)
+	}
+}
+
+func TestAuthorPublicProfiles_NilEmptyYErrorDegradan(t *testing.T) {
+	svc, _, _, _, _, _, _, _ := newTestService()
+	ctx := context.Background()
+	author := uuid.NewString()
+	pairs := []GroupNote{{Note: &model.Note{UserID: author}}}
+	if got := svc.GroupNoteAuthorProfiles(ctx, pairs); len(got) != 0 {
+		t.Fatalf("sin resolver debe devolver vacío: %+v", got)
+	}
+	if got := svc.GroupNoteAuthorProfiles(ctx, nil); len(got) != 0 {
+		t.Fatalf("sin pares debe devolver vacío: %+v", got)
+	}
+	svc.SetAuthorPublicProfileResolver(&fakeAuthorPublicProfiles{err: errors.New("identity caído")})
+	if got := svc.GroupNoteAuthorProfiles(ctx, pairs); len(got) != 0 {
+		t.Fatalf("Identity caído debe degradar sin error: %+v", got)
+	}
+	bad := &fakeAuthorPublicProfiles{}
+	svc.SetAuthorPublicProfileResolver(bad)
+	if got := svc.GroupNoteAuthorProfiles(ctx, []GroupNote{{Note: &model.Note{UserID: "not-uuid"}}}); len(got) != 0 || bad.calls != 0 {
+		t.Fatalf("UUID inválido no debe llamar a Identity: %+v calls=%d", got, bad.calls)
 	}
 }

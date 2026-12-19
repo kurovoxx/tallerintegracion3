@@ -2,9 +2,10 @@
 
 Servicio gRPC de Notes. Corre en paralelo al HTTP ("dual-serve") sobre el **mismo** `*service.NoteService`, así que reglas, locks, idempotencia y efectos en Drive son los mismos que en HTTP. Puerto `:9082` (`NOTES_GRPC_PORT` → `GRPC_PORT` → `9082`, `back/notes/internal/config/config.go:77,114-116`). Solo accesible dentro del cluster/Compose: no pasa por nginx ni por el Ingress ([prefijos](../COMUN-notes.md#1-rutas-internas-y-prefijos-externos)).
 
-Este documento cubre los 9 RPCs de **usuario** (autenticados con JWT). Los 3 RPCs **internos** tienen documento propio:
+Este documento cubre los 9 RPCs de **usuario** (autenticados con JWT). Los 4 RPCs **internos** tienen documento propio:
 
 - [UnshareAll](GRPC-notes-UnshareAll.md) — Social → Notes, `x-internal-key`.
+- [ReconcileGroupPermissions](GRPC-notes-ReconcileGroupPermissions.md) — Social → Notes, `x-internal-key`.
 - [BeginAccountDeletion](GRPC-notes-BeginAccountDeletion.md) — Auth → Notes, `x-internal-key`.
 - [AccountDeletionCleanup](GRPC-notes-AccountDeletionCleanup.md) — Auth → Notes, `x-internal-key`.
 
@@ -16,7 +17,7 @@ Las llamadas que Notes hace **hacia** Social e Identity están en [GRPC-notes-cl
 - **Registro:** `back/notes/cmd/server/main.go:233-240` → `grpc.NewServer(ChainUnaryInterceptor(NewLogging, NewAuthRouter(NewJWTAuth(validator, deletionGate), NewInternalAuth(INTERNAL_API_KEY))))` y `RegisterNotesServiceServer(grpcSrv, NewNotesServer(svc))`. Implementación `back/notes/internal/handler/grpc/server.go`. Sin reflexión: `grpcurl` necesita el `.proto`.
 - **Interceptores** (`back/notes/internal/interceptor/`):
   - `NewLogging` (`logging.go:19`): registra cada RPC, incluidos los rechazos de auth.
-  - `NewAuthRouter` (`auth.go:99-108`): `UnshareAll`, `BeginAccountDeletion` y `AccountDeletionCleanup` van a `NewInternalAuth`; el resto a `NewJWTAuth`.
+  - `NewAuthRouter` (`auth.go:99-108`): `UnshareAll`, `ReconcileGroupPermissions`, `BeginAccountDeletion` y `AccountDeletionCleanup` van a `NewInternalAuth`; el resto a `NewJWTAuth`.
   - `NewJWTAuth` (`auth.go:58-94`): metadata `authorization: Bearer <JWT>`, mismo validador HS256 que HTTP (`iss=apuntes-auth`, `aud=apuntes-client`). Publica `user_id` en el contexto (`middleware.WithUserID`). Con Postgres aplica el gate de borrado de cuenta.
 - **Identidad:** el `user_id` del llamante sale siempre del JWT (`caller`, `server.go:34-40`); ningún mensaje de usuario lo lleva como campo.
 
@@ -61,7 +62,7 @@ grpcurl -plaintext -import-path back/proto/notes -proto v1/notes.proto \
 | `UpdateNote` | `UpdateNoteResponse{note}`: la entidad completa, no el subconjunto de HTTP (`L267-269`) |
 | `DeleteNote`, `UnshareNote` | Mensaje vacío |
 | `ShareNote` | `ShareNoteResponse{shared_note_id}` (`L289-291`) |
-| `ListGroupNotes` | `notes[]` de `NoteWithShare{note, share}` + `page` (`L308-311`). A diferencia de HTTP **sí incluye** el `SharedNote` (con su `id`, necesario para `UnshareNote`) |
+| `ListGroupNotes` | `notes[]` de `NoteWithShare{note, share}` + `page` (`L308-311`). A diferencia de HTTP **sí incluye** el `SharedNote` (con su `id`, necesario para `UnshareNote`) y `Note.user_id`; no incluye los campos HTTP-only de autor público (`author_public_id`, `author_display_name`, `author_photo_url`) ni `can_unshare` (ver [GET /groups/{id}/notes](../Get/GET-groups-id-notes.md)) |
 | `GetNoteAccess` | `GetNoteAccessResponse{access}` (`L318-320`) |
 
 Mensajes (`toProtoNote`, `toProtoSharedNote`, `toProtoAccess`, `server.go:194-250`):
@@ -69,6 +70,7 @@ Mensajes (`toProtoNote`, `toProtoSharedNote`, `toProtoAccess`, `server.go:194-25
 - `Note` (`notes.proto:121-148`): `id`, `user_id`, `subject_id?`, `title`, `external_file_id?`, `visibility`, `likes_count` (int64), `forked_from_note_id?`, `sync_status` (`synced`|`pending_drive`|`failed_sync`), `version`, `created_at`, `updated_at` (RFC3339 UTC; `""` si cero, `server.go:254-259`), `content?`, `drive_url?`.
 - `SharedNote` (`L151-165`): `id`, `note_id`, `group_id`, `is_admin_note`, `access_mode`, `author_followers_snapshot`, `permission_sync_status` (`pending`|`in_sync`|`failed`), `shared_at`.
 - `NoteAccess` (`L174-187`): `can_read`, `can_write`, `visibility`, `access_mode` (`owner`|`public`|`link`|`restricted`), `drive_sync_status` (`synced`|`pending`|`failed`), `drive_access_verified`, `drive_connection_required`, `drive_url?`.
+- `ShareNoteResponse` y `NoteWithShare` **no** incluyen `link_url`: el origen público `PUBLIC_NOTES_APP_URL` y el campo `link_url` son exclusivos de los handlers HTTP ([POST /notes/{id}/share](../Post/POST-notes-id-share.md), [GET /groups/{id}/notes](../Get/GET-groups-id-notes.md)); los protos no se modificaron. Tampoco incluyen `author_public_id`/`author_display_name`/`author_photo_url` ni `can_unshare`, añadidos solo en el DTO HTTP del listado del grupo; `Note` en gRPC conserva `user_id`. La resolución de enlaces `/notes/<uuid>` y el deep link autenticado viven en el frontend/HTTP.
 
 **Códigos de estado** (`mapError`, `back/notes/internal/handler/grpc/errors.go:18-55`; `mapCode`, `L60-82`):
 
@@ -85,12 +87,12 @@ Mensajes (`toProtoNote`, `toProtoSharedNote`, `toProtoAccess`, `server.go:194-25
 | `INTERNAL` | `ErrInternalDatabase`, `ErrInternalServer`, errores no tipados |
 
 - El status lleva solo el mensaje humano del servicio; no hay `details` estructurados ni `code` snake_case garantizado. El comentario de `notes.proto:14-28` dice que "el detalle snake_case viaja en el status", pero `mapError` solo pone el mensaje.
-- Efectos en Postgres/Drive: idénticos a su equivalente HTTP (ver cada documento).
+- Efectos en Postgres/Drive: idénticos a su equivalente HTTP (ver cada documento): `ShareNote` `link` no otorga `anyone/reader` en Drive (solo notas `public` lo conservan) y barre `anyone` residual de la política anterior; `link` se lee en Sigma con JWT y token Drive del autor (sin ACL público); `restricted` usa correos Google de miembros y revoca por `drive_permission_id`. Las respuestas gRPC de `ShareNote`/`ListGroupNotes` mantienen el contrato previo sin `link_url` ni campos públicos de autor/`can_unshare`.
 
 ## Invocación (Front / Otros Servicios)
 
 - **Frontend Flutter:** No se encontró invocación en el código revisado. El front no usa gRPC; consume las rutas HTTP equivalentes por `/api-notes`.
-- **Otros microservicios:** No se encontró invocación en el código revisado de ninguno de estos 9 RPCs. Los únicos clientes de producción de `NotesService` usan los RPC internos: Social (`UnshareAll`) y Auth (`BeginAccountDeletion`, `AccountDeletionCleanup`).
+- **Otros microservicios:** No se encontró invocación en el código revisado de ninguno de estos 9 RPCs de usuario. Los únicos clientes de producción de `NotesService` usan los RPC internos: Social (`UnshareAll` y `ReconcileGroupPermissions`) y Auth (`BeginAccountDeletion`, `AccountDeletionCleanup`).
 - **Tests:** `back/notes/internal/handler/grpc/server_test.go`, `list_my_contract_test.go` y `back/notes/test/e2e_social_notes_test.go` (todos con bufconn).
 
 ## Flujo
@@ -110,10 +112,12 @@ Finalmente devuelve el mensaje de respuesta del RPC, y hoy solo los tests utiliz
 | `server_test.go:254` | `TestGetNoteForeignAndMissingAreNotFound` | `GetNote` → `NOT_FOUND` para ajena/inexistente | Unitaria gRPC |
 | `server_test.go:271,298` | `TestUpdateNoteOptimisticVersionConflict`, `TestUpdateNoteByStrangerIsNotFound` | `UpdateNote` → `ABORTED` / `NOT_FOUND` | Unitaria gRPC |
 | `server_test.go:313,330` | `TestDeleteNoteRemovesIt`, `TestDeleteNoteByStrangerIsNotFound` | `DeleteNote` | Unitaria gRPC |
-| `server_test.go:345,382` | `TestShareNoteLinkAndRestrictedThenUnshare`, `TestShareNoteByNonMemberIsPermissionDenied` | `ShareNote`/`UnshareNote` | Unitaria gRPC |
-| `server_test.go:399,461` | `TestListGroupNotesPaginationAndOrdering`, `TestListGroupNotesNonMemberIsPermissionDenied` | `ListGroupNotes` | Unitaria gRPC |
-| `server_test.go:480` | `TestGetNoteAccessResolvesWithoutDownloading` | `GetNoteAccess` sin leer contenido | Unitaria gRPC |
+| `server_test.go:442,486` | `TestShareNoteLinkAndRestrictedThenUnshare`, `TestShareNoteByNonMemberIsPermissionDenied` | `ShareNote`/`UnshareNote` | Unitaria gRPC |
+| `server_test.go:503,565` | `TestListGroupNotesPaginationAndOrdering`, `TestListGroupNotesNonMemberIsPermissionDenied` | `ListGroupNotes` | Unitaria gRPC |
+| `server_test.go:584` | `TestGetNoteAccessResolvesWithoutDownloading` | `GetNoteAccess` sin leer contenido | Unitaria gRPC |
 | `back/notes/internal/handler/grpc/list_my_contract_test.go:9` | `TestListMyNotesPaginationAndIsolation` | `ListMyNotes` | Unitaria gRPC |
-| `back/notes/test/e2e_social_notes_test.go:396,427` | `TestE2EShareFailClosedWhenSocialDown`, `TestE2EShareNotMemberIsPermissionDenied` | `ShareNote` contra un Social HTTP falso | E2E (bufconn) |
+| `back/notes/test/e2e_social_notes_test.go:404,435` | `TestE2EShareFailClosedWhenSocialDown`, `TestE2EShareNotMemberIsPermissionDenied` | `ShareNote` contra un Social HTTP falso | E2E (bufconn) |
 
 No existen archivos de test en `back/notes/internal/interceptor/` (el documento anterior los mencionaba). El enrutado del interceptor se prueba indirectamente en `server_test.go` y en el E2E.
+
+La autenticación interna del RPC `ReconcileGroupPermissions` y su efecto de convergencia se prueban en `back/notes/internal/handler/grpc/server_test.go` (`TestReconcileGroupPermissionsWithoutInternalKeyIsUnauthenticated`, `...WithUserJWT...`, `...WithInvalidInternalKey...`, `TestReconcileGroupPermissionsRejectsInvalidGroup`, `TestReconcileGroupPermissionsWithInternalKeyConverges`); ver [ReconcileGroupPermissions](GRPC-notes-ReconcileGroupPermissions.md).

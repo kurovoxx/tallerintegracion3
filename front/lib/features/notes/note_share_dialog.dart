@@ -350,8 +350,8 @@ class _ShareModeDialogState extends State<_ShareModeDialog> {
           const SizedBox(height: AppDimens.spaceSm),
           Text(
             _mode == NotesSharingService.accessModeLink
-                ? 'Cualquiera con el enlace del grupo puede verla.'
-                : 'Solo los miembros del grupo acceden (permisos por correo).',
+                ? NotesSharingService.linkModeDescription
+                : NotesSharingService.restrictedModeDescription,
             style: TextStyle(
               fontSize: 11,
               fontWeight: FontWeight.w600,
