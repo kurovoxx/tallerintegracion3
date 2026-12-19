@@ -7,9 +7,9 @@
 //
 // Auth: el user_id del llamante se extrae del JWT (metadata
 // "authorization: Bearer …", mismo validador HS256 iss=apuntes-auth
-// aud=apuntes-client); NUNCA viaja como campo de request. Excepción:
-// UnshareAll es servicio-a-servicio y se autentica con "x-internal-key"
-// (el user_id ahí es el usuario objetivo de la limpieza, no el llamante).
+// aud=apuntes-client); NUNCA viaja como campo de request. Excepciones
+// servicio-a-servicio: UnshareAll, ReconcileGroupPermissions y los RPCs de
+// borrado de cuenta se autentican con "x-internal-key".
 //
 // Mapeo canónico ServiceError → código gRPC (el detalle snake_case viaja en
 // el status, mismo catálogo que los handlers HTTP):
@@ -1667,6 +1667,88 @@ func (x *UnshareAllResponse) GetStatus() AccountCleanupStatus {
 	return AccountCleanupStatus_ACCOUNT_CLEANUP_STATUS_UNSPECIFIED
 }
 
+// ReconcileGroupPermissionsRequest converge los permisos de todas las notas
+// compartidas con group_id. RPC INTERNO: auth con x-internal-key.
+type ReconcileGroupPermissionsRequest struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	GroupId       string                 `protobuf:"bytes,1,opt,name=group_id,json=groupId,proto3" json:"group_id,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ReconcileGroupPermissionsRequest) Reset() {
+	*x = ReconcileGroupPermissionsRequest{}
+	mi := &file_v1_notes_proto_msgTypes[26]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ReconcileGroupPermissionsRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ReconcileGroupPermissionsRequest) ProtoMessage() {}
+
+func (x *ReconcileGroupPermissionsRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_v1_notes_proto_msgTypes[26]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ReconcileGroupPermissionsRequest.ProtoReflect.Descriptor instead.
+func (*ReconcileGroupPermissionsRequest) Descriptor() ([]byte, []int) {
+	return file_v1_notes_proto_rawDescGZIP(), []int{26}
+}
+
+func (x *ReconcileGroupPermissionsRequest) GetGroupId() string {
+	if x != nil {
+		return x.GroupId
+	}
+	return ""
+}
+
+type ReconcileGroupPermissionsResponse struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ReconcileGroupPermissionsResponse) Reset() {
+	*x = ReconcileGroupPermissionsResponse{}
+	mi := &file_v1_notes_proto_msgTypes[27]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ReconcileGroupPermissionsResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ReconcileGroupPermissionsResponse) ProtoMessage() {}
+
+func (x *ReconcileGroupPermissionsResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_v1_notes_proto_msgTypes[27]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ReconcileGroupPermissionsResponse.ProtoReflect.Descriptor instead.
+func (*ReconcileGroupPermissionsResponse) Descriptor() ([]byte, []int) {
+	return file_v1_notes_proto_rawDescGZIP(), []int{27}
+}
+
 type BeginAccountDeletionRequest struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	UserId        string                 `protobuf:"bytes,1,opt,name=user_id,json=userId,proto3" json:"user_id,omitempty"`
@@ -1676,7 +1758,7 @@ type BeginAccountDeletionRequest struct {
 
 func (x *BeginAccountDeletionRequest) Reset() {
 	*x = BeginAccountDeletionRequest{}
-	mi := &file_v1_notes_proto_msgTypes[26]
+	mi := &file_v1_notes_proto_msgTypes[28]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1688,7 +1770,7 @@ func (x *BeginAccountDeletionRequest) String() string {
 func (*BeginAccountDeletionRequest) ProtoMessage() {}
 
 func (x *BeginAccountDeletionRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_v1_notes_proto_msgTypes[26]
+	mi := &file_v1_notes_proto_msgTypes[28]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1701,7 +1783,7 @@ func (x *BeginAccountDeletionRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use BeginAccountDeletionRequest.ProtoReflect.Descriptor instead.
 func (*BeginAccountDeletionRequest) Descriptor() ([]byte, []int) {
-	return file_v1_notes_proto_rawDescGZIP(), []int{26}
+	return file_v1_notes_proto_rawDescGZIP(), []int{28}
 }
 
 func (x *BeginAccountDeletionRequest) GetUserId() string {
@@ -1720,7 +1802,7 @@ type BeginAccountDeletionResponse struct {
 
 func (x *BeginAccountDeletionResponse) Reset() {
 	*x = BeginAccountDeletionResponse{}
-	mi := &file_v1_notes_proto_msgTypes[27]
+	mi := &file_v1_notes_proto_msgTypes[29]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1732,7 +1814,7 @@ func (x *BeginAccountDeletionResponse) String() string {
 func (*BeginAccountDeletionResponse) ProtoMessage() {}
 
 func (x *BeginAccountDeletionResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_v1_notes_proto_msgTypes[27]
+	mi := &file_v1_notes_proto_msgTypes[29]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1745,7 +1827,7 @@ func (x *BeginAccountDeletionResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use BeginAccountDeletionResponse.ProtoReflect.Descriptor instead.
 func (*BeginAccountDeletionResponse) Descriptor() ([]byte, []int) {
-	return file_v1_notes_proto_rawDescGZIP(), []int{27}
+	return file_v1_notes_proto_rawDescGZIP(), []int{29}
 }
 
 func (x *BeginAccountDeletionResponse) GetStatus() AccountCleanupStatus {
@@ -1764,7 +1846,7 @@ type AccountDeletionCleanupRequest struct {
 
 func (x *AccountDeletionCleanupRequest) Reset() {
 	*x = AccountDeletionCleanupRequest{}
-	mi := &file_v1_notes_proto_msgTypes[28]
+	mi := &file_v1_notes_proto_msgTypes[30]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1776,7 +1858,7 @@ func (x *AccountDeletionCleanupRequest) String() string {
 func (*AccountDeletionCleanupRequest) ProtoMessage() {}
 
 func (x *AccountDeletionCleanupRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_v1_notes_proto_msgTypes[28]
+	mi := &file_v1_notes_proto_msgTypes[30]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1789,7 +1871,7 @@ func (x *AccountDeletionCleanupRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use AccountDeletionCleanupRequest.ProtoReflect.Descriptor instead.
 func (*AccountDeletionCleanupRequest) Descriptor() ([]byte, []int) {
-	return file_v1_notes_proto_rawDescGZIP(), []int{28}
+	return file_v1_notes_proto_rawDescGZIP(), []int{30}
 }
 
 func (x *AccountDeletionCleanupRequest) GetUserId() string {
@@ -1808,7 +1890,7 @@ type AccountDeletionCleanupResponse struct {
 
 func (x *AccountDeletionCleanupResponse) Reset() {
 	*x = AccountDeletionCleanupResponse{}
-	mi := &file_v1_notes_proto_msgTypes[29]
+	mi := &file_v1_notes_proto_msgTypes[31]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1820,7 +1902,7 @@ func (x *AccountDeletionCleanupResponse) String() string {
 func (*AccountDeletionCleanupResponse) ProtoMessage() {}
 
 func (x *AccountDeletionCleanupResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_v1_notes_proto_msgTypes[29]
+	mi := &file_v1_notes_proto_msgTypes[31]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1833,7 +1915,7 @@ func (x *AccountDeletionCleanupResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use AccountDeletionCleanupResponse.ProtoReflect.Descriptor instead.
 func (*AccountDeletionCleanupResponse) Descriptor() ([]byte, []int) {
-	return file_v1_notes_proto_rawDescGZIP(), []int{29}
+	return file_v1_notes_proto_rawDescGZIP(), []int{31}
 }
 
 func (x *AccountDeletionCleanupResponse) GetStatus() AccountCleanupStatus {
@@ -1981,7 +2063,10 @@ const file_v1_notes_proto_rawDesc = "" +
 	"\bgroup_id\x18\x02 \x01(\tR\agroupId\x12#\n" +
 	"\rgroup_deleted\x18\x03 \x01(\bR\fgroupDeleted\"L\n" +
 	"\x12UnshareAllResponse\x126\n" +
-	"\x06status\x18\x01 \x01(\x0e2\x1e.notes.v1.AccountCleanupStatusR\x06status\"6\n" +
+	"\x06status\x18\x01 \x01(\x0e2\x1e.notes.v1.AccountCleanupStatusR\x06status\"=\n" +
+	" ReconcileGroupPermissionsRequest\x12\x19\n" +
+	"\bgroup_id\x18\x01 \x01(\tR\agroupId\"#\n" +
+	"!ReconcileGroupPermissionsResponse\"6\n" +
 	"\x1bBeginAccountDeletionRequest\x12\x17\n" +
 	"\auser_id\x18\x01 \x01(\tR\x06userId\"V\n" +
 	"\x1cBeginAccountDeletionResponse\x126\n" +
@@ -1994,7 +2079,7 @@ const file_v1_notes_proto_rawDesc = "" +
 	"\"ACCOUNT_CLEANUP_STATUS_UNSPECIFIED\x10\x00\x12#\n" +
 	"\x1fACCOUNT_CLEANUP_STATUS_COMPLETE\x10\x01\x12\"\n" +
 	"\x1eACCOUNT_CLEANUP_STATUS_PENDING\x10\x02\x12 \n" +
-	"\x1cACCOUNT_CLEANUP_STATUS_ERROR\x10\x032\xcb\a\n" +
+	"\x1cACCOUNT_CLEANUP_STATUS_ERROR\x10\x032\xc1\b\n" +
 	"\fNotesService\x12G\n" +
 	"\n" +
 	"CreateNote\x12\x1b.notes.v1.CreateNoteRequest\x1a\x1c.notes.v1.CreateNoteResponse\x12>\n" +
@@ -2009,7 +2094,8 @@ const file_v1_notes_proto_rawDesc = "" +
 	"\x0eListGroupNotes\x12\x1f.notes.v1.ListGroupNotesRequest\x1a .notes.v1.ListGroupNotesResponse\x12P\n" +
 	"\rGetNoteAccess\x12\x1e.notes.v1.GetNoteAccessRequest\x1a\x1f.notes.v1.GetNoteAccessResponse\x12G\n" +
 	"\n" +
-	"UnshareAll\x12\x1b.notes.v1.UnshareAllRequest\x1a\x1c.notes.v1.UnshareAllResponse\x12e\n" +
+	"UnshareAll\x12\x1b.notes.v1.UnshareAllRequest\x1a\x1c.notes.v1.UnshareAllResponse\x12t\n" +
+	"\x19ReconcileGroupPermissions\x12*.notes.v1.ReconcileGroupPermissionsRequest\x1a+.notes.v1.ReconcileGroupPermissionsResponse\x12e\n" +
 	"\x14BeginAccountDeletion\x12%.notes.v1.BeginAccountDeletionRequest\x1a&.notes.v1.BeginAccountDeletionResponse\x12k\n" +
 	"\x16AccountDeletionCleanup\x12'.notes.v1.AccountDeletionCleanupRequest\x1a(.notes.v1.AccountDeletionCleanupResponseB\xac\x01\n" +
 	"\fcom.notes.v1B\n" +
@@ -2028,39 +2114,41 @@ func file_v1_notes_proto_rawDescGZIP() []byte {
 }
 
 var file_v1_notes_proto_enumTypes = make([]protoimpl.EnumInfo, 1)
-var file_v1_notes_proto_msgTypes = make([]protoimpl.MessageInfo, 30)
+var file_v1_notes_proto_msgTypes = make([]protoimpl.MessageInfo, 32)
 var file_v1_notes_proto_goTypes = []any{
-	(AccountCleanupStatus)(0),              // 0: notes.v1.AccountCleanupStatus
-	(*Note)(nil),                           // 1: notes.v1.Note
-	(*SharedNote)(nil),                     // 2: notes.v1.SharedNote
-	(*NoteWithShare)(nil),                  // 3: notes.v1.NoteWithShare
-	(*NoteAccess)(nil),                     // 4: notes.v1.NoteAccess
-	(*PageRequest)(nil),                    // 5: notes.v1.PageRequest
-	(*PageResponse)(nil),                   // 6: notes.v1.PageResponse
-	(*CreateNoteRequest)(nil),              // 7: notes.v1.CreateNoteRequest
-	(*CreateNoteResponse)(nil),             // 8: notes.v1.CreateNoteResponse
-	(*GetNoteRequest)(nil),                 // 9: notes.v1.GetNoteRequest
-	(*GetNoteResponse)(nil),                // 10: notes.v1.GetNoteResponse
-	(*ListMyNotesRequest)(nil),             // 11: notes.v1.ListMyNotesRequest
-	(*ListMyNotesResponse)(nil),            // 12: notes.v1.ListMyNotesResponse
-	(*UpdateNoteRequest)(nil),              // 13: notes.v1.UpdateNoteRequest
-	(*UpdateNoteResponse)(nil),             // 14: notes.v1.UpdateNoteResponse
-	(*DeleteNoteRequest)(nil),              // 15: notes.v1.DeleteNoteRequest
-	(*DeleteNoteResponse)(nil),             // 16: notes.v1.DeleteNoteResponse
-	(*ShareNoteRequest)(nil),               // 17: notes.v1.ShareNoteRequest
-	(*ShareNoteResponse)(nil),              // 18: notes.v1.ShareNoteResponse
-	(*UnshareNoteRequest)(nil),             // 19: notes.v1.UnshareNoteRequest
-	(*UnshareNoteResponse)(nil),            // 20: notes.v1.UnshareNoteResponse
-	(*ListGroupNotesRequest)(nil),          // 21: notes.v1.ListGroupNotesRequest
-	(*ListGroupNotesResponse)(nil),         // 22: notes.v1.ListGroupNotesResponse
-	(*GetNoteAccessRequest)(nil),           // 23: notes.v1.GetNoteAccessRequest
-	(*GetNoteAccessResponse)(nil),          // 24: notes.v1.GetNoteAccessResponse
-	(*UnshareAllRequest)(nil),              // 25: notes.v1.UnshareAllRequest
-	(*UnshareAllResponse)(nil),             // 26: notes.v1.UnshareAllResponse
-	(*BeginAccountDeletionRequest)(nil),    // 27: notes.v1.BeginAccountDeletionRequest
-	(*BeginAccountDeletionResponse)(nil),   // 28: notes.v1.BeginAccountDeletionResponse
-	(*AccountDeletionCleanupRequest)(nil),  // 29: notes.v1.AccountDeletionCleanupRequest
-	(*AccountDeletionCleanupResponse)(nil), // 30: notes.v1.AccountDeletionCleanupResponse
+	(AccountCleanupStatus)(0),                 // 0: notes.v1.AccountCleanupStatus
+	(*Note)(nil),                              // 1: notes.v1.Note
+	(*SharedNote)(nil),                        // 2: notes.v1.SharedNote
+	(*NoteWithShare)(nil),                     // 3: notes.v1.NoteWithShare
+	(*NoteAccess)(nil),                        // 4: notes.v1.NoteAccess
+	(*PageRequest)(nil),                       // 5: notes.v1.PageRequest
+	(*PageResponse)(nil),                      // 6: notes.v1.PageResponse
+	(*CreateNoteRequest)(nil),                 // 7: notes.v1.CreateNoteRequest
+	(*CreateNoteResponse)(nil),                // 8: notes.v1.CreateNoteResponse
+	(*GetNoteRequest)(nil),                    // 9: notes.v1.GetNoteRequest
+	(*GetNoteResponse)(nil),                   // 10: notes.v1.GetNoteResponse
+	(*ListMyNotesRequest)(nil),                // 11: notes.v1.ListMyNotesRequest
+	(*ListMyNotesResponse)(nil),               // 12: notes.v1.ListMyNotesResponse
+	(*UpdateNoteRequest)(nil),                 // 13: notes.v1.UpdateNoteRequest
+	(*UpdateNoteResponse)(nil),                // 14: notes.v1.UpdateNoteResponse
+	(*DeleteNoteRequest)(nil),                 // 15: notes.v1.DeleteNoteRequest
+	(*DeleteNoteResponse)(nil),                // 16: notes.v1.DeleteNoteResponse
+	(*ShareNoteRequest)(nil),                  // 17: notes.v1.ShareNoteRequest
+	(*ShareNoteResponse)(nil),                 // 18: notes.v1.ShareNoteResponse
+	(*UnshareNoteRequest)(nil),                // 19: notes.v1.UnshareNoteRequest
+	(*UnshareNoteResponse)(nil),               // 20: notes.v1.UnshareNoteResponse
+	(*ListGroupNotesRequest)(nil),             // 21: notes.v1.ListGroupNotesRequest
+	(*ListGroupNotesResponse)(nil),            // 22: notes.v1.ListGroupNotesResponse
+	(*GetNoteAccessRequest)(nil),              // 23: notes.v1.GetNoteAccessRequest
+	(*GetNoteAccessResponse)(nil),             // 24: notes.v1.GetNoteAccessResponse
+	(*UnshareAllRequest)(nil),                 // 25: notes.v1.UnshareAllRequest
+	(*UnshareAllResponse)(nil),                // 26: notes.v1.UnshareAllResponse
+	(*ReconcileGroupPermissionsRequest)(nil),  // 27: notes.v1.ReconcileGroupPermissionsRequest
+	(*ReconcileGroupPermissionsResponse)(nil), // 28: notes.v1.ReconcileGroupPermissionsResponse
+	(*BeginAccountDeletionRequest)(nil),       // 29: notes.v1.BeginAccountDeletionRequest
+	(*BeginAccountDeletionResponse)(nil),      // 30: notes.v1.BeginAccountDeletionResponse
+	(*AccountDeletionCleanupRequest)(nil),     // 31: notes.v1.AccountDeletionCleanupRequest
+	(*AccountDeletionCleanupResponse)(nil),    // 32: notes.v1.AccountDeletionCleanupResponse
 }
 var file_v1_notes_proto_depIdxs = []int32{
 	1,  // 0: notes.v1.NoteWithShare.note:type_name -> notes.v1.Note
@@ -2087,22 +2175,24 @@ var file_v1_notes_proto_depIdxs = []int32{
 	21, // 21: notes.v1.NotesService.ListGroupNotes:input_type -> notes.v1.ListGroupNotesRequest
 	23, // 22: notes.v1.NotesService.GetNoteAccess:input_type -> notes.v1.GetNoteAccessRequest
 	25, // 23: notes.v1.NotesService.UnshareAll:input_type -> notes.v1.UnshareAllRequest
-	27, // 24: notes.v1.NotesService.BeginAccountDeletion:input_type -> notes.v1.BeginAccountDeletionRequest
-	29, // 25: notes.v1.NotesService.AccountDeletionCleanup:input_type -> notes.v1.AccountDeletionCleanupRequest
-	8,  // 26: notes.v1.NotesService.CreateNote:output_type -> notes.v1.CreateNoteResponse
-	10, // 27: notes.v1.NotesService.GetNote:output_type -> notes.v1.GetNoteResponse
-	12, // 28: notes.v1.NotesService.ListMyNotes:output_type -> notes.v1.ListMyNotesResponse
-	14, // 29: notes.v1.NotesService.UpdateNote:output_type -> notes.v1.UpdateNoteResponse
-	16, // 30: notes.v1.NotesService.DeleteNote:output_type -> notes.v1.DeleteNoteResponse
-	18, // 31: notes.v1.NotesService.ShareNote:output_type -> notes.v1.ShareNoteResponse
-	20, // 32: notes.v1.NotesService.UnshareNote:output_type -> notes.v1.UnshareNoteResponse
-	22, // 33: notes.v1.NotesService.ListGroupNotes:output_type -> notes.v1.ListGroupNotesResponse
-	24, // 34: notes.v1.NotesService.GetNoteAccess:output_type -> notes.v1.GetNoteAccessResponse
-	26, // 35: notes.v1.NotesService.UnshareAll:output_type -> notes.v1.UnshareAllResponse
-	28, // 36: notes.v1.NotesService.BeginAccountDeletion:output_type -> notes.v1.BeginAccountDeletionResponse
-	30, // 37: notes.v1.NotesService.AccountDeletionCleanup:output_type -> notes.v1.AccountDeletionCleanupResponse
-	26, // [26:38] is the sub-list for method output_type
-	14, // [14:26] is the sub-list for method input_type
+	27, // 24: notes.v1.NotesService.ReconcileGroupPermissions:input_type -> notes.v1.ReconcileGroupPermissionsRequest
+	29, // 25: notes.v1.NotesService.BeginAccountDeletion:input_type -> notes.v1.BeginAccountDeletionRequest
+	31, // 26: notes.v1.NotesService.AccountDeletionCleanup:input_type -> notes.v1.AccountDeletionCleanupRequest
+	8,  // 27: notes.v1.NotesService.CreateNote:output_type -> notes.v1.CreateNoteResponse
+	10, // 28: notes.v1.NotesService.GetNote:output_type -> notes.v1.GetNoteResponse
+	12, // 29: notes.v1.NotesService.ListMyNotes:output_type -> notes.v1.ListMyNotesResponse
+	14, // 30: notes.v1.NotesService.UpdateNote:output_type -> notes.v1.UpdateNoteResponse
+	16, // 31: notes.v1.NotesService.DeleteNote:output_type -> notes.v1.DeleteNoteResponse
+	18, // 32: notes.v1.NotesService.ShareNote:output_type -> notes.v1.ShareNoteResponse
+	20, // 33: notes.v1.NotesService.UnshareNote:output_type -> notes.v1.UnshareNoteResponse
+	22, // 34: notes.v1.NotesService.ListGroupNotes:output_type -> notes.v1.ListGroupNotesResponse
+	24, // 35: notes.v1.NotesService.GetNoteAccess:output_type -> notes.v1.GetNoteAccessResponse
+	26, // 36: notes.v1.NotesService.UnshareAll:output_type -> notes.v1.UnshareAllResponse
+	28, // 37: notes.v1.NotesService.ReconcileGroupPermissions:output_type -> notes.v1.ReconcileGroupPermissionsResponse
+	30, // 38: notes.v1.NotesService.BeginAccountDeletion:output_type -> notes.v1.BeginAccountDeletionResponse
+	32, // 39: notes.v1.NotesService.AccountDeletionCleanup:output_type -> notes.v1.AccountDeletionCleanupResponse
+	27, // [27:40] is the sub-list for method output_type
+	14, // [14:27] is the sub-list for method input_type
 	14, // [14:14] is the sub-list for extension type_name
 	14, // [14:14] is the sub-list for extension extendee
 	0,  // [0:14] is the sub-list for field type_name
@@ -2123,7 +2213,7 @@ func file_v1_notes_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_v1_notes_proto_rawDesc), len(file_v1_notes_proto_rawDesc)),
 			NumEnums:      1,
-			NumMessages:   30,
+			NumMessages:   32,
 			NumExtensions: 0,
 			NumServices:   1,
 		},

@@ -7,9 +7,9 @@
 //
 // Auth: el user_id del llamante se extrae del JWT (metadata
 // "authorization: Bearer …", mismo validador HS256 iss=apuntes-auth
-// aud=apuntes-client); NUNCA viaja como campo de request. Excepción:
-// UnshareAll es servicio-a-servicio y se autentica con "x-internal-key"
-// (el user_id ahí es el usuario objetivo de la limpieza, no el llamante).
+// aud=apuntes-client); NUNCA viaja como campo de request. Excepciones
+// servicio-a-servicio: UnshareAll, ReconcileGroupPermissions y los RPCs de
+// borrado de cuenta se autentican con "x-internal-key".
 //
 // Mapeo canónico ServiceError → código gRPC (el detalle snake_case viaja en
 // el status, mismo catálogo que los handlers HTTP):
@@ -97,6 +97,13 @@ service NotesService {
   // "x-internal-key", NO con JWT de usuario. El HTTP actual se mantiene como
   // fallback durante la migración.
   rpc UnshareAll(UnshareAllRequest) returns (UnshareAllResponse);
+
+  // ReconcileGroupPermissions recalcula y converge el ACL de Drive de todas
+  // las notas compartidas con un grupo tras un cambio de membresía
+  // (alta/baja/expulsión/ban). INTERNA servicio-a-servicio (Social → Notes):
+  // se autentica con "x-internal-key". Idempotente: las notas ya convergentes
+  // no generan llamadas a Drive.
+  rpc ReconcileGroupPermissions(ReconcileGroupPermissionsRequest) returns (ReconcileGroupPermissionsResponse);
 
   // Establece un tombstone durable y espera a que terminen las escrituras
   // Notes ya iniciadas por el usuario. Tras confirmarlo, sus JWT no permiten
@@ -334,6 +341,14 @@ message UnshareAllResponse {
   // Solo COMPLETE confirma que las ACL afectadas convergieron en Drive.
   AccountCleanupStatus status = 1;
 }
+
+// ReconcileGroupPermissionsRequest converge los permisos de todas las notas
+// compartidas con group_id. RPC INTERNO: auth con x-internal-key.
+message ReconcileGroupPermissionsRequest {
+  string group_id = 1;
+}
+
+message ReconcileGroupPermissionsResponse {}
 
 message BeginAccountDeletionRequest { string user_id = 1; }
 message BeginAccountDeletionResponse { AccountCleanupStatus status = 1; }
