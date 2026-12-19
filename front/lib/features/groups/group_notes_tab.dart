@@ -1,10 +1,13 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:url_launcher/url_launcher.dart';
 
+import '../../core/services/note_links.dart';
 import '../../core/services/notes_sharing_service.dart';
 import '../../core/theme/app_theme.dart';
 import '../../core/widgets/app_error_dialog.dart';
 import '../../core/widgets/neobrutalism.dart';
+import 'group_note_author.dart';
 import 'group_permission_switch.dart';
 import '../notes/attachment_resources.dart';
 import '../notes/authenticated_attachment_image.dart';
@@ -13,6 +16,19 @@ import '../notes/note_interaction_bar.dart';
 import '../notes/note_markdown_body.dart';
 import '../notes/notes_api.dart' show NoteInteractions, NotesApi;
 import 'group_refresh.dart';
+
+/// Padding compacto compartido por las acciones secundarias de la tarjeta
+/// (like y Copiar), para que no compitan con «Abrir».
+const EdgeInsets _compactActionPadding = EdgeInsets.symmetric(
+  horizontal: AppDimens.spaceSm,
+  vertical: 6,
+);
+
+/// Padding de las acciones principales/destructivas de la tarjeta.
+const EdgeInsets _cardActionPadding = EdgeInsets.symmetric(
+  horizontal: AppDimens.spaceMd,
+  vertical: AppDimens.spaceSm,
+);
 
 /// Pestaña "NOTAS" de la vista de grupo: lista y abre las notas compartidas
 /// con el grupo, permite compartir una nota propia eligiendo modo
@@ -51,12 +67,13 @@ class _GroupNotesTabState extends State<GroupNotesTab>
   String? _error;
   List<SharedGroupNote> _notes = const [];
 
-  /// Vínculos creados en esta sesión: noteId -> sharedNoteId. Habilita
-  /// "dejar de compartir" para lo que el usuario acaba de compartir (el
-  /// listado del backend no expone el shared_note_id).
+  /// Vínculos creados en esta sesión: noteId -> sharedNoteId. Complementa el
+  /// `shared_note_id` del listado para habilitar "dejar de compartir" también
+  /// cuando un admin del grupo retira una nota de otro autor.
   final Map<String, String> _sharedByMe = {};
 
   String? _busyNoteId;
+  String? _copyingNoteId;
 
   @override
   void initState() {
@@ -235,11 +252,50 @@ class _GroupNotesTabState extends State<GroupNotesTab>
     }
   }
 
+  /// Enlace visible solo para vínculos `link`; `restricted` nunca lo muestra.
+  /// Prefiere el `link_url` del backend si es válido y cae a `buildNoteLink`.
+  String? _linkFor(SharedGroupNote note) {
+    if (!note.isLink) return null;
+    try {
+      return resolveNoteLink(note.noteId, serverUrl: note.linkUrl);
+    } on ArgumentError {
+      return null;
+    }
+  }
+
+  /// El backend envía `can_unshare` según el solicitante (autor o admin del
+  /// grupo). Se conserva el fallback de sesión para el vínculo recién creado
+  /// antes del siguiente refresco; nunca se infiere desde `user_id`.
+  bool _canUnshare(SharedGroupNote note) {
+    if (note.canUnshare) return true;
+    final fromSession = _sharedByMe[note.noteId];
+    return fromSession != null && fromSession.isNotEmpty;
+  }
+
+  String? _sharedIdFor(SharedGroupNote note) {
+    final fromSession = _sharedByMe[note.noteId];
+    if (fromSession != null && fromSession.isNotEmpty) return fromSession;
+    if (!note.canUnshare) return null;
+    return note.sharedNoteId;
+  }
+
+  Future<void> _copyLink(SharedGroupNote note, String url) async {
+    setState(() => _copyingNoteId = note.noteId);
+    try {
+      await Clipboard.setData(ClipboardData(text: url));
+      if (mounted) _snack('Enlace copiado.');
+    } catch (_) {
+      if (mounted) _snack('No se pudo copiar el enlace.', error: true);
+    } finally {
+      if (mounted) setState(() => _copyingNoteId = null);
+    }
+  }
+
   Future<void> _unshare(SharedGroupNote note) async {
-    final sharedId = _sharedByMe[note.noteId];
+    final sharedId = _sharedIdFor(note);
     if (sharedId == null) {
       _snack(
-        'Solo puedes dejar de compartir los apuntes que compartiste en esta sesión.',
+        'Solo el autor o un administrador del grupo puede dejar de compartir este apunte.',
         error: true,
       );
       return;
@@ -432,21 +488,36 @@ class _GroupNotesTabState extends State<GroupNotesTab>
 
   Widget _noteCard(SharedGroupNote note) {
     final busy = _busyNoteId == note.noteId;
-    final canUnshare = _sharedByMe.containsKey(note.noteId);
+    final copying = _copyingNoteId == note.noteId;
+    final canUnshare = _canUnshare(note);
+    final link = _linkFor(note);
+    final syncStatus = note.permissionSyncStatus;
     return Padding(
       padding: const EdgeInsets.only(bottom: AppDimens.spaceMd),
       child: NeobrutalistCard(
+        // Tres zonas: (1) información —título y badges de estado—, (2) autoría
+        // pública como metadata discreta y (3) pie único de acciones.
+        footer: _noteActions(
+          note,
+          busy: busy,
+          copying: copying,
+          canUnshare: canUnshare,
+          link: link,
+        ),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            Text(
-              note.title,
-              maxLines: 2,
-              overflow: TextOverflow.ellipsis,
-              style: TextStyle(
-                fontSize: 15,
-                fontWeight: FontWeight.w900,
-                color: AppColors.text,
+            Semantics(
+              header: true,
+              child: Text(
+                note.title,
+                maxLines: 2,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(
+                  fontSize: 15,
+                  fontWeight: FontWeight.w900,
+                  color: AppColors.text,
+                ),
               ),
             ),
             const SizedBox(height: AppDimens.spaceSm),
@@ -461,42 +532,97 @@ class _GroupNotesTabState extends State<GroupNotesTab>
                       ? NeobrutalistTone.info
                       : NeobrutalistTone.neutral,
                 ),
+                if (note.isLink)
+                  NeobrutalistBadge(
+                    key: Key('group-note-mode-${note.noteId}'),
+                    label: 'Link',
+                    icon: Icons.link_rounded,
+                    tone: NeobrutalistTone.success,
+                    compact: true,
+                  )
+                else if (note.isRestricted)
+                  NeobrutalistBadge(
+                    key: Key('group-note-mode-${note.noteId}'),
+                    label: 'Restricted',
+                    icon: Icons.group_rounded,
+                    tone: NeobrutalistTone.neutral,
+                    compact: true,
+                  ),
+                if (syncStatus == 'failed')
+                  const NeobrutalistBadge(
+                    label: 'Error de permisos Drive',
+                    icon: Icons.sync_problem_rounded,
+                    tone: NeobrutalistTone.danger,
+                    compact: true,
+                  )
+                else if (syncStatus == 'pending')
+                  const NeobrutalistBadge(
+                    label: 'Sincronizando permisos',
+                    icon: Icons.sync_rounded,
+                    tone: NeobrutalistTone.pending,
+                    compact: true,
+                  ),
               ],
             ),
             const SizedBox(height: AppDimens.spaceMd),
-            Wrap(
-              spacing: AppDimens.spaceSm,
-              runSpacing: AppDimens.spaceSm,
-              crossAxisAlignment: WrapCrossAlignment.center,
-              children: [
-                // Like real (antes un badge estático "N likes").
-                _likeButton(note),
-                NeobrutalistButton(
-                  label: 'Abrir',
-                  icon: Icons.open_in_new_rounded,
-                  variant: NeobrutalistButtonVariant.primary,
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: AppDimens.spaceMd,
-                    vertical: AppDimens.spaceSm,
-                  ),
-                  onPressed: busy ? null : () => _openNote(note),
-                ),
-                if (canUnshare)
-                  NeobrutalistButton(
-                    label: 'Dejar de compartir',
-                    icon: Icons.link_off_rounded,
-                    variant: NeobrutalistButtonVariant.danger,
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: AppDimens.spaceMd,
-                      vertical: AppDimens.spaceSm,
-                    ),
-                    onPressed: busy ? null : () => _unshare(note),
-                  ),
-              ],
+            GroupNoteAuthor(
+              key: Key('group-note-author-${note.noteId}'),
+              publicId: note.authorPublicId,
+              displayName: note.authorDisplayName,
+              photoUrl: note.authorPhotoUrl,
             ),
           ],
         ),
       ),
+    );
+  }
+
+  /// Zona 3: un único pie de acciones coherente —like, Abrir principal,
+  /// Copiar compacto solo en Link y retiro destructivo integrado si aplica—.
+  Widget _noteActions(
+    SharedGroupNote note, {
+    required bool busy,
+    required bool copying,
+    required bool canUnshare,
+    required String? link,
+  }) {
+    return Wrap(
+      key: Key('group-note-actions-${note.noteId}'),
+      spacing: AppDimens.spaceSm,
+      runSpacing: AppDimens.spaceSm,
+      crossAxisAlignment: WrapCrossAlignment.center,
+      children: [
+        // Like real (sin guardar: en el grupo solo se pide reaccionar).
+        _likeButton(note),
+        NeobrutalistButton(
+          label: 'Abrir',
+          icon: Icons.open_in_new_rounded,
+          variant: NeobrutalistButtonVariant.primary,
+          padding: _cardActionPadding,
+          onPressed: busy ? null : () => _openNote(note),
+        ),
+        if (link != null)
+          Tooltip(
+            message: 'Copiar enlace',
+            child: NeobrutalistButton(
+              key: Key('group-note-copy-link-${note.noteId}'),
+              label: copying ? 'Copiando…' : 'Copiar',
+              icon: Icons.copy_rounded,
+              semanticLabel: 'Copiar enlace',
+              variant: NeobrutalistButtonVariant.secondary,
+              padding: _compactActionPadding,
+              onPressed: busy || copying ? null : () => _copyLink(note, link),
+            ),
+          ),
+        if (canUnshare)
+          NeobrutalistButton(
+            label: 'Dejar de compartir',
+            icon: Icons.link_off_rounded,
+            variant: NeobrutalistButtonVariant.danger,
+            padding: _cardActionPadding,
+            onPressed: busy ? null : () => _unshare(note),
+          ),
+      ],
     );
   }
 }
@@ -877,8 +1003,8 @@ class _ShareNoteDialogState extends State<_ShareNoteDialog> {
           const SizedBox(height: AppDimens.spaceSm),
           Text(
             _accessMode == NotesSharingService.accessModeLink
-                ? 'Cualquiera con el enlace del grupo puede verla.'
-                : 'Solo los miembros del grupo acceden (permisos por correo).',
+                ? NotesSharingService.linkModeDescription
+                : NotesSharingService.restrictedModeDescription,
             style: TextStyle(
               fontSize: 11,
               fontWeight: FontWeight.w600,
