@@ -271,15 +271,51 @@ void main() {
       ),
     );
     await openCreate(t);
-    await t.enterText(find.byKey(const Key('create-note-tag-input')), '#Ola');
-    await t.tap(find.byKey(const Key('create-note-add-tag')));
+    await t.enterText(
+      find.byKey(const Key('create-note-tag-input')),
+      '#prosecucion',
+    );
+    await t.pumpAndSettle();
+    final careerSuggestion = find.byKey(
+      const Key(
+        'note-tag-suggestion-Educación de Párvulos – Prosecución de Estudios',
+      ),
+    );
+    expect(careerSuggestion, findsOneWidget);
+    await t.tap(careerSuggestion);
+    await t.pumpAndSettle();
+    final tagInput = find.byKey(const Key('create-note-tag-input'));
+    await t.enterText(tagInput, '#quimica analitica');
+    await t.pumpAndSettle();
+    final courseSuggestion = find.byKey(
+      const Key('note-tag-suggestion-Química Analítica'),
+    );
+    expect(courseSuggestion, findsOneWidget);
+    await t.tap(courseSuggestion);
+    await t.pumpAndSettle();
+    await t.enterText(tagInput, '#facultad de ciencias juridicas');
+    await t.pumpAndSettle();
+    final facultySuggestion = find.byKey(
+      const Key(
+        'note-tag-suggestion-Facultad de Ciencias Jurídicas, Económicas y Administrativas',
+      ),
+    );
+    expect(facultySuggestion, findsOneWidget);
+    await t.tap(facultySuggestion);
     await t.pumpAndSettle();
     await submitCreate(t, 'Apunte etiquetado', 'Contenido');
     await waitFor(t, () => remote.containsKey(realId));
 
-    expect(remote[realId]!['tags'], ['ola']);
+    expect(remote[realId]!['tags'], [
+      'educación de párvulos – prosecución de estudios',
+      'química analítica',
+      'facultad de ciencias jurídicas, económicas y administrativas',
+    ]);
     final local = await db.select(db.localNotes).getSingle();
-    expect(local.tagsJson, '["ola"]');
+    expect(
+      local.tagsJson,
+      '["educación de párvulos – prosecución de estudios","química analítica","facultad de ciencias jurídicas, económicas y administrativas"]',
+    );
     await t.pumpWidget(const SizedBox());
   });
 

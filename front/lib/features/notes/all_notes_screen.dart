@@ -35,6 +35,7 @@ import 'drive_sync_signal.dart';
 import 'note_copy_runner.dart';
 import 'note_file_picker.dart';
 import 'note_id_search_screen.dart';
+import 'note_tag_suggestions.dart';
 import 'notes_api.dart';
 import 'public_notes_screen.dart';
 import 'saved_notes_screen.dart';
@@ -5850,7 +5851,8 @@ class _NoteDetailSheetState extends State<_NoteDetailSheet> {
         ),
       ],
       const SizedBox(height: 16),
-      if (!_editing && _decodeStoredNoteTags(widget.note.tagsJson).isNotEmpty) ...[
+      if (!_editing &&
+          _decodeStoredNoteTags(widget.note.tagsJson).isNotEmpty) ...[
         Wrap(
           spacing: AppDimens.spaceSm,
           runSpacing: AppDimens.spaceSm,
@@ -6256,14 +6258,26 @@ class _CreateNoteDialogState extends State<_CreateNoteDialog> {
   }
 
   void _addTag() {
-    final tag = _tagCtrl.text
+    _addTagValue(_tagCtrl.text);
+  }
+
+  void _addTagValue(String raw) {
+    final tag = raw
         .trim()
         .replaceFirst(RegExp(r'^#'), '')
+        .replaceAll(RegExp(r'\s+'), ' ')
         .toLowerCase();
     if (tag.isEmpty) return;
-    if (!RegExp(r'^[a-z0-9_áéíóúüñ]{1,32}$').hasMatch(tag)) {
+    final validSingleCharacter = RegExp(r'^[a-z0-9_áéíóúüñ]$').hasMatch(tag);
+    final validMultiCharacter = RegExp(
+      r'^[a-z0-9_áéíóúüñ][a-z0-9_ ,áéíóúüñ\-–]{0,98}[a-z0-9_áéíóúüñ]$',
+    ).hasMatch(tag);
+    if (tag.runes.length > 100 ||
+        (!validSingleCharacter && !validMultiCharacter)) {
       setState(
-        () => _tagError = 'Usa letras, números o _ (máx. 32 caracteres).',
+        () => _tagError =
+            'Usa letras, números, espacios, comas, guiones o _ '
+            '(máx. 100 caracteres).',
       );
       return;
     }
@@ -6282,6 +6296,40 @@ class _CreateNoteDialogState extends State<_CreateNoteDialog> {
       _tagError = null;
     });
   }
+
+  List<String> get _tagSuggestions {
+    final query = _foldTagSearch(
+      _tagCtrl.text.trim().replaceFirst(RegExp(r'^#'), ''),
+    );
+    if (query.isEmpty) return const <String>[];
+    final matches = noteTagSuggestions
+        .toSet()
+        .where(
+          (suggestion) =>
+              _foldTagSearch(suggestion).contains(query) &&
+              !_tags.contains(suggestion.toLowerCase()),
+        )
+        .toList();
+    matches.sort((a, b) {
+      final aStartsWithQuery = _foldTagSearch(a).startsWith(query);
+      final bStartsWithQuery = _foldTagSearch(b).startsWith(query);
+      if (aStartsWithQuery != bStartsWithQuery) {
+        return aStartsWithQuery ? -1 : 1;
+      }
+      return a.compareTo(b);
+    });
+    return matches.take(8).toList(growable: false);
+  }
+
+  String _foldTagSearch(String value) => value
+      .toLowerCase()
+      .replaceAll('á', 'a')
+      .replaceAll('é', 'e')
+      .replaceAll('í', 'i')
+      .replaceAll('ó', 'o')
+      .replaceAll('ú', 'u')
+      .replaceAll('ü', 'u')
+      .replaceAll('ñ', 'n');
 
   void _onAttachmentUploaded(_DriveUploadResult result) {
     _pendingAttachments.add(result);
@@ -6416,6 +6464,7 @@ class _CreateNoteDialogState extends State<_CreateNoteDialog> {
                 controller: _tagCtrl,
                 textInputAction: TextInputAction.done,
                 onSubmitted: (_) => _addTag(),
+                onChanged: (_) => setState(() => _tagError = null),
                 decoration: appInputDecoration(
                   'Escribe una etiqueta, ej. #ola',
                 ).copyWith(errorText: _tagError),
@@ -6431,6 +6480,43 @@ class _CreateNoteDialogState extends State<_CreateNoteDialog> {
             ),
           ],
         ),
+        if (_tagSuggestions.isNotEmpty) ...[
+          const SizedBox(height: AppDimens.spaceSm),
+          Container(
+            key: const Key('create-note-tag-suggestions'),
+            padding: const EdgeInsets.all(AppDimens.spaceSm),
+            decoration: BoxDecoration(
+              color: AppColors.surface,
+              border: Border.all(
+                color: AppColors.outline,
+                width: AppDimens.borderWidth,
+              ),
+              boxShadow: AppShadows.badge,
+            ),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                const AppFieldLabel('CARRERAS, CURSOS Y FACULTADES'),
+                const SizedBox(height: AppDimens.spaceSm),
+                for (final suggestion in _tagSuggestions) ...[
+                  NeobrutalistButton(
+                    key: ValueKey('note-tag-suggestion-$suggestion'),
+                    label: suggestion,
+                    variant: NeobrutalistButtonVariant.secondary,
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: AppDimens.spaceSm,
+                      vertical: AppDimens.spaceSm,
+                    ),
+                    expand: true,
+                    onPressed: () => _addTagValue(suggestion),
+                  ),
+                  if (suggestion != _tagSuggestions.last)
+                    const SizedBox(height: AppDimens.spaceSm),
+                ],
+              ],
+            ),
+          ),
+        ],
         if (_tags.isNotEmpty) ...[
           const SizedBox(height: AppDimens.spaceSm),
           Wrap(

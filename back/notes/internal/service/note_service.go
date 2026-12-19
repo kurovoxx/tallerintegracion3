@@ -49,7 +49,7 @@ var (
 	ErrSourceAccessDenied = &ServiceError{Code: utils.ErrNoteUnavailable, Message: "No se pudo acceder al archivo origen en Drive"}
 )
 
-var noteTagPattern = regexp.MustCompile(`^[\p{L}\p{N}_]{1,32}$`)
+var noteTagPattern = regexp.MustCompile(`^[\p{L}\p{N}_](?:[\p{L}\p{N}_ ,\-\x{2013}]{0,98}[\p{L}\p{N}_])?$`)
 
 const maxNoteTags = 10
 
@@ -61,7 +61,8 @@ func normalizeNoteTags(tags []string) ([]string, error) {
 	normalized := make([]string, 0, len(tags))
 	seen := make(map[string]struct{}, len(tags))
 	for _, raw := range tags {
-		tag := strings.TrimPrefix(strings.ToLower(strings.TrimSpace(raw)), "#")
+		tag := strings.TrimPrefix(strings.TrimSpace(raw), "#")
+		tag = strings.ToLower(strings.Join(strings.Fields(tag), " "))
 		if tag == "" {
 			continue
 		}

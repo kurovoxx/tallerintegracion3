@@ -120,9 +120,9 @@ class _PublicNotesScreenState extends State<PublicNotesScreen> {
   }
 
   String? _tagFromQuery(String value) {
-    final query = value.trim();
+    final query = value.trim().replaceAll(RegExp(r'\s+'), ' ');
     if (!RegExp(
-      r'^#[a-z0-9_áéíóúüñ]{1,32}$',
+      r'^#[a-z0-9_áéíóúüñ](?:[a-z0-9_ ,áéíóúüñ\-–]{0,98}[a-z0-9_áéíóúüñ])?$',
       caseSensitive: false,
     ).hasMatch(query)) {
       return null;

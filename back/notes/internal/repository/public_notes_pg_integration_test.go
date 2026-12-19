@@ -65,7 +65,7 @@ func publicNotesTestPool(t *testing.T) *pgxpool.Pool {
 		);
 		CREATE TABLE notes.note_tags (
 			note_id uuid NOT NULL REFERENCES notes.notes(id) ON DELETE CASCADE,
-			tag varchar(32) NOT NULL,
+			tag varchar(100) NOT NULL,
 			PRIMARY KEY (note_id, tag)
 		);`)
 	if err != nil {
@@ -90,23 +90,25 @@ func TestListPublicPostgresFiltraTagExacta(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		tag := "ola"
+		tag := "educación de párvulos – prosecución de estudios"
 		if i == 1 {
-			tag = "olario"
+			tag += " avanzado"
 		}
 		if _, err := pool.Exec(ctx, `INSERT INTO notes.note_tags (note_id, tag) VALUES ($1, $2)`, id, tag); err != nil {
 			t.Fatal(err)
 		}
 	}
 
-	notes, _, err := repo.ListPublic(ctx, nil, reader, "", "", "ola", "", 20)
+	notes, _, err := repo.ListPublic(
+		ctx, nil, reader, "", "", "educación de párvulos – prosecución de estudios", "", 20,
+	)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if len(notes) != 1 || notes[0].ID != ids[0] {
 		t.Fatalf("búsqueda por etiqueta = %+v, se esperaba solo %s", notes, ids[0])
 	}
-	if len(notes[0].Tags) != 1 || notes[0].Tags[0] != "ola" {
+	if len(notes[0].Tags) != 1 || notes[0].Tags[0] != "educación de párvulos – prosecución de estudios" {
 		t.Fatalf("tags de respuesta = %#v", notes[0].Tags)
 	}
 }

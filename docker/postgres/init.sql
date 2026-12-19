@@ -479,7 +479,7 @@ CREATE TABLE notes.notes (
 
 CREATE TABLE notes.note_tags (
     note_id uuid NOT NULL REFERENCES notes.notes(id) ON DELETE CASCADE,
-    tag varchar(32) NOT NULL CHECK (tag ~ '^[[:alnum:]_]+$'),
+    tag varchar(100) NOT NULL CHECK (length(tag) BETWEEN 1 AND 100),
     PRIMARY KEY (note_id, tag)
 );
 
