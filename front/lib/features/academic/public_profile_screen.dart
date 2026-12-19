@@ -141,7 +141,8 @@ class _PublicProfileScreenState extends State<PublicProfileScreen> {
       final ownId = ProfileService.current.value?.publicId;
       setState(() {
         _profile = profile;
-        _isOwnProfile = ownId != null && ownId.isNotEmpty && ownId == profile.publicId;
+        _isOwnProfile =
+            ownId != null && ownId.isNotEmpty && ownId == profile.publicId;
         _status = _ProfileLoadStatus.ready;
       });
       // Cargar si el usuario autenticado ya sigue a este perfil (solo si no es propio).
@@ -192,11 +193,21 @@ class _PublicProfileScreenState extends State<PublicProfileScreen> {
       if (_followStatus!.following) {
         await _profiles.unfollowUser(_publicId!);
         if (!mounted) return;
-        setState(() => _followStatus = FollowStatus(publicId: _publicId!, following: false));
+        setState(
+          () => _followStatus = FollowStatus(
+            publicId: _publicId!,
+            following: false,
+          ),
+        );
       } else {
         await _profiles.followUser(_publicId!);
         if (!mounted) return;
-        setState(() => _followStatus = FollowStatus(publicId: _publicId!, following: true));
+        setState(
+          () => _followStatus = FollowStatus(
+            publicId: _publicId!,
+            following: true,
+          ),
+        );
       }
     } catch (_) {
       if (!mounted) return;
@@ -795,6 +806,22 @@ class _PublicProfileScreenState extends State<PublicProfileScreen> {
                 ),
             ],
           ),
+          if (note.tags.isNotEmpty) ...[
+            const SizedBox(height: AppDimens.spaceSm),
+            Wrap(
+              spacing: AppDimens.spaceSm,
+              runSpacing: AppDimens.spaceSm,
+              children: <Widget>[
+                for (final tag in note.tags)
+                  NeobrutalistBadge(
+                    key: ValueKey('public-profile-note-tag-${note.id}-$tag'),
+                    label: '#$tag',
+                    tone: NeobrutalistTone.accent,
+                    compact: true,
+                  ),
+              ],
+            ),
+          ],
           const SizedBox(height: AppDimens.spaceMd),
           Wrap(
             spacing: AppDimens.spaceSm,
@@ -997,7 +1024,9 @@ class _FollowButton extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final label = following ? 'Siguiendo' : 'Seguir';
-    final icon = following ? Icons.person_remove_rounded : Icons.person_add_rounded;
+    final icon = following
+        ? Icons.person_remove_rounded
+        : Icons.person_add_rounded;
     final variant = following
         ? NeobrutalistButtonVariant.secondary
         : NeobrutalistButtonVariant.info;

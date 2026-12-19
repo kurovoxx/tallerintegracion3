@@ -255,6 +255,7 @@ func (m *MemoryNoteStore) ListPublicByUser(ctx context.Context, userID, cursor s
 			UserID:     n.UserID,
 			SubjectID:  n.SubjectID,
 			Title:      n.Title,
+			Tags:       append([]string(nil), n.Tags...),
 			Visibility: n.Visibility,
 			LikesCount: n.LikesCount,
 			Version:    n.Version,

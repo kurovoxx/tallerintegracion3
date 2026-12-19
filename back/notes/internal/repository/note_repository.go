@@ -287,7 +287,8 @@ func (r *NoteRepository) ListPublicByUser(ctx context.Context, db DBTX, userID s
 	if limit <= 0 || limit > 100 {
 		limit = 20
 	}
-	const publicColumns = `id, user_id, subject_id, title, visibility, likes_count, version, created_at, updated_at`
+	const publicColumns = `id, user_id, subject_id, title, visibility, likes_count, version, created_at, updated_at,
+		COALESCE((SELECT array_agg(nt.tag ORDER BY nt.tag) FROM notes.note_tags nt WHERE nt.note_id = notes.notes.id), ARRAY[]::text[])`
 	var rows pgx.Rows
 	var err error
 	if cursor == "" {
@@ -320,7 +321,7 @@ func (r *NoteRepository) ListPublicByUser(ctx context.Context, db DBTX, userID s
 	var notes []*model.PublicNote
 	for rows.Next() {
 		var n model.PublicNote
-		if err := rows.Scan(&n.ID, &n.UserID, &n.SubjectID, &n.Title, &n.Visibility, &n.LikesCount, &n.Version, &n.CreatedAt, &n.UpdatedAt); err != nil {
+		if err := rows.Scan(&n.ID, &n.UserID, &n.SubjectID, &n.Title, &n.Visibility, &n.LikesCount, &n.Version, &n.CreatedAt, &n.UpdatedAt, &n.Tags); err != nil {
 			return nil, "", fmt.Errorf("scan public note: %w", err)
 		}
 		notes = append(notes, &n)

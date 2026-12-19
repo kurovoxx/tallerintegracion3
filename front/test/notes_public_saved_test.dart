@@ -226,6 +226,53 @@ void main() {
     expect(requests.last.queryParameters['q'], isNull);
   });
 
+  testWidgets(
+    'públicos: escribir #EJEMPLO en el buscador filtra por etiqueta',
+    (tester) async {
+      final requests = <Uri>[];
+      final api = await _api(
+        MockClient((req) async {
+          if (req.url.path == '/notes/public') {
+            requests.add(req.url);
+            final tag = req.url.queryParameters['tag'];
+            return _json({
+              'items': tag == 'ejemplo'
+                  ? [
+                      {
+                        'id': _a,
+                        'title': 'Apunte de ejemplo',
+                        'tags': ['ejemplo'],
+                        ..._stats(_a),
+                      },
+                    ]
+                  : <Map<String, Object>>[],
+              'next_cursor': '',
+            }, 200);
+          }
+          return _json({}, 404);
+        }),
+      );
+      await tester.pumpWidget(MaterialApp(home: PublicNotesScreen(api: api)));
+      await tester.pumpAndSettle();
+      expect(find.text('Apunte de ejemplo'), findsNothing);
+
+      await tester.enterText(
+        find.byKey(const Key('public-notes-search')),
+        '#EJEMPLO',
+      );
+      await tester.pump(const Duration(milliseconds: 400));
+      await tester.pumpAndSettle();
+
+      expect(requests.last.queryParameters['tag'], 'ejemplo');
+      expect(requests.last.queryParameters['q'], isNull);
+      expect(find.text('Apunte de ejemplo'), findsOneWidget);
+      expect(
+        find.byKey(const ValueKey('public-note-tag-ejemplo')),
+        findsOneWidget,
+      );
+    },
+  );
+
   testWidgets('públicos: ordena por me gusta y reordena al likear', (
     tester,
   ) async {

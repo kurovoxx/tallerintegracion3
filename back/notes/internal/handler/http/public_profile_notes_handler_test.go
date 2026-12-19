@@ -59,7 +59,7 @@ func TestHandlerListPublicByPublicID_200_SoloPublicosSinUUID(t *testing.T) {
 	owner := uuid.NewString()
 	requester := uuid.NewString()
 
-	pub, err := svc.Create(ctx, owner, "Apunte público", nil, "public", nil, "")
+	pub, err := svc.CreateWithTags(ctx, owner, "Apunte público", nil, "public", nil, []string{"Cálculo", "#Ejemplo"}, "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -100,13 +100,20 @@ func TestHandlerListPublicByPublicID_200_SoloPublicosSinUUID(t *testing.T) {
 			t.Fatalf("el DTO por public_id no debe exponer %q: %s", forbidden, w.Body.String())
 		}
 	}
-	for _, required := range []string{"id", "title", "visibility", "likes_count", "saves_count", "is_liked", "is_saved", "created_at", "updated_at", "is_own"} {
+	for _, required := range []string{"id", "title", "tags", "visibility", "likes_count", "saves_count", "is_liked", "is_saved", "created_at", "updated_at", "is_own"} {
 		if _, ok := item[required]; !ok {
 			t.Fatalf("falta el campo %q en el DTO: %s", required, w.Body.String())
 		}
 	}
-	// Lista blanca exacta: los 9 campos originales + is_own.
-	if len(item) != 10 {
+	var tags []string
+	if err := json.Unmarshal(item["tags"], &tags); err != nil {
+		t.Fatalf("tags inválidas: %v", err)
+	}
+	if len(tags) != 2 || tags[0] != "cálculo" || tags[1] != "ejemplo" {
+		t.Fatalf("tags = %#v, want [cálculo ejemplo]", tags)
+	}
+	// Lista blanca exacta: los 9 campos originales + is_own + tags.
+	if len(item) != 11 {
 		t.Fatalf("campos inesperados en el DTO: %s", w.Body.String())
 	}
 }

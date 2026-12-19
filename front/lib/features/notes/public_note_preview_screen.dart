@@ -262,6 +262,22 @@ class _PublicNotePreviewScreenState extends State<PublicNotePreviewScreen> {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: <Widget>[
+        if (note.tags.isNotEmpty) ...[
+          Wrap(
+            spacing: AppDimens.spaceSm,
+            runSpacing: AppDimens.spaceSm,
+            children: <Widget>[
+              for (final tag in note.tags)
+                NeobrutalistBadge(
+                  key: ValueKey('note-preview-tag-$tag'),
+                  label: '#$tag',
+                  tone: NeobrutalistTone.accent,
+                  compact: true,
+                ),
+            ],
+          ),
+          const SizedBox(height: AppDimens.spaceMd),
+        ],
         NeobrutalistCard(
           key: const Key('note-preview-content'),
           child: NoteContentView(
