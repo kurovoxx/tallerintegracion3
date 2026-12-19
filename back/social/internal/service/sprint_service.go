@@ -10,7 +10,6 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgtype"
-	"github.com/kurovoxx/tallerintegracion3/back/social/internal/model"
 	"github.com/kurovoxx/tallerintegracion3/back/social/internal/repository/sqlc"
 )
 
@@ -53,8 +52,7 @@ type SprintRepo interface {
 	UpdateSheet(ctx context.Context, arg sqlc.UpdateSheetParams) (sqlc.SocialSprintSheet, error)
 	GetGroupByID(ctx context.Context, id pgtype.UUID) (sqlc.SocialGroup, error)
 	IsMember(ctx context.Context, groupID, userID pgtype.UUID) (bool, error)
-	GetMemberRole(ctx context.Context, groupID, userID pgtype.UUID) (string, error)
-	GetMemberPermissions(ctx context.Context, groupID, userID pgtype.UUID) (model.MemberPermissions, error)
+	taskPermissionReader
 	GetSheetByID(ctx context.Context, id pgtype.UUID) (sqlc.SocialSprintSheet, error)
 	ListSheetsByGroup(ctx context.Context, groupID pgtype.UUID) ([]sqlc.SocialSprintSheet, error)
 	CreateSheet(ctx context.Context, arg sqlc.CreateSheetParams) (sqlc.SocialSprintSheet, error)
@@ -93,33 +91,6 @@ func (s *SprintService) requireMembership(ctx context.Context, gid, uid pgtype.U
 		return err
 	}
 	if !isMember {
-		return ErrForbidden
-	}
-	return nil
-}
-
-// requireAdmin exige que el usuario pueda modificar el sprint/kanban (403 si
-// no pertenece o es miembro común sin permiso). Política: modifican los admins
-// y los miembros con el permiso can_edit_kanban delegado por un admin.
-func (s *SprintService) requireAdmin(ctx context.Context, gid, uid pgtype.UUID) error {
-	role, err := s.repo.GetMemberRole(ctx, gid, uid)
-	if err != nil {
-		if errors.Is(err, pgx.ErrNoRows) {
-			return ErrForbidden
-		}
-		return err
-	}
-	if role == model.RoleAdmin {
-		return nil
-	}
-	perms, err := s.repo.GetMemberPermissions(ctx, gid, uid)
-	if err != nil {
-		if errors.Is(err, pgx.ErrNoRows) {
-			return ErrForbidden
-		}
-		return err
-	}
-	if !perms.CanEditKanban {
 		return ErrForbidden
 	}
 	return nil
@@ -276,7 +247,7 @@ func (s *SprintService) CreateSprintTask(ctx context.Context, groupID, userID, s
 	if err := s.requireGroup(ctx, gid); err != nil {
 		return SprintTaskView{}, err
 	}
-	if err := s.requireAdmin(ctx, gid, uid); err != nil {
+	if err := requireTaskEditor(ctx, s.repo, gid, uid); err != nil {
 		return SprintTaskView{}, err
 	}
 	if err := s.requireAssigneeMember(ctx, gid, assignee); err != nil {
@@ -406,7 +377,7 @@ func (s *SprintService) UpdateSprintTask(ctx context.Context, groupID, userID, t
 	if err := s.requireGroup(ctx, gid); err != nil {
 		return SprintTaskView{}, err
 	}
-	if err := s.requireAdmin(ctx, gid, uid); err != nil {
+	if err := requireTaskEditor(ctx, s.repo, gid, uid); err != nil {
 		return SprintTaskView{}, err
 	}
 
@@ -511,7 +482,7 @@ func (s *SprintService) DeleteSprintTask(ctx context.Context, groupID, userID, t
 	if err := s.requireGroup(ctx, gid); err != nil {
 		return SprintTaskView{}, err
 	}
-	if err := s.requireAdmin(ctx, gid, uid); err != nil {
+	if err := requireTaskEditor(ctx, s.repo, gid, uid); err != nil {
 		return SprintTaskView{}, err
 	}
 

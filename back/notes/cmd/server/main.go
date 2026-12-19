@@ -215,7 +215,14 @@ func runServer(pool *pgxpool.Pool, driveClient drive.Client, cfg *config.Config)
 	if memberIDs, ok := members.(service.MemberUserIDs); ok && pool != nil {
 		svc.SetDriveEmailDirectory(service.NewDriveEmailDirectory(memberIDs, service.NewPGDriveEmailStore(pool)))
 	}
-	startServers(svc, cfg, deletionRepo)
+	studySvc := service.NewStudyService(repository.NewStudyRepository(pool), driveClient)
+	if err := studySvc.VerifySchema(context.Background()); err != nil {
+		log.Printf("notes: Zona de estudio deshabilitada (aplicar migración 011): %v", err)
+		studySvc = nil
+	} else {
+		log.Print("notes: Zona de estudio activada (migración 011)")
+	}
+	startServers(svc, studySvc, cfg, deletionRepo)
 }
 
 func runServerMemory(driveClient drive.Client, cfg *config.Config) {
@@ -234,7 +241,7 @@ func runServerMemory(driveClient drive.Client, cfg *config.Config) {
 	svc.SetMemberDirectory(members)
 	tutorConversationStore = service.NewMemoryTutorConversationStore()
 	tutorConsentStore = service.NewMemoryTutorConsentStore()
-	startServers(svc, cfg, nil)
+	startServers(svc, nil, cfg, nil)
 }
 
 // socialGRPCWithPermissions completa el adaptador gRPC con la consulta de
@@ -275,7 +282,7 @@ func newSocialAdapters(cfg *config.Config) (service.SocialResolver, service.Grou
 // newHTTPRouter arma el router Gin con middleware y rutas según
 // agentApiContract.md. Extraído de startServers para compartir el validador
 // JWT con el servidor gRPC.
-func newHTTPRouter(svc *service.NoteService, cfg *config.Config, authMw *middleware.AuthMiddleware) *gin.Engine {
+func newHTTPRouter(svc *service.NoteService, study *service.StudyService, cfg *config.Config, authMw *middleware.AuthMiddleware) *gin.Engine {
 	h := httpHandler.NewNoteHandler(svc)
 	tutor := httpHandler.NewNoteTutorHandler(newNoteTutorService(svc, cfg))
 
@@ -340,6 +347,24 @@ func newHTTPRouter(svc *service.NoteService, cfg *config.Config, authMw *middlew
 		protected.GET("/notes/:id", h.Get)
 		protected.DELETE("/notes/shared/:sharedNoteId", h.Unshare)
 		protected.GET("/groups/:id/notes", h.ListGroupNotes)
+
+		if study != nil {
+			sh := httpHandler.NewStudyHandler(study)
+			protected.GET("/study/timers", sh.ListTimers)
+			protected.POST("/study/timers", sh.CreateTimer)
+			protected.PATCH("/study/timers/:id", sh.UpdateTimer)
+			protected.DELETE("/study/timers/:id", sh.DeleteTimer)
+			protected.GET("/study/sets", sh.ListSets)
+			protected.POST("/study/sets", sh.CreateSet)
+			protected.GET("/study/sets/:id", sh.GetSet)
+			protected.PUT("/study/sets/:id", sh.UpdateSet)
+			protected.DELETE("/study/sets/:id", sh.DeleteSet)
+			protected.GET("/study/sets/:id/queue", sh.ListQueue)
+			protected.POST("/study/cards/:id/review", sh.ReviewCard)
+			protected.GET("/study/cards/:id/images/:side/content", sh.CardImage)
+			protected.POST("/study/sessions", sh.CreateSession)
+			protected.GET("/study/sessions", sh.ListSessions)
+		}
 	}
 	// Apuntes públicos de un perfil por public_id (resuelto vía Identity gRPC;
 	// sin exponer el UUID interno). PrivateNoStore va antes de RequireAuth para que
@@ -410,7 +435,7 @@ var tutorConsentStore service.TutorConsentStore
 // (NotesService, :NOTES_GRPC_PORT) con un apagado gracioso coordinado por
 // SIGINT/SIGTERM. Ambos comparten el mismo *service.NoteService y validador
 // HS256, de modo que la semántica HTTP y gRPC es idéntica (dual-serve).
-func startServers(svc *service.NoteService, cfg *config.Config, deletionGate middleware.AccountAccessGate) {
+func startServers(svc *service.NoteService, study *service.StudyService, cfg *config.Config, deletionGate middleware.AccountAccessGate) {
 	// JWT validator HS256 (compartido HTTP + gRPC).
 	validator := &middleware.SimpleHS256Validator{
 		Secret:   []byte(cfg.JWTSecret),
@@ -418,7 +443,7 @@ func startServers(svc *service.NoteService, cfg *config.Config, deletionGate mid
 		Audience: "apuntes-client",
 	}
 	authMw := middleware.NewAuthMiddleware(validator, deletionGate)
-	router := newHTTPRouter(svc, cfg, authMw)
+	router := newHTTPRouter(svc, study, cfg, authMw)
 
 	// gRPC: logging afuera para auditar también los rechazos de auth; el
 	// router aplica JWT a los RPCs de usuario y x-internal-key a UnshareAll.

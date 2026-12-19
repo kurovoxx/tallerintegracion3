@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 
 import '../../features/academic/followed_screen.dart';
+import '../../features/academic/academic_api.dart';
 import '../../features/admin/admin_api.dart';
 import '../../features/admin/admin_panel_screen.dart';
 import '../../features/academic/grade_calculator_screen.dart';
@@ -12,8 +13,11 @@ import '../../features/academic/curriculum_screen.dart';
 import '../../features/academic/profile_screen.dart';
 import '../../features/academic/schedule_screen.dart';
 import '../../features/groups/groups_screen.dart';
+import '../../features/home/home_screen.dart';
 import '../../features/notifications/notification_inbox.dart';
 import '../../features/notes/all_notes_screen.dart';
+import '../../features/notes/notes_api.dart';
+import '../../features/study/study_zone_screen.dart';
 import '../models/social_models.dart';
 import '../models/profile_models.dart';
 import '../services/profile_service.dart';
@@ -36,31 +40,44 @@ import '../../features/academic/public_profile_screen.dart';
 class MainShell extends StatefulWidget {
   const MainShell({
     super.key,
-    this.initialIndex = 5,
+    this.initialIndex = 0,
     this.userData,
     SocialService? service,
     ProfileService? profileService,
     AdminApi? adminApi,
+    AcademicApi? academicApi,
+    NotesApi? notesApi,
   }) : _serviceOverride = service,
        _profileOverride = profileService,
-       _adminOverride = adminApi;
+       _adminOverride = adminApi,
+       _academicOverride = academicApi,
+       _notesOverride = notesApi;
 
   final int initialIndex;
   final Map<String, dynamic>? userData;
   final SocialService? _serviceOverride;
   final ProfileService? _profileOverride;
   final AdminApi? _adminOverride;
+  final AcademicApi? _academicOverride;
+  final NotesApi? _notesOverride;
 
   @override
   State<MainShell> createState() => _MainShellState();
 }
 
 class _MainShellState extends State<MainShell> {
+  static const int _homeIndex = 0;
+  static const int _profileIndex = 1;
+  static const int _followedIndex = 2;
+  static const int _groupsIndex = 3;
+  static const int _studyIndex = 4;
   static const int _notesIndex = 5;
-  static const int _groupsIndex = 6;
-  static const int _profileIndex = 7;
-  static const int _followedIndex = 8;
-  static const int _adminIndex = 9;
+  static const int _coursesIndex = 6;
+  static const int _curriculumIndex = 7;
+  static const int _scheduleIndex = 8;
+  static const int _calculatorIndex = 9;
+  static const int _attendanceIndex = 10;
+  static const int _adminIndex = 11;
 
   /// true solo cuando se llega al perfil desde la sugerencia de Drive.
   bool _profileScrollToDrive = false;
@@ -132,8 +149,12 @@ class _MainShellState extends State<MainShell> {
     if (_loadingUnread) return;
     _loadingUnread = true;
     try {
-      final items = await _social.myNotifications();
-      final invitations = await _social.listPendingInvitations();
+      // En paralelo: además de bajar latencia, comparte la petición de
+      // invitaciones con la pantalla de Inicio si coincide al arrancar.
+      final (items, invitations) = await (
+        _social.myNotifications(),
+        _social.listPendingInvitations(),
+      ).wait;
       if (!mounted) return;
       final unread = items.where((n) => !n.read).length + invitations.length;
       if (unread != _unreadNotifications) {
@@ -206,24 +227,39 @@ class _MainShellState extends State<MainShell> {
     }
   }
 
-  // Pantallas del shell global: 5 académicas + 3 de espacio general.
+  // Pantallas del shell global: inicio + mi perfil + espacio de trabajo +
+  // módulo académico. Los índices se mantienen estables aunque cambie el
+  // orden visual de la sidebar.
   List<Widget> get _pages => <Widget>[
-    const CurriculumScreen(),
-    const CoursesScreen(),
-    const ScheduleScreen(),
-    const AttendanceScreen(),
-    const GradeCalculatorScreen(),
-    AllNotesScreen(
-      key: _notesKey,
-      onOpenProfile: _openProfileDrive,
-      driveStatusChecker: _profiles.getDriveStatus,
+    HomeScreen(
+      userData: widget.userData,
+      onOpenCourses: () => _onSelectPage(_coursesIndex),
+      onOpenGroups: () => _onSelectPage(_groupsIndex),
+      onOpenNotes: () => _onSelectPage(_notesIndex),
+      onOpenSchedule: () => _onSelectPage(_scheduleIndex),
+      onOpenCalculator: () => _onSelectPage(_calculatorIndex),
+      onCreateNote: _openNewNoteFromHome,
+      academicApi: widget._academicOverride,
+      notesApi: widget._notesOverride,
+      socialService: _social,
     ),
-    const GroupsScreen(),
     ProfileScreen(
       userData: widget.userData,
       scrollToDrive: _profileScrollToDrive,
     ),
     const FollowedScreen(),
+    const GroupsScreen(),
+    const StudyZoneScreen(),
+    AllNotesScreen(
+      key: _notesKey,
+      onOpenProfile: _openProfileDrive,
+      driveStatusChecker: _profiles.getDriveStatus,
+    ),
+    const CoursesScreen(),
+    const CurriculumScreen(),
+    const ScheduleScreen(),
+    const GradeCalculatorScreen(),
+    const AttendanceScreen(),
     if (_isPlatformAdmin) AdminPanelScreen(api: _admin),
   ];
 
@@ -238,61 +274,87 @@ class _MainShellState extends State<MainShell> {
 
   List<_NavItem> get _navItems => <_NavItem>[
     _NavItem(
-      icon: Icons.account_tree_rounded,
-      label: 'Malla Curricular',
-      short: 'Malla',
-      section: 'MÓDULO ACADÉMICO',
-    ),
-    _NavItem(
-      icon: Icons.menu_book_rounded,
-      label: 'Cursos',
-      short: 'Cursos',
-      section: 'MÓDULO ACADÉMICO',
-    ),
-    _NavItem(
-      icon: Icons.calendar_month_rounded,
-      label: 'Horarios',
-      short: 'Horarios',
-      section: 'MÓDULO ACADÉMICO',
-    ),
-    _NavItem(
-      icon: Icons.fact_check_rounded,
-      label: 'Asistencia',
-      section: 'MÓDULO ACADÉMICO',
-    ),
-    _NavItem(
-      icon: Icons.calculate_rounded,
-      label: 'Calculadora de Notas',
-      section: 'MÓDULO ACADÉMICO',
-    ),
-    _NavItem(
-      icon: Icons.description_rounded,
-      label: 'Todos los Apuntes',
-      short: 'Apuntes',
-      section: 'ESPACIO DE TRABAJO GENERAL',
-    ),
-    _NavItem(
-      icon: Icons.groups_rounded,
-      label: 'Grupos Académicos',
-      section: 'ESPACIO DE TRABAJO GENERAL',
+      icon: Icons.home_rounded,
+      label: 'Inicio',
+      short: 'Inicio',
+      section: 'MI PERFIL',
+      pageIndex: _homeIndex,
     ),
     _NavItem(
       icon: Icons.person_rounded,
-      label: 'Perfil de Usuario',
-      section: 'ESPACIO DE TRABAJO GENERAL',
+      label: 'Perfil de usuario',
+      short: 'Perfil',
+      section: 'MI PERFIL',
+      pageIndex: _profileIndex,
     ),
     _NavItem(
       icon: Icons.person_add_rounded,
       label: 'Seguidos',
-      section: 'ESPACIO DE TRABAJO GENERAL',
+      section: 'MI PERFIL',
+      pageIndex: _followedIndex,
     ),
     if (_isPlatformAdmin)
       const _NavItem(
         icon: Icons.admin_panel_settings_rounded,
         label: 'Administración',
         short: 'Admin',
-        section: 'PLATAFORMA',
+        section: 'MI PERFIL',
+        pageIndex: _adminIndex,
       ),
+    _NavItem(
+      icon: Icons.groups_rounded,
+      label: 'Grupos de trabajo',
+      short: 'Grupos',
+      section: 'ESPACIO DE TRABAJO',
+      pageIndex: _groupsIndex,
+    ),
+    _NavItem(
+      icon: Icons.psychology_rounded,
+      label: 'Zona de estudio',
+      short: 'Estudio',
+      section: 'ESPACIO DE TRABAJO',
+      pageIndex: _studyIndex,
+    ),
+    _NavItem(
+      icon: Icons.description_rounded,
+      label: 'Apuntes',
+      short: 'Apuntes',
+      section: 'ESPACIO DE TRABAJO',
+      pageIndex: _notesIndex,
+    ),
+    _NavItem(
+      icon: Icons.menu_book_rounded,
+      label: 'Cursos',
+      short: 'Cursos',
+      section: 'MÓDULO ACADÉMICO',
+      pageIndex: _coursesIndex,
+    ),
+    _NavItem(
+      icon: Icons.account_tree_rounded,
+      label: 'Malla curricular',
+      short: 'Malla',
+      section: 'MÓDULO ACADÉMICO',
+      pageIndex: _curriculumIndex,
+    ),
+    _NavItem(
+      icon: Icons.calendar_month_rounded,
+      label: 'Horario',
+      short: 'Horario',
+      section: 'MÓDULO ACADÉMICO',
+      pageIndex: _scheduleIndex,
+    ),
+    _NavItem(
+      icon: Icons.calculate_rounded,
+      label: 'Calculadora de notas',
+      section: 'MÓDULO ACADÉMICO',
+      pageIndex: _calculatorIndex,
+    ),
+    _NavItem(
+      icon: Icons.fact_check_rounded,
+      label: 'Asistencia',
+      section: 'MÓDULO ACADÉMICO',
+      pageIndex: _attendanceIndex,
+    ),
   ];
 
   /// Selecciona una sección y cierra el drawer si está abierto.
@@ -311,6 +373,15 @@ class _MainShellState extends State<MainShell> {
   /// de creación a la pantalla de Notas mediante su GlobalKey.
   void _openNoteDialog() {
     _notesKey.currentState?.openCreateDialog();
+  }
+
+  /// «Nuevo apunte» desde Inicio: cambia a Apuntes y abre el diálogo de alta
+  /// en el siguiente frame, cuando la pantalla ya está montada.
+  void _openNewNoteFromHome() {
+    _onSelectPage(_notesIndex);
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) _notesKey.currentState?.openCreateDialog();
+    });
   }
 
   @override
@@ -483,7 +554,10 @@ class _MainShellState extends State<MainShell> {
       elevation: 0,
       backgroundColor: AppColors.surface,
       shape: RoundedRectangleBorder(
-        side: BorderSide(color: AppColors.outline, width: AppDimens.borderWidth),
+        side: BorderSide(
+          color: AppColors.outline,
+          width: AppDimens.borderWidth,
+        ),
       ),
       child: SafeArea(child: _buildSidebarContent(isCollapsed: false)),
     );
@@ -499,7 +573,7 @@ class _MainShellState extends State<MainShell> {
             itemCount: _navItems.length,
             itemBuilder: (BuildContext context, int index) {
               final item = _navItems[index];
-              final isSelected = index == _selectedIndex;
+              final isSelected = item.pageIndex == _selectedIndex;
               final showSectionHeader =
                   index == 0 || item.section != _navItems[index - 1].section;
 
@@ -529,7 +603,7 @@ class _MainShellState extends State<MainShell> {
                     label: item.label,
                     isSelected: isSelected,
                     isCollapsed: isCollapsed,
-                    onTap: () => _onSelectPage(index),
+                    onTap: () => _onSelectPage(item.pageIndex),
                   ),
                 ],
               );
@@ -619,6 +693,7 @@ class _NavItem {
     required this.icon,
     required this.label,
     required this.section,
+    required this.pageIndex,
     this.short,
   });
 
@@ -626,6 +701,7 @@ class _NavItem {
   final String label;
   final String? short;
   final String section;
+  final int pageIndex;
 }
 
 class _SidebarTile extends StatelessWidget {
@@ -704,7 +780,9 @@ class _SidebarTile extends StatelessWidget {
                   Icon(
                     icon,
                     size: 20,
-                    color: isSelected ? AppColors.navSelectedFg : AppColors.text,
+                    color: isSelected
+                        ? AppColors.navSelectedFg
+                        : AppColors.text,
                   ),
                   if (showDot)
                     Positioned(

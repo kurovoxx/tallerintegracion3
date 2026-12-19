@@ -1,5 +1,6 @@
 import 'dart:math' as math;
 
+import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
@@ -16,6 +17,7 @@ import 'sprint_editor_dialog.dart';
 import 'sprint_excel_import.dart';
 import 'sprint_import_dialog.dart';
 import 'sprint_template.dart';
+import '../groups/group_refresh.dart';
 
 // ---------------------------------------------------------------------------
 // Modelo de datos (tipeado + store estático en memoria para aguantar el hot
@@ -108,7 +110,7 @@ class _Sprint {
   double get totalExceeded => tasks.fold(0.0, (s, t) => s + t.exceeded);
 }
 
-enum _SprintSheetAction { create, edit, delete }
+enum _SprintSheetAction { edit, delete, import, download, reload }
 
 class SprintSheetScreen extends StatefulWidget {
   const SprintSheetScreen({
@@ -136,9 +138,21 @@ class SprintSheetScreen extends StatefulWidget {
   State<SprintSheetScreen> createState() => _SprintSheetScreenState();
 }
 
-class _SprintSheetScreenState extends State<SprintSheetScreen> {
+class _SprintSheetScreenState extends State<SprintSheetScreen>
+    with GroupRefresh<SprintSheetScreen> {
+  @override
+  Future<void> refreshGroup() async {
+    if (!_loadingReal && !_importingReal && !_creatingReal) {
+      await _loadReal(silent: true);
+    }
+  }
+
   late final SocialService _social;
   bool _loadingReal = false;
+
+  /// Recarga silenciosa tras una mutación: mantiene la tabla visible y solo
+  /// muestra una barra fina de progreso (sin pantalla en blanco).
+  bool _refreshingReal = false;
   String? _realError;
   List<SprintTask> _realTasks = const [];
   List<SprintSheetInfo> _realSheets = const [];
@@ -201,13 +215,18 @@ class _SprintSheetScreenState extends State<SprintSheetScreen> {
       ? null
       : _realSheets[_realSheetIndex.clamp(0, _realSheets.length - 1)];
 
-  Future<void> _loadReal({String? selectId}) async {
+  Future<void> _loadReal({String? selectId, bool silent = false}) async {
     if (!_isRealGroup || !mounted) return;
     final groupId = widget.groupId!.trim();
     final selected = selectId ?? _activeSheet?.id;
     setState(() {
-      _loadingReal = true;
-      _realError = null;
+      if (silent) {
+        // Conserva tareas/hojas actuales mientras llega la respuesta.
+        _refreshingReal = true;
+      } else {
+        _loadingReal = true;
+        _realError = null;
+      }
     });
     try {
       List<SprintSheetInfo> sheets;
@@ -227,14 +246,24 @@ class _SprintSheetScreenState extends State<SprintSheetScreen> {
         final index = sheets.indexWhere((s) => s.id == selected);
         _realSheetIndex = index < 0 ? 0 : index;
         _loadingReal = false;
+        _refreshingReal = false;
       });
       await _loadRealSupport();
     } catch (_) {
       if (!mounted || groupId != widget.groupId?.trim()) return;
       setState(() {
-        _realError = 'No se pudo cargar la hoja de sprint.';
-        _loadingReal = false;
+        _refreshingReal = false;
+        if (!silent) {
+          _realError = 'No se pudo cargar la hoja de sprint.';
+          _loadingReal = false;
+        }
       });
+      if (silent) {
+        showAppErrorDialog(
+          context,
+          message: 'No se pudo actualizar la hoja de sprint.',
+        );
+      }
     }
   }
 
@@ -290,7 +319,7 @@ class _SprintSheetScreenState extends State<SprintSheetScreen> {
         end: result.end,
       );
       if (!mounted || groupId != widget.groupId?.trim()) return;
-      await _loadReal(selectId: saved.id);
+      await _loadReal(selectId: saved.id, silent: true);
     } catch (_) {
       if (!mounted || groupId != widget.groupId?.trim()) return;
       showAppErrorDialog(
@@ -302,7 +331,7 @@ class _SprintSheetScreenState extends State<SprintSheetScreen> {
   }
 
   Future<void> _deleteRealSheet(SprintSheetInfo sheet) async {
-    if (_realSheets.length <= 1 || _loadingReal) return;
+    if (_realSheets.length <= 1 || _loadingReal || _refreshingReal) return;
     final confirmed = await showNeobrutalistDialog<bool>(
       context: context,
       dialog: NeobrutalistDialog(
@@ -331,17 +360,17 @@ class _SprintSheetScreenState extends State<SprintSheetScreen> {
         ? remaining[nextIndex].id
         : activeId;
 
-    setState(() => _loadingReal = true);
+    setState(() => _refreshingReal = true);
     try {
       await _social.deleteSprintSheet(
         groupId: widget.groupId!.trim(),
         sheetId: sheet.id,
       );
       if (!mounted) return;
-      await _loadReal(selectId: selectedId);
+      await _loadReal(selectId: selectedId, silent: true);
     } on SocialApiException catch (error) {
       if (!mounted) return;
-      setState(() => _loadingReal = false);
+      setState(() => _refreshingReal = false);
       showAppErrorDialog(
         context,
         message: _sprintErrorText(error, 'No se pudo eliminar el sprint.'),
@@ -651,7 +680,7 @@ class _SprintSheetScreenState extends State<SprintSheetScreen> {
           backgroundColor: AppColors.border,
         ),
       );
-      await _loadReal();
+      await _loadReal(silent: true);
     } on SocialApiException catch (e) {
       if (!mounted) return;
       showAppErrorDialog(
@@ -792,7 +821,7 @@ class _SprintSheetScreenState extends State<SprintSheetScreen> {
       ?fatal,
     ];
     snack(parts.join(' '), error: fatal != null || failedRows.isNotEmpty);
-    if (created > 0) await _loadReal();
+    if (created > 0) await _loadReal(silent: true);
   }
 
   /// Edición de una fila de la tabla rica con persistencia real.
@@ -919,7 +948,7 @@ class _SprintSheetScreenState extends State<SprintSheetScreen> {
           backgroundColor: AppColors.border,
         ),
       );
-      await _loadReal();
+      await _loadReal(silent: true);
     } on SocialApiException catch (e) {
       if (!mounted) return;
       showAppErrorDialog(
@@ -956,7 +985,7 @@ class _SprintSheetScreenState extends State<SprintSheetScreen> {
           backgroundColor: AppColors.border,
         ),
       );
-      await _loadReal();
+      await _loadReal(silent: true);
     } on SocialApiException catch (e) {
       if (!mounted) return;
       showAppErrorDialog(
@@ -1324,7 +1353,7 @@ class _SprintSheetScreenState extends State<SprintSheetScreen> {
           backgroundColor: AppColors.border,
         ),
       );
-      await _loadReal();
+      await _loadReal(silent: true);
     } on SocialApiException catch (e) {
       if (!mounted) return;
       showAppErrorDialog(
@@ -1370,14 +1399,14 @@ class _SprintSheetScreenState extends State<SprintSheetScreen> {
         status: status,
       );
       if (!mounted) return;
-      await _loadReal();
+      await _loadReal(silent: true);
     } on SocialApiException catch (e) {
       if (!mounted) return;
       showAppErrorDialog(
         context,
         message: _sprintErrorText(e, 'No se pudo actualizar la tarea.'),
       );
-      await _loadReal();
+      await _loadReal(silent: true);
     }
   }
 
@@ -1407,10 +1436,12 @@ class _SprintSheetScreenState extends State<SprintSheetScreen> {
               // Con grupo: tabla rica con datos reales. Sin grupo: la misma
               // tabla como vista previa local de ejemplo, rotulada.
               if (showPanel) const SizedBox(height: 12),
-              _buildHeader(),
+              if (!hasGroupToolbar) ...[
+                _buildHeader(),
+                const SizedBox(height: 14),
+              ],
+              _buildControls(),
               const SizedBox(height: 12),
-              _buildSprintSelector(),
-              const SizedBox(height: 16),
               _buildMetricsBar(),
               // Leyenda de estados solo en vista previa: en grupo real el
               // estado ya se ve y edita por fila (no es filtro ni botón).
@@ -1428,25 +1459,7 @@ class _SprintSheetScreenState extends State<SprintSheetScreen> {
                 ),
               ],
               const SizedBox(height: 8),
-              if (_isRealGroup && _tasks.isEmpty)
-                _buildSprintTable()
-              else
-                Scrollbar(
-                  key: const ValueKey('sprint-date-scrollbar'),
-                  controller: _tableScroll,
-                  thumbVisibility: true,
-                  trackVisibility: true,
-                  scrollbarOrientation: ScrollbarOrientation.bottom,
-                  child: SingleChildScrollView(
-                    controller: _tableScroll,
-                    scrollDirection: Axis.horizontal,
-                    padding: const EdgeInsets.only(bottom: 18),
-                    child: SizedBox(
-                      width: math.max(1200, 740 + 90.0 * _days.length),
-                      child: _buildSprintTable(),
-                    ),
-                  ),
-                ),
+              _buildSprintTable(),
             ],
           ],
         ),
@@ -1497,306 +1510,429 @@ class _SprintSheetScreenState extends State<SprintSheetScreen> {
     );
   }
 
-  Widget _buildHeader() {
-    // En modo real las acciones comparten fila con el selector de sprint.
-    if (_isRealGroup) {
-      final title = Text(
-        'HOJA DE SPRINT',
-        style: TextStyle(
-          fontSize: 18,
-          fontWeight: FontWeight.w900,
-          color: AppColors.text,
-          letterSpacing: -0.5,
-        ),
-      );
-      final permissionSwitch = GroupPermissionSwitch(
-        groupId: widget.groupId,
-        permission: GroupPermission.editKanban,
-        label: 'TODOS PUEDEN MODIFICAR',
-        service: widget._serviceOverride,
-      );
-      if (context.isCompact) {
-        return Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [title, const SizedBox(height: 8), permissionSwitch],
-        );
-      }
-      return Row(
-        children: [
-          Expanded(child: title),
-          // Solo admins: habilita a todos los miembros a modificar el sprint.
-          Flexible(child: permissionSwitch),
-        ],
-      );
+  // -------------------------------------------------------------------------
+  // CABECERA Y CONTROLES
+  // -------------------------------------------------------------------------
+
+  static const List<String> _monthAbbr = [
+    'ENE',
+    'FEB',
+    'MAR',
+    'ABR',
+    'MAY',
+    'JUN',
+    'JUL',
+    'AGO',
+    'SEP',
+    'OCT',
+    'NOV',
+    'DIC',
+  ];
+
+  // Columnas fijas de la planilla (los días se suman aparte).
+  static const double _taskColWidth = 300;
+  static const double _priorityColWidth = 100;
+  static const double _statusColWidth = 130;
+  static const double _hoursColWidth = 90;
+  static const double _usedColWidth = 110;
+  static const double _remainingColWidth = 120;
+  static const double _dayColWidth = 90;
+  static const double _fixedColsWidth =
+      _taskColWidth +
+      _priorityColWidth +
+      _statusColWidth +
+      _hoursColWidth +
+      _usedColWidth +
+      _remainingColWidth;
+
+  /// Ancho máximo de una columna de día al repartir espacio sobrante.
+  static const double _dayColMaxWidth = 190;
+
+  /// Anchos resueltos en cada build: la hoja llena la tarjeta cuando hay
+  /// pocos días y se desplaza en horizontal cuando hay muchos.
+  double _tableWidth = 1200;
+  double _taskColumnWidth = _taskColWidth;
+  double _dayColumnWidth = _dayColWidth;
+
+  void _layoutTable(double availableWidth) {
+    final days = _days.length;
+    // El contenedor dibuja un borde de 2 px por lado.
+    final innerWidth = math.max(0.0, availableWidth - 4);
+    final baseWidth = _fixedColsWidth + _dayColWidth * days;
+    _tableWidth = math.max(innerWidth, baseWidth);
+    var extra = math.max(0.0, _tableWidth - baseWidth);
+    var dayWidth = _dayColWidth;
+    if (days > 0 && extra > 0) {
+      // Reparte el sobrante entre los días sin deformarlos en exceso.
+      final perDay = math.min(extra / days, _dayColMaxWidth - _dayColWidth);
+      dayWidth += perDay;
+      extra -= perDay * days;
     }
-    final title = Text(
-      'HOJA DE SPRINT',
-      style: TextStyle(
-        fontSize: 18,
-        fontWeight: FontWeight.w900,
-        color: AppColors.text,
-        letterSpacing: -0.5,
-      ),
+    _dayColumnWidth = dayWidth;
+    // El resto (pocos días o ninguno) lo absorbe la columna de tareas.
+    _taskColumnWidth = _taskColWidth + extra;
+  }
+
+  /// Acepta ISO (`2026-10-05`) o el formato corto de la tabla (`05/10/26`).
+  static DateTime? _parseDayDate(String? raw) {
+    final text = raw?.trim() ?? '';
+    if (text.isEmpty) return null;
+    final iso = DateTime.tryParse(text);
+    if (iso != null) return DateTime(iso.year, iso.month, iso.day);
+    final parts = text.split('/');
+    if (parts.length < 2) return null;
+    final day = int.tryParse(parts[0]);
+    final month = int.tryParse(parts[1]);
+    if (day == null ||
+        month == null ||
+        day < 1 ||
+        day > 31 ||
+        month < 1 ||
+        month > 12) {
+      return null;
+    }
+    var year = DateTime.now().year;
+    if (parts.length >= 3) {
+      final parsed = int.tryParse(parts[2]);
+      if (parsed != null) year = parsed < 100 ? 2000 + parsed : parsed;
+    }
+    return DateTime(year, month, day);
+  }
+
+  DateTime? get _sprintStartDate => _parseDayDate(_sprint.start);
+  DateTime? get _sprintEndDate => _parseDayDate(_sprint.end);
+
+  String _dayTitle(int index) {
+    final raw = index < _days.length ? _days[index].trim() : '';
+    if (raw.isEmpty) return '';
+    return _capitalized(raw.substring(0, math.min(3, raw.length)));
+  }
+
+  String _daySubtitle(int index) {
+    final iso = index < _sprint.dayIsoDates.length
+        ? _sprint.dayIsoDates[index]
+        : null;
+    final fallback = index < _sprint.dayDates.length
+        ? _sprint.dayDates[index]
+        : null;
+    final date = _parseDayDate(iso ?? fallback);
+    if (date == null) return fallback ?? '';
+    final day = date.day.toString().padLeft(2, '0');
+    return '$day ${_monthAbbr[date.month - 1]}';
+  }
+
+  /// «05–12 OCT 2026» o «28 SEP – 02 OCT 2026» si cruza de mes.
+  String _rangeLabel() {
+    final start = _sprintStartDate;
+    final end = _sprintEndDate;
+    if (start == null || end == null) {
+      final rawStart = _sprint.start.trim();
+      final rawEnd = _sprint.end.trim();
+      if ((rawStart.isEmpty || rawStart == '—') &&
+          (rawEnd.isEmpty || rawEnd == '—')) {
+        return 'SIN FECHAS';
+      }
+      return '$rawStart – $rawEnd';
+    }
+    final startMonth = _monthAbbr[start.month - 1];
+    final endMonth = _monthAbbr[end.month - 1];
+    if (start.year == end.year && start.month == end.month) {
+      return '${start.day}–${end.day} $endMonth ${end.year}';
+    }
+    if (start.year == end.year) {
+      return '${start.day} $startMonth – ${end.day} $endMonth ${end.year}';
+    }
+    return '${start.day} $startMonth ${start.year} – '
+        '${end.day} $endMonth ${end.year}';
+  }
+
+  /// «EN CURSO» / «PRÓXIMO» / «FINALIZADO» según la fecha de hoy.
+  String _sprintPhase() {
+    final start = _sprintStartDate;
+    final end = _sprintEndDate;
+    if (start == null || end == null) return 'SIN FECHAS';
+    final now = DateTime.now();
+    final today = DateTime(now.year, now.month, now.day);
+    if (today.isAfter(end)) return 'FINALIZADO';
+    if (today.isBefore(start)) return 'PRÓXIMO';
+    return 'EN CURSO';
+  }
+
+  Color _sprintPhaseColor(String phase) {
+    switch (phase) {
+      case 'EN CURSO':
+        return AppColors.successTint;
+      case 'PRÓXIMO':
+        return AppColors.warningTint;
+      default:
+        return AppColors.surfaceLow;
+    }
+  }
+
+  Widget _buildHeader() {
+    final title = Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Text(
+          'HOJA DE SPRINT',
+          style: TextStyle(
+            fontSize: 22,
+            fontWeight: FontWeight.w900,
+            color: AppColors.text,
+            letterSpacing: -0.6,
+          ),
+        ),
+        const SizedBox(height: 2),
+        Text(
+          'Consulta las tareas del equipo y las horas registradas cada día.',
+          style: TextStyle(
+            fontSize: 11,
+            fontWeight: FontWeight.w600,
+            color: AppColors.mutedStrong,
+          ),
+        ),
+      ],
     );
-    final addTask = NeobrutalistButton(
-      label: 'AGREGAR TAREA',
-      icon: Icons.add_rounded,
-      variant: NeobrutalistButtonVariant.accent,
-      expand: context.isCompact,
-      onPressed: () => _showAddTaskDialog(),
+    if (!_isRealGroup) return title;
+    final permissionSwitch = GroupPermissionSwitch(
+      groupId: widget.groupId,
+      permission: GroupPermission.editKanban,
+      label: 'TODOS PUEDEN MODIFICAR',
+      service: widget._serviceOverride,
     );
     if (context.isCompact) {
       return Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [title, const SizedBox(height: 8), addTask],
+        children: [title, const SizedBox(height: 8), permissionSwitch],
       );
     }
     return Row(
       children: [
         Expanded(child: title),
-        addTask,
+        // Solo admins: habilita a todos los miembros a modificar el sprint.
+        Flexible(child: permissionSwitch),
       ],
     );
   }
 
-  Widget _buildSprintSelector() {
-    if (_usingRealTable) return _buildRealSheetSelector();
-    final previous = NeobrutalistButton(
-      label: '',
-      icon: Icons.chevron_left_rounded,
-      variant: NeobrutalistButtonVariant.secondary,
-      onPressed: _activeSprint > 0
-          ? () => setState(() => _activeSprint--)
-          : null,
-    );
-    final currentSprint = Container(
-      padding: const EdgeInsets.symmetric(vertical: 10, horizontal: 12),
-      decoration: BoxDecoration(
-        color: AppColors.accentYellow,
-        border: Border.all(color: AppColors.outline, width: 2),
-        borderRadius: BorderRadius.circular(AppDimens.radius),
-        boxShadow: AppShadows.button,
-      ),
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        crossAxisAlignment: CrossAxisAlignment.center,
-        children: [
-          Text(
-            'SPRINT ${_activeSprint + 1} DE ${_sprints.length}',
-            style: TextStyle(
-              fontWeight: FontWeight.w900,
-              fontSize: 11,
-              color: AppColors.text,
-              letterSpacing: 0.6,
-            ),
-          ),
-          const SizedBox(height: 4),
-          Text(
-            _sprints[_activeSprint].name.toUpperCase(),
-            style: TextStyle(
-              fontWeight: FontWeight.w900,
-              fontSize: 12,
-              color: AppColors.text,
-            ),
-            textAlign: TextAlign.center,
-          ),
-          const SizedBox(height: 2),
-          Text(
-            '${_sprints[_activeSprint].start} → ${_sprints[_activeSprint].end}',
-            style: TextStyle(fontSize: 9, color: AppColors.muted),
-            textAlign: TextAlign.center,
-          ),
-        ],
-      ),
-    );
-    final next = NeobrutalistButton(
-      label: '',
-      icon: Icons.chevron_right_rounded,
-      variant: NeobrutalistButtonVariant.secondary,
-      onPressed: _activeSprint < _sprints.length - 1
-          ? () => setState(() => _activeSprint++)
-          : null,
-    );
-    final actions = [
+  /// Fila superior: selector de sprint, menú de 3 puntos, alta de sprint y
+  /// el rango de fechas con su estado.
+  Widget _buildControls() {
+    final left = <Widget>[
+      if (!_usingRealTable) ...[
+        NeobrutalistIconButton(
+          icon: Icons.chevron_left_rounded,
+          tooltip: 'Sprint anterior',
+          size: 40,
+          onPressed: _activeSprint > 0
+              ? () => setState(() => _activeSprint--)
+              : null,
+        ),
+      ],
+      _buildSprintSelectorCard(),
+      if (!_usingRealTable) ...[
+        NeobrutalistIconButton(
+          icon: Icons.chevron_right_rounded,
+          tooltip: 'Sprint siguiente',
+          size: 40,
+          onPressed: _activeSprint < _sprints.length - 1
+              ? () => setState(() => _activeSprint++)
+              : null,
+        ),
+      ],
+      if (_usingRealTable) _buildManageMenu(),
       NeobrutalistButton(
-        label: 'NUEVO SPRINT',
-        icon: Icons.add_circle_outline_rounded,
-        variant: NeobrutalistButtonVariant.primary,
-        onPressed: _showNewSprintDialog,
-      ),
-      NeobrutalistButton(
-        label: 'VER GRÁFICO BURNDOWN',
-        icon: Icons.show_chart_rounded,
+        label: 'AGREGAR SPRINT',
+        icon: Icons.add_rounded,
         variant: NeobrutalistButtonVariant.accent,
-        onPressed: _showBurndownDialog,
+        onPressed: _usingRealTable
+            ? () => _manageSprint()
+            : _showNewSprintDialog,
+      ),
+    ];
+    final phase = _sprintPhase();
+    final right = <Widget>[
+      _buildRangeChip(_rangeLabel()),
+      Container(
+        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 5),
+        decoration: BoxDecoration(
+          color: _sprintPhaseColor(phase),
+          border: Border.all(color: AppColors.outline, width: 1.5),
+          borderRadius: BorderRadius.circular(AppDimens.radiusChip),
+          boxShadow: AppShadows.badge,
+        ),
+        child: Text(
+          phase,
+          style: TextStyle(
+            fontSize: 9,
+            fontWeight: FontWeight.w900,
+            color: AppColors.text,
+            letterSpacing: 0.5,
+          ),
+        ),
       ),
     ];
     if (context.isCompact) {
       return Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          Row(
-            children: [
-              previous,
-              const SizedBox(width: 8),
-              Expanded(child: currentSprint),
-              const SizedBox(width: 8),
-              next,
-            ],
+          Wrap(
+            spacing: 8,
+            runSpacing: 8,
+            crossAxisAlignment: WrapCrossAlignment.center,
+            children: left,
           ),
           const SizedBox(height: 8),
-          Wrap(spacing: 8, runSpacing: 8, children: actions),
+          Wrap(
+            spacing: 8,
+            runSpacing: 8,
+            crossAxisAlignment: WrapCrossAlignment.center,
+            children: right,
+          ),
         ],
       );
     }
     return Row(
       children: [
-        previous,
+        Expanded(
+          child: Wrap(
+            spacing: 8,
+            runSpacing: 8,
+            crossAxisAlignment: WrapCrossAlignment.center,
+            children: left,
+          ),
+        ),
         const SizedBox(width: 8),
-        Expanded(child: currentSprint),
-        const SizedBox(width: 8),
-        next,
-        const SizedBox(width: 8),
-        ...actions,
+        Wrap(
+          spacing: 8,
+          runSpacing: 8,
+          crossAxisAlignment: WrapCrossAlignment.center,
+          children: right,
+        ),
       ],
     );
   }
 
-  /// Acciones visibles para todas las hojas, incluida la primera sin fechas.
-  Widget _buildRealSheetSelector() {
+  /// Combobox de sprint: caja blanca con calendario, nombre y desplegable.
+  Widget _buildSprintSelectorCard() {
     final sheets = _realSheets;
-    final emptyCard = Container(
-      padding: const EdgeInsets.symmetric(vertical: 10, horizontal: 12),
-      decoration: BoxDecoration(
-        color: AppColors.surfaceLow,
-        border: Border.all(color: AppColors.outline, width: 2),
-      ),
-      child: Text(
-        'SIN SPRINTS CONFIGURADOS',
-        textAlign: TextAlign.center,
-        style: TextStyle(
-          fontWeight: FontWeight.w900,
-          fontSize: 11,
-          color: AppColors.text,
+    if (_usingRealTable && sheets.isEmpty) {
+      return Container(
+        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 12),
+        decoration: BoxDecoration(
+          color: AppColors.surfaceLow,
+          border: Border.all(color: AppColors.outline, width: 2),
         ),
+        child: Text(
+          'SIN SPRINTS CONFIGURADOS',
+          style: TextStyle(
+            fontWeight: FontWeight.w900,
+            fontSize: 10,
+            color: AppColors.text,
+          ),
+        ),
+      );
+    }
+    final index = _usingRealTable
+        ? (_realSheetIndex < sheets.length
+              ? _realSheetIndex
+              : sheets.length - 1)
+        : _activeSprint;
+    final total = _usingRealTable ? sheets.length : _sprints.length;
+    final name = _usingRealTable ? sheets[index].name : _sprints[index].name;
+    final card = Container(
+      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 7),
+      decoration: BoxDecoration(
+        color: AppColors.surface,
+        border: Border.all(color: AppColors.outline, width: 2),
+        borderRadius: BorderRadius.circular(AppDimens.radius),
+        boxShadow: AppShadows.button,
+      ),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Container(
+            width: 28,
+            height: 28,
+            alignment: Alignment.center,
+            decoration: BoxDecoration(
+              color: AppColors.accentYellow,
+              border: Border.all(color: AppColors.outline, width: 1.5),
+            ),
+            child: Icon(
+              Icons.calendar_month_rounded,
+              size: 15,
+              color: AppColors.text,
+            ),
+          ),
+          const SizedBox(width: 8),
+          ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 200),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  'SPRINT ${index + 1}/$total',
+                  style: TextStyle(
+                    fontSize: 8.5,
+                    fontWeight: FontWeight.w900,
+                    color: AppColors.mutedStrong,
+                    letterSpacing: 0.6,
+                  ),
+                ),
+                Text(
+                  name.toUpperCase(),
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    fontSize: 12,
+                    fontWeight: FontWeight.w900,
+                    color: AppColors.text,
+                  ),
+                ),
+              ],
+            ),
+          ),
+          if (_usingRealTable) ...[
+            const SizedBox(width: 6),
+            Icon(Icons.expand_more_rounded, size: 18, color: AppColors.text),
+          ],
+        ],
       ),
     );
-    final currentCard = sheets.isEmpty
-        ? emptyCard
-        : Align(
-            widthFactor: 1,
-            heightFactor: 1,
-            child: PopupMenuButton<int>(
-              key: const ValueKey('real-sprint-selector'),
-              initialValue: _realSheetIndex,
-              tooltip: 'Seleccionar sprint',
-              onSelected: (index) => setState(() => _realSheetIndex = index),
-              itemBuilder: (context) => [
-                for (var index = 0; index < sheets.length; index++)
-                  PopupMenuItem<int>(
-                    value: index,
-                    child: Text(
-                      sheets[index].name.toUpperCase(),
-                      style: TextStyle(
-                        fontWeight: FontWeight.w900,
-                        color: AppColors.text,
-                      ),
-                    ),
-                  ),
-              ],
-              child: Container(
-                padding: const EdgeInsets.symmetric(vertical: 6, horizontal: 8),
-                decoration: BoxDecoration(
-                  color: AppColors.accentYellow,
-                  border: Border.all(color: AppColors.outline, width: 2),
-                  borderRadius: BorderRadius.circular(AppDimens.radius),
-                  boxShadow: AppShadows.button,
-                ),
-                child: Column(
-                  mainAxisSize: MainAxisSize.min,
-                  crossAxisAlignment: CrossAxisAlignment.center,
-                  children: [
-                    Text(
-                      'SPRINT ${_realSheetIndex + 1}/${sheets.length}',
-                      style: TextStyle(
-                        fontWeight: FontWeight.w900,
-                        fontSize: 10,
-                        color: AppColors.text,
-                        letterSpacing: 0.6,
-                      ),
-                    ),
-                    const SizedBox(height: 2),
-                    Row(
-                      mainAxisAlignment: MainAxisAlignment.center,
-                      children: [
-                        Flexible(
-                          child: Text(
-                            sheets[_realSheetIndex].name.toUpperCase(),
-                            style: TextStyle(
-                              fontWeight: FontWeight.w900,
-                              fontSize: 11,
-                              color: AppColors.text,
-                            ),
-                            textAlign: TextAlign.center,
-                            overflow: TextOverflow.ellipsis,
-                          ),
-                        ),
-                        const SizedBox(width: 4),
-                        const Icon(Icons.arrow_drop_down_rounded, size: 16),
-                      ],
-                    ),
-                    const SizedBox(height: 1),
-                    Text(
-                      '${_fmtDateLabel(sheets[_realSheetIndex].periodStart)} → ${_fmtDateLabel(sheets[_realSheetIndex].periodEnd)}',
-                      style: TextStyle(fontSize: 8, color: AppColors.muted),
-                      textAlign: TextAlign.center,
-                    ),
-                  ],
-                ),
+    if (!_usingRealTable) return card;
+    return PopupMenuButton<int>(
+      key: const ValueKey('real-sprint-selector'),
+      tooltip: 'Seleccionar sprint',
+      initialValue: _realSheetIndex,
+      onSelected: (value) => setState(() => _realSheetIndex = value),
+      itemBuilder: (context) => [
+        for (var i = 0; i < sheets.length; i++)
+          PopupMenuItem<int>(
+            value: i,
+            child: Text(
+              sheets[i].name.toUpperCase(),
+              style: TextStyle(
+                fontWeight: FontWeight.w900,
+                color: AppColors.text,
               ),
             ),
-          );
-    final createTask = NeobrutalistIconButton(
-      key: const ValueKey('create-sprint-task'),
-      icon: Icons.add_rounded,
-      tooltip: _creatingReal ? 'Creando tarea...' : 'Nueva tarea',
-      size: 44,
-      variant: NeobrutalistButtonVariant.accent,
-      onPressed: _creatingReal || _importingReal
-          ? null
-          : () => _createRealTask(),
+          ),
+      ],
+      child: card,
     );
-    final importTasks = NeobrutalistButton(
-      key: const ValueKey('import-sprint-tasks'),
-      label: _importingReal ? 'Importando...' : 'Importar Excel',
-      icon: Icons.upload_file_rounded,
-      variant: NeobrutalistButtonVariant.secondary,
-      onPressed: _importingReal || _creatingReal || _loadingReal
-          ? null
-          : _importRealTasks,
-    );
-    final downloadTemplate = NeobrutalistButton(
-      key: const ValueKey('download-sprint-template'),
-      label: 'Descargar excel ejemplo',
-      icon: Icons.download_rounded,
-      variant: NeobrutalistButtonVariant.secondary,
-      onPressed: _downloadingTemplate ? null : _downloadTemplate,
-    );
-    final reload = NeobrutalistButton(
-      label: 'Recargar',
-      icon: Icons.refresh_rounded,
-      variant: NeobrutalistButtonVariant.secondary,
-      onPressed: _loadingReal ? null : _loadReal,
-    );
-    final manageSprint = PopupMenuButton<_SprintSheetAction>(
+  }
+
+  /// Menú de 3 puntos: editar/eliminar sprint, importar/descargar Excel y
+  /// recargar. El alta de sprint queda como botón visible.
+  Widget _buildManageMenu() {
+    return PopupMenuButton<_SprintSheetAction>(
       key: const ValueKey('manage-sprint-actions'),
       tooltip: 'Gestionar sprint',
       enabled: !_loadingReal,
       onSelected: (action) {
         switch (action) {
-          case _SprintSheetAction.create:
-            _manageSprint();
-            break;
           case _SprintSheetAction.edit:
             _manageSprint(edit: true);
             break;
@@ -1804,27 +1940,28 @@ class _SprintSheetScreenState extends State<SprintSheetScreen> {
             final sheet = _activeSheet;
             if (sheet != null) _deleteRealSheet(sheet);
             break;
+          case _SprintSheetAction.import:
+            _importRealTasks();
+            break;
+          case _SprintSheetAction.download:
+            _downloadTemplate();
+            break;
+          case _SprintSheetAction.reload:
+            _loadReal(silent: true);
+            break;
         }
       },
       itemBuilder: (context) => [
-        PopupMenuItem<_SprintSheetAction>(
-          value: _SprintSheetAction.create,
-          child: const ListTile(
-            contentPadding: EdgeInsets.zero,
-            leading: Icon(Icons.add_circle_outline_rounded),
-            title: Text('NUEVO SPRINT'),
-          ),
-        ),
         if (_activeSheet != null)
-          const PopupMenuItem<_SprintSheetAction>(
+          PopupMenuItem<_SprintSheetAction>(
             value: _SprintSheetAction.edit,
-            child: ListTile(
+            child: const ListTile(
               contentPadding: EdgeInsets.zero,
               leading: Icon(Icons.edit_outlined),
               title: Text('EDITAR SPRINT'),
             ),
           ),
-        if (_activeSheet != null && sheets.length > 1)
+        if (_activeSheet != null && _realSheets.length > 1)
           PopupMenuItem<_SprintSheetAction>(
             value: _SprintSheetAction.delete,
             child: ListTile(
@@ -1839,82 +1976,92 @@ class _SprintSheetScreenState extends State<SprintSheetScreen> {
               ),
             ),
           ),
+        const PopupMenuDivider(),
+        PopupMenuItem<_SprintSheetAction>(
+          key: const ValueKey('import-sprint-tasks'),
+          value: _SprintSheetAction.import,
+          enabled:
+              !(_importingReal ||
+                  _creatingReal ||
+                  _loadingReal ||
+                  _refreshingReal),
+          child: ListTile(
+            contentPadding: EdgeInsets.zero,
+            leading: const Icon(Icons.upload_file_rounded),
+            title: Text(_importingReal ? 'IMPORTANDO...' : 'IMPORTAR EXCEL'),
+          ),
+        ),
+        PopupMenuItem<_SprintSheetAction>(
+          key: const ValueKey('download-sprint-template'),
+          value: _SprintSheetAction.download,
+          enabled: !_downloadingTemplate,
+          child: const ListTile(
+            contentPadding: EdgeInsets.zero,
+            leading: Icon(Icons.download_rounded),
+            title: Text('DESCARGAR EXCEL EJEMPLO'),
+          ),
+        ),
+        const PopupMenuDivider(),
+        PopupMenuItem<_SprintSheetAction>(
+          value: _SprintSheetAction.reload,
+          enabled: !_loadingReal && !_refreshingReal,
+          child: const ListTile(
+            contentPadding: EdgeInsets.zero,
+            leading: Icon(Icons.refresh_rounded),
+            title: Text('RECARGAR'),
+          ),
+        ),
       ],
       child: MouseRegion(
-        cursor: _loadingReal
-            ? SystemMouseCursors.forbidden
-            : SystemMouseCursors.click,
+        cursor: SystemMouseCursors.click,
         child: Container(
-          padding: const EdgeInsets.symmetric(
-            horizontal: AppDimens.spaceLg,
-            vertical: AppDimens.spaceMd,
-          ),
+          width: 42,
+          height: 42,
+          alignment: Alignment.center,
           decoration: BoxDecoration(
-            color: AppColors.primary,
-            border: Border.all(
-              color: AppColors.outline,
-              width: AppDimens.borderWidth,
-            ),
+            color: AppColors.surface,
+            border: Border.all(color: AppColors.outline, width: 2),
             borderRadius: BorderRadius.circular(AppDimens.radius),
             boxShadow: _loadingReal ? const <BoxShadow>[] : AppShadows.button,
           ),
-          child: Row(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Icon(
-                Icons.settings_outlined,
-                size: 16,
-                color: AppColors.onPrimary,
-              ),
-              const SizedBox(width: AppDimens.spaceSm),
-              Text(
-                'GESTIONAR SPRINT',
-                style: TextStyle(
-                  fontSize: 13,
-                  fontWeight: FontWeight.w900,
-                  letterSpacing: 0.5,
-                  color: AppColors.onPrimary,
-                ),
-              ),
-              const SizedBox(width: AppDimens.spaceSm),
-              Icon(
-                Icons.arrow_drop_down_rounded,
-                size: 16,
-                color: AppColors.onPrimary,
-              ),
-            ],
+          child: Icon(
+            Icons.more_horiz_rounded,
+            size: 20,
+            color: AppColors.text,
           ),
         ),
       ),
     );
-    final actions = <Widget>[
-      createTask,
-      importTasks,
-      downloadTemplate,
-      reload,
-      manageSprint,
-      NeobrutalistButton(
-        label: 'VER GRÁFICO BURNDOWN',
-        icon: Icons.show_chart_rounded,
-        variant: NeobrutalistButtonVariant.accent,
-        onPressed: _showBurndownDialog,
+  }
+
+  Widget _buildRangeChip(String range) {
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+      decoration: BoxDecoration(
+        color: AppColors.surface,
+        border: Border.all(color: AppColors.outline, width: 2),
+        borderRadius: BorderRadius.circular(AppDimens.radius),
       ),
-    ];
-
-    if (context.isCompact) {
-      return Wrap(
-        spacing: AppDimens.spaceSm,
-        runSpacing: AppDimens.spaceSm,
-        crossAxisAlignment: WrapCrossAlignment.center,
-        children: [currentCard, ...actions],
-      );
-    }
-
-    return Wrap(
-      spacing: AppDimens.spaceSm,
-      runSpacing: AppDimens.spaceSm,
-      crossAxisAlignment: WrapCrossAlignment.center,
-      children: [if (sheets.isEmpty) emptyCard else currentCard, ...actions],
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Icon(
+            Icons.date_range_rounded,
+            size: 13,
+            color: AppColors.mutedStrong,
+          ),
+          const SizedBox(width: 6),
+          Text(
+            range,
+            style: TextStyle(
+              fontSize: 10,
+              fontWeight: FontWeight.w900,
+              color: AppColors.text,
+              letterSpacing: 0.3,
+            ),
+          ),
+        ],
+      ),
     );
   }
 
@@ -2080,271 +2227,720 @@ class _SprintSheetScreenState extends State<SprintSheetScreen> {
   }
 
   Widget _buildSprintTable() {
-    // Grupo vacío: misma carcasa con mensaje integrado (no caja mínima).
-    if (_isRealGroup && _tasks.isEmpty) {
-      return Container(
-        decoration: BoxDecoration(
-          color: AppColors.surface,
-          border: Border.all(color: AppColors.outline, width: 2),
-          boxShadow: AppShadows.card,
+    final empty = _tasks.isEmpty;
+    final grouped = <String, List<_SprintTask>>{};
+    for (final member in _members) {
+      final rows = _tasks.where((t) => t.member == member).toList();
+      if (rows.isNotEmpty) grouped[member] = rows;
+    }
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        _layoutTable(constraints.maxWidth);
+        return Container(
+          width: double.infinity,
+          decoration: BoxDecoration(
+            color: AppColors.surface,
+            border: Border.all(color: AppColors.outline, width: 2),
+            boxShadow: AppShadows.card,
+          ),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              _buildCardHeader(),
+              if (_refreshingReal)
+                LinearProgressIndicator(
+                  minHeight: 3,
+                  color: AppColors.accentYellow,
+                  backgroundColor: AppColors.surfaceLow,
+                ),
+              if (empty)
+                _buildEmptyTableBody()
+              else
+                Scrollbar(
+                  key: const ValueKey('sprint-date-scrollbar'),
+                  controller: _tableScroll,
+                  thumbVisibility: true,
+                  trackVisibility: true,
+                  scrollbarOrientation: ScrollbarOrientation.bottom,
+                  child: ScrollConfiguration(
+                    // Permite arrastrar en horizontal con mouse/trackpad en toda
+                    // la hoja, no solo usando la barra inferior.
+                    behavior: ScrollConfiguration.of(context).copyWith(
+                      dragDevices: {
+                        PointerDeviceKind.touch,
+                        PointerDeviceKind.mouse,
+                        PointerDeviceKind.trackpad,
+                        PointerDeviceKind.stylus,
+                        PointerDeviceKind.invertedStylus,
+                      },
+                    ),
+                    child: SingleChildScrollView(
+                      controller: _tableScroll,
+                      scrollDirection: Axis.horizontal,
+                      padding: const EdgeInsets.only(bottom: 18),
+                      child: SizedBox(
+                        width: _tableWidth,
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.stretch,
+                          children: [
+                            _buildTableHeaderRow(),
+                            for (var i = 0; i < grouped.length; i++) ...[
+                              _buildMemberRow(
+                                grouped.keys.elementAt(i),
+                                grouped.values.elementAt(i),
+                                i,
+                              ),
+                              for (final task in grouped.values.elementAt(i))
+                                _buildTaskRow(task),
+                            ],
+                          ],
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+            ],
+          ),
+        );
+      },
+    );
+  }
+
+  /// Cabecera oscura de la tarjeta: título, conteos y gráfico burndown.
+  Widget _buildCardHeader() {
+    final taskCount = _tasks.length;
+    final memberCount = _tasks.map((t) => t.member).toSet().length;
+    final summary =
+        '$taskCount ${taskCount == 1 ? 'TAREA' : 'TAREAS'} / '
+        '$memberCount ${memberCount == 1 ? 'INTEGRANTE' : 'INTEGRANTES'}';
+    final title = Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Container(
+          width: 32,
+          height: 32,
+          alignment: Alignment.center,
+          decoration: BoxDecoration(
+            color: AppColors.accentYellow,
+            border: Border.all(color: AppColors.onAccent, width: 1.5),
+          ),
+          child: Icon(
+            Icons.table_chart_outlined,
+            size: 18,
+            color: AppColors.onAccent,
+          ),
         ),
+        const SizedBox(width: 10),
+        Flexible(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(
+                'REGISTRO DE TAREAS',
+                style: TextStyle(
+                  fontSize: 14,
+                  fontWeight: FontWeight.w900,
+                  color: AppColors.surface,
+                  letterSpacing: 0.4,
+                ),
+              ),
+              const SizedBox(height: 1),
+              Text(
+                summary,
+                style: TextStyle(
+                  fontSize: 9,
+                  fontWeight: FontWeight.w900,
+                  color: AppColors.accentYellow,
+                  letterSpacing: 0.6,
+                ),
+              ),
+            ],
+          ),
+        ),
+      ],
+    );
+    final burndown = NeobrutalistButton(
+      label: 'VER GRÁFICO BURNDOWN',
+      icon: Icons.show_chart_rounded,
+      variant: NeobrutalistButtonVariant.secondary,
+      expand: context.isCompact,
+      onPressed: _showBurndownDialog,
+    );
+    if (context.isCompact) {
+      return Container(
+        color: AppColors.border,
+        padding: const EdgeInsets.all(12),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            // Cabecera única fecha/día (ej. 29/09 MARTES) sin duplicar.
-            Container(
-              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
-              decoration: BoxDecoration(
-                color: AppColors.accentYellow,
-                border: Border(
-                  bottom: BorderSide(color: AppColors.outline, width: 2),
-                ),
-              ),
-              child: Text(
-                '${_sprint.name.toUpperCase()} • ${_sprint.start} → ${_sprint.end}',
-                style: TextStyle(
-                  fontWeight: FontWeight.w900,
-                  fontSize: 11,
-                  color: AppColors.text,
-                ),
-              ),
-            ),
-            Padding(
-              padding: EdgeInsets.all(20),
-              child: Text(
-                _realSheets.isEmpty
-                    ? 'Aún no hay sprints configurados.'
-                    : 'Aún no hay tareas en este sprint.',
-                textAlign: TextAlign.center,
-                style: TextStyle(
-                  fontSize: 12,
-                  fontWeight: FontWeight.w600,
-                  color: AppColors.mutedStrong,
-                ),
-              ),
-            ),
-          ],
+          children: [title, const SizedBox(height: 10), burndown],
         ),
       );
     }
-    final grouped = <String, List<_SprintTask>>{};
-    for (final m in _members) {
-      grouped[m] = _tasks.where((t) => t.member == m).toList();
-    }
-
     return Container(
-      decoration: BoxDecoration(
-        color: AppColors.surface,
-        border: Border.all(color: AppColors.outline, width: 2),
-        boxShadow: AppShadows.card,
-      ),
-      child: Table(
-        border: TableBorder.all(color: AppColors.outline, width: 2),
-        defaultColumnWidth: const FixedColumnWidth(90),
-        columnWidths: const {
-          0: FixedColumnWidth(220),
-          1: FixedColumnWidth(90),
-          2: FixedColumnWidth(110),
-          3: FixedColumnWidth(110),
-          4: FixedColumnWidth(100),
-          5: FixedColumnWidth(110),
-          6: FixedColumnWidth(90),
-          7: FixedColumnWidth(90),
-          8: FixedColumnWidth(90),
-          9: FixedColumnWidth(90),
-        },
+      color: AppColors.border,
+      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+      child: Row(
         children: [
-          // Header fila 1: tareas/prioridad/estado/horas en amarillo técnico.
-          TableRow(
+          Expanded(child: title),
+          const SizedBox(width: 12),
+          burndown,
+        ],
+      ),
+    );
+  }
+
+  /// Grupo vacío: misma tarjeta con el «+» junto a TAREA y mensaje centrado.
+  Widget _buildEmptyTableBody() {
+    final message = _isRealGroup && _realSheets.isEmpty
+        ? 'Aún no hay sprints configurados.'
+        : 'Aún no hay tareas en este sprint.';
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Container(
+          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 7),
+          decoration: BoxDecoration(
+            color: AppColors.accentYellow,
+            border: Border(
+              bottom: BorderSide(color: AppColors.outline, width: 2),
+            ),
+          ),
+          child: Row(
             children: [
-              _HeaderCellFixed('TAREAS', 220, bg: AppColors.accentYellow),
-              _HeaderCellFixed('PRIORIDAD', 90, bg: AppColors.accentYellow),
-              _HeaderCellFixed('ESTADO', 110, bg: AppColors.accentYellow),
-              _HeaderCellFixed('HORAS ASIG.', 110, bg: AppColors.accentYellow),
-              _HeaderCellFixed('HORAS USADAS', 100, bg: AppColors.accentYellow),
-              _HeaderCellFixed('HORAS REST.', 110, bg: AppColors.accentYellow),
-              for (int i = 0; i < _days.length; i++)
-                Container(
-                  height: 28,
-                  color: AppColors.surfaceLow,
-                  alignment: Alignment.center,
-                  child: Text(
-                    _dayDates[i],
+              Text(
+                'TAREA',
+                style: TextStyle(
+                  fontSize: 9,
+                  fontWeight: FontWeight.w900,
+                  letterSpacing: 0.4,
+                  color: AppColors.text,
+                ),
+              ),
+              const SizedBox(width: 8),
+              _buildAddTaskButton(),
+            ],
+          ),
+        ),
+        Padding(
+          padding: const EdgeInsets.all(20),
+          child: Text(
+            message,
+            textAlign: TextAlign.center,
+            style: TextStyle(
+              fontSize: 12,
+              fontWeight: FontWeight.w600,
+              color: AppColors.mutedStrong,
+            ),
+          ),
+        ),
+      ],
+    );
+  }
+
+  /// Único punto de alta de tareas: el «+» de la cabecera «TAREA».
+  Widget _buildAddTaskButton() {
+    final disabled =
+        _isRealGroup &&
+        (_creatingReal || _importingReal || _loadingReal || _refreshingReal);
+    return NeobrutalistIconButton(
+      key: const ValueKey('create-sprint-task'),
+      icon: Icons.add_rounded,
+      tooltip: _creatingReal ? 'Creando tarea...' : 'Agregar tarea',
+      size: 26,
+      iconSize: 16,
+      variant: NeobrutalistButtonVariant.primary,
+      onPressed: disabled
+          ? null
+          : () {
+              if (_isRealGroup) {
+                _createRealTask();
+              } else {
+                _showAddTaskDialog();
+              }
+            },
+    );
+  }
+
+  Widget _buildTableHeaderRow() {
+    return Container(
+      height: 46,
+      decoration: BoxDecoration(
+        color: AppColors.accentYellow,
+        border: Border(bottom: BorderSide(color: AppColors.outline, width: 2)),
+      ),
+      child: Row(
+        children: [
+          SizedBox(
+            width: _taskColumnWidth,
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 10),
+              child: Row(
+                children: [
+                  Text(
+                    'TAREA',
                     style: TextStyle(
-                      fontFamily: 'monospace',
-                      fontSize: 10,
+                      fontSize: 9,
+                      fontWeight: FontWeight.w900,
+                      letterSpacing: 0.4,
+                      color: AppColors.text,
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                  _buildAddTaskButton(),
+                ],
+              ),
+            ),
+          ),
+          _buildFixedHeaderCell('PRIORIDAD', _priorityColWidth),
+          _buildFixedHeaderCell('ESTADO', _statusColWidth),
+          _buildFixedHeaderCell('HORAS', _hoursColWidth),
+          _buildFixedHeaderCell('HORAS USADAS', _usedColWidth),
+          _buildFixedHeaderCell('HORAS RESTANTES', _remainingColWidth),
+          for (var i = 0; i < _days.length; i++) _buildDayHeaderCell(i),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildFixedHeaderCell(String label, double width) {
+    return Container(
+      width: width,
+      height: 46,
+      alignment: Alignment.center,
+      padding: const EdgeInsets.symmetric(horizontal: 4),
+      decoration: BoxDecoration(
+        border: Border(left: BorderSide(color: AppColors.outline, width: 1.5)),
+      ),
+      child: Text(
+        label,
+        textAlign: TextAlign.center,
+        maxLines: 2,
+        style: TextStyle(
+          fontSize: 8.5,
+          fontWeight: FontWeight.w900,
+          letterSpacing: 0.4,
+          color: AppColors.text,
+          height: 1.05,
+        ),
+      ),
+    );
+  }
+
+  Widget _buildDayHeaderCell(int index) {
+    return Container(
+      width: _dayColumnWidth,
+      height: 46,
+      alignment: Alignment.center,
+      decoration: BoxDecoration(
+        color: AppColors.surfaceLow,
+        border: Border(left: BorderSide(color: AppColors.outline, width: 1.5)),
+      ),
+      child: Column(
+        mainAxisAlignment: MainAxisAlignment.center,
+        children: [
+          Text(
+            _dayTitle(index),
+            style: TextStyle(
+              fontSize: 10,
+              fontWeight: FontWeight.w900,
+              color: AppColors.text,
+            ),
+          ),
+          const SizedBox(height: 1),
+          Text(
+            _daySubtitle(index),
+            style: TextStyle(
+              fontSize: 8,
+              fontWeight: FontWeight.w800,
+              color: AppColors.mutedStrong,
+              letterSpacing: 0.3,
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildMemberRow(String member, List<_SprintTask> rows, int index) {
+    final estimate = rows.fold(0.0, (sum, t) => sum + t.estimate);
+    final used = rows.fold(0.0, (sum, t) => sum + t.used);
+    final remaining = rows.fold(0.0, (sum, t) => sum + t.remaining);
+    final exceeded = rows.fold(0.0, (sum, t) => sum + t.exceeded);
+    final number = (index + 1).toString().padLeft(2, '0');
+    return Container(
+      height: 36,
+      decoration: BoxDecoration(
+        color: AppColors.surfaceLow,
+        border: Border(
+          top: BorderSide(color: AppColors.outline, width: 2),
+          bottom: BorderSide(color: AppColors.outline, width: 1.5),
+        ),
+      ),
+      child: Row(
+        children: [
+          Container(
+            width: _taskColumnWidth + _priorityColWidth + _statusColWidth,
+            padding: const EdgeInsets.symmetric(horizontal: 10),
+            child: Row(
+              children: [
+                Container(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 5,
+                    vertical: 2,
+                  ),
+                  decoration: BoxDecoration(
+                    color: AppColors.surface,
+                    border: Border.all(color: AppColors.outline, width: 1.5),
+                    boxShadow: AppShadows.badge,
+                  ),
+                  child: Text(
+                    number,
+                    style: TextStyle(
+                      fontSize: 9,
                       fontWeight: FontWeight.w900,
                       color: AppColors.text,
                     ),
                   ),
                 ),
-            ],
-          ),
-          // Header fila 2: días en tinta con texto blanco.
-          TableRow(
-            children: [
-              Container(height: 26, color: AppColors.accentYellow),
-              Container(height: 26, color: AppColors.accentYellow),
-              Container(height: 26, color: AppColors.accentYellow),
-              Container(height: 26, color: AppColors.accentYellow),
-              Container(height: 26, color: AppColors.accentYellow),
-              Container(height: 26, color: AppColors.accentYellow),
-              for (final d in _days)
-                Container(
-                  height: 26,
-                  color: AppColors.outline,
-                  alignment: Alignment.center,
+                const SizedBox(width: 8),
+                Flexible(
                   child: Text(
-                    d.toUpperCase(),
+                    member,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
                     style: TextStyle(
-                      fontSize: 10,
+                      fontSize: 11,
                       fontWeight: FontWeight.w900,
-                      color: AppColors.surface,
+                      color: AppColors.text,
                     ),
                   ),
                 ),
-            ],
-          ),
-          // Filas por integrante
-          for (final member in _members) ...[
-            TableRow(
-              decoration: BoxDecoration(color: AppColors.surfaceLow),
-              children: [
-                Padding(
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 8,
-                    vertical: 5,
+                const SizedBox(width: 6),
+                Text(
+                  '· ${rows.length} ${rows.length == 1 ? 'tarea' : 'tareas'}',
+                  style: TextStyle(
+                    fontSize: 9,
+                    fontWeight: FontWeight.w700,
+                    color: AppColors.mutedStrong,
                   ),
+                ),
+              ],
+            ),
+          ),
+          _buildMemberStatCell(estimate, _hoursColWidth, AppColors.warningTint),
+          _buildMemberStatCell(used, _usedColWidth, AppColors.infoTint),
+          _buildMemberStatCell(
+            remaining,
+            _remainingColWidth,
+            AppColors.successTint,
+            exceeded: exceeded,
+          ),
+          for (var i = 0; i < _days.length; i++)
+            Container(
+              width: _dayColumnWidth,
+              decoration: BoxDecoration(
+                border: Border(
+                  left: BorderSide(color: AppColors.outline, width: 1.5),
+                ),
+              ),
+            ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildMemberStatCell(
+    double value,
+    double width,
+    Color bg, {
+    double exceeded = 0,
+  }) {
+    return Container(
+      width: width,
+      alignment: Alignment.center,
+      decoration: BoxDecoration(
+        color: bg,
+        border: Border(left: BorderSide(color: AppColors.outline, width: 1.5)),
+      ),
+      child: Text(
+        exceeded > 0 ? '0h' : formatBurndownHours(value),
+        style: TextStyle(
+          fontSize: 10,
+          fontWeight: FontWeight.w900,
+          color: exceeded > 0 ? AppColors.error : AppColors.text,
+        ),
+      ),
+    );
+  }
+
+  Widget _buildTaskRow(_SprintTask task) {
+    return Container(
+      height: 46,
+      decoration: BoxDecoration(
+        color: AppColors.surface,
+        border: Border(
+          bottom: BorderSide(color: AppColors.outline, width: 1.5),
+        ),
+      ),
+      child: Row(
+        children: [
+          SizedBox(
+            width: _taskColumnWidth,
+            child: ClickCursor(
+              child: GestureDetector(
+                behavior: HitTestBehavior.opaque,
+                onTap: () => _showTaskDetail(task),
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 10),
                   child: Row(
                     children: [
                       Expanded(
                         child: Text(
-                          member,
+                          task.task,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
                           style: TextStyle(
-                            fontWeight: FontWeight.w900,
                             fontSize: 11,
+                            fontWeight: FontWeight.w700,
                             color: AppColors.text,
                           ),
                         ),
                       ),
-                      // En modo real el alta es única (NUEVA TAREA arriba).
-                      if (!_isRealGroup)
-                        NeobrutalistIconButton(
-                          icon: Icons.add_rounded,
-                          size: 30,
-                          variant: NeobrutalistButtonVariant.accent,
-                          tooltip: 'Agregar tarea',
-                          onPressed: () => _showAddTaskDialog(member: member),
-                        ),
+                      const SizedBox(width: 4),
+                      Icon(
+                        Icons.chevron_right_rounded,
+                        size: 16,
+                        color: AppColors.mutedStrong,
+                      ),
                     ],
                   ),
                 ),
-                const SizedBox(height: 32),
-                const SizedBox(height: 32),
-                const SizedBox(height: 32),
-                const SizedBox(height: 32),
-                const SizedBox(height: 32),
-                for (final _ in _days) const SizedBox(height: 32),
+              ),
+            ),
+          ),
+          _buildTaskCell(
+            _priorityColWidth,
+            _PriorityChip(
+              priority: task.priority,
+              onChanged: (value) => _changeTaskPriority(task, value),
+            ),
+          ),
+          _buildTaskCell(
+            _statusColWidth,
+            _StatusChip(
+              status: task.status,
+              color: _statusColor(task.status),
+              onChanged: (value) => _changeTaskStatus(task, value),
+            ),
+          ),
+          _buildTaskCell(_hoursColWidth, _hoursText(task.estimate)),
+          _buildTaskCell(_usedColWidth, _hoursText(task.used)),
+          _buildTaskCell(_remainingColWidth, _remainingText(task)),
+          for (final day in _dayKeys)
+            SizedBox(
+              width: _dayColumnWidth,
+              child: Container(
+                decoration: BoxDecoration(
+                  border: Border(
+                    left: BorderSide(color: AppColors.outline, width: 1.5),
+                  ),
+                ),
+                child: _DayCell(
+                  value: task.days[day] ?? 0.0,
+                  onTap: () => _showImputeHours(task, day),
+                ),
+              ),
+            ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildTaskCell(double width, Widget child) {
+    return Container(
+      width: width,
+      alignment: Alignment.center,
+      padding: const EdgeInsets.symmetric(horizontal: 4),
+      decoration: BoxDecoration(
+        border: Border(left: BorderSide(color: AppColors.outline, width: 1.5)),
+      ),
+      child: child,
+    );
+  }
+
+  Widget _hoursText(double value) => Text(
+    formatBurndownHours(value),
+    style: TextStyle(
+      fontSize: 10.5,
+      fontWeight: FontWeight.w800,
+      color: AppColors.text,
+    ),
+  );
+
+  Widget _remainingText(_SprintTask task) {
+    if (task.exceeded > 0) {
+      return Text(
+        '0h\n${formatBurndownHours(task.exceeded)} excedidas',
+        textAlign: TextAlign.center,
+        style: TextStyle(
+          fontSize: 8,
+          fontWeight: FontWeight.w900,
+          color: AppColors.error,
+          height: 1.1,
+        ),
+      );
+    }
+    return Text(
+      formatBurndownHours(task.remaining),
+      style: TextStyle(
+        fontSize: 10.5,
+        fontWeight: FontWeight.w900,
+        color: task.remaining == 0 ? AppColors.successDeep : AppColors.text,
+      ),
+    );
+  }
+
+  /// Detalle de la tarea al tocar la fila: título completo + horas y, en
+  /// filas reales, editar/eliminar.
+  Future<void> _showTaskDetail(_SprintTask task) async {
+    final index = _usingRealTable ? _realSheetIndex + 1 : _activeSprint + 1;
+    final action = await showNeobrutalistDialog<String>(
+      context: context,
+      dialog: NeobrutalistDialog(
+        title: 'SPRINT $index / DETALLE DE TAREA',
+        maxWidth: 560,
+        onClose: () => Navigator.of(context).pop(),
+        actions: task.isReal
+            ? [
+                NeobrutalistButton(
+                  label: 'ELIMINAR',
+                  icon: Icons.delete_outline_rounded,
+                  variant: NeobrutalistButtonVariant.danger,
+                  onPressed: () => Navigator.of(context).pop('delete'),
+                ),
+                NeobrutalistButton(
+                  label: 'EDITAR TAREA',
+                  icon: Icons.edit_outlined,
+                  variant: NeobrutalistButtonVariant.accent,
+                  onPressed: () => Navigator.of(context).pop('edit'),
+                ),
+              ]
+            : null,
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Text(
+              task.task,
+              style: TextStyle(
+                fontSize: 20,
+                fontWeight: FontWeight.w900,
+                color: AppColors.text,
+                height: 1.15,
+              ),
+            ),
+            const SizedBox(height: 10),
+            Wrap(
+              spacing: 8,
+              runSpacing: 8,
+              crossAxisAlignment: WrapCrossAlignment.center,
+              children: [
+                _StatusChip(
+                  status: task.status,
+                  color: _statusColor(task.status),
+                ),
+                _PriorityChip(priority: task.priority),
+                Text(
+                  task.member,
+                  style: TextStyle(
+                    fontSize: 10,
+                    fontWeight: FontWeight.w800,
+                    color: AppColors.mutedStrong,
+                  ),
+                ),
               ],
             ),
-            for (final t in grouped[member]!)
-              TableRow(
+            const SizedBox(height: 14),
+            Container(
+              padding: const EdgeInsets.all(12),
+              decoration: BoxDecoration(
+                color: AppColors.surfaceLow,
+                border: Border.all(color: AppColors.outline, width: 2),
+              ),
+              child: Row(
                 children: [
-                  Padding(
-                    padding: const EdgeInsets.all(6),
-                    child: Row(
-                      children: [
-                        Expanded(
-                          child: Text(
-                            t.task,
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: TextStyle(
-                              fontWeight: FontWeight.w700,
-                              fontSize: 10,
-                              color: AppColors.text,
-                            ),
-                          ),
-                        ),
-                        if (t.isReal)
-                          PopupMenuButton<String>(
-                            icon: const Icon(Icons.more_vert_rounded, size: 16),
-                            onSelected: (value) {
-                              if (value == 'edit') {
-                                _editTableRow(t);
-                              } else if (value == 'delete') {
-                                _deleteTableRow(t);
-                              }
-                            },
-                            itemBuilder: (_) => const [
-                              PopupMenuItem(
-                                value: 'edit',
-                                child: Text('Editar'),
-                              ),
-                              PopupMenuItem(
-                                value: 'delete',
-                                child: Text('Eliminar'),
-                              ),
-                            ],
-                          ),
-                      ],
-                    ),
+                  _buildDetailStat(
+                    'HORAS',
+                    formatBurndownHours(task.estimate),
+                    AppColors.text,
                   ),
-                  Center(
-                    child: _PriorityChip(
-                      priority: t.priority,
-                      onChanged: (v) => _changeTaskPriority(t, v),
-                    ),
+                  _buildDetailStat(
+                    'HORAS USADAS',
+                    formatBurndownHours(task.used),
+                    AppColors.text,
                   ),
-                  Center(
-                    child: _StatusChip(
-                      status: t.status,
-                      color: _statusColor(t.status),
-                      onChanged: (v) => _changeTaskStatus(t, v),
-                    ),
+                  _buildDetailStat(
+                    'HORAS RESTANTES',
+                    formatBurndownHours(task.remaining),
+                    task.exceeded > 0 ? AppColors.error : AppColors.successDeep,
+                    note: task.exceeded > 0
+                        ? '${formatBurndownHours(task.exceeded)} excedidas'
+                        : null,
                   ),
-                  Center(
-                    child: Text(
-                      '${t.estimate.toStringAsFixed(1)}h',
-                      style: const TextStyle(
-                        fontWeight: FontWeight.w800,
-                        fontSize: 10,
-                      ),
-                    ),
-                  ),
-                  Center(
-                    child: Text(
-                      '${t.used.toStringAsFixed(1)}h',
-                      style: const TextStyle(
-                        fontWeight: FontWeight.w800,
-                        fontSize: 10,
-                      ),
-                    ),
-                  ),
-                  Center(
-                    child: Text(
-                      t.exceeded > 0
-                          ? '0.0h\n${t.exceeded.toStringAsFixed(1)}h excedidas'
-                          : '${t.remaining.toStringAsFixed(1)}h restantes',
-                      textAlign: TextAlign.center,
-                      style: TextStyle(
-                        fontWeight: FontWeight.w800,
-                        fontSize: 10,
-                        color: t.exceeded > 0
-                            ? AppColors.error
-                            : (t.remaining == 0
-                                  ? AppColors.successDeep
-                                  : AppColors.text),
-                      ),
-                    ),
-                  ),
-                  for (final day in _dayKeys)
-                    _DayCell(
-                      value: t.days[day] ?? 0.0,
-                      onTap: () => _showImputeHours(t, day),
-                    ),
                 ],
               ),
+            ),
+          ],
+        ),
+      ),
+    );
+    if (!mounted) return;
+    if (action == 'edit') {
+      await _editTableRow(task);
+    } else if (action == 'delete') {
+      await _deleteTableRow(task);
+    }
+  }
+
+  Widget _buildDetailStat(
+    String label,
+    String value,
+    Color color, {
+    String? note,
+  }) {
+    return Expanded(
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(
+            label,
+            style: TextStyle(
+              fontSize: 8,
+              fontWeight: FontWeight.w900,
+              color: AppColors.mutedStrong,
+              letterSpacing: 0.5,
+            ),
+          ),
+          const SizedBox(height: 3),
+          Text(
+            value,
+            style: TextStyle(
+              fontSize: 18,
+              fontWeight: FontWeight.w900,
+              color: color,
+            ),
+          ),
+          if (note != null) ...[
+            const SizedBox(height: 2),
+            Text(
+              note,
+              style: TextStyle(
+                fontSize: 8,
+                fontWeight: FontWeight.w800,
+                color: AppColors.error,
+              ),
+            ),
           ],
         ],
       ),
@@ -2690,61 +3286,17 @@ class _DayCell extends StatelessWidget {
         behavior: HitTestBehavior.opaque,
         onTap: onTap,
         child: Container(
-          height: 32,
+          height: double.infinity,
           alignment: Alignment.center,
-          decoration: BoxDecoration(
-            color: hasHours ? AppColors.accentYellow : AppColors.surface,
-            border: Border.all(color: AppColors.outline, width: 1.5),
+          color: hasHours ? AppColors.accentYellow : Colors.transparent,
+          child: Text(
+            hasHours ? formatBurndownHours(value) : '–',
+            style: TextStyle(
+              fontWeight: hasHours ? FontWeight.w900 : FontWeight.w600,
+              fontSize: hasHours ? 10.5 : 10,
+              color: hasHours ? AppColors.text : AppColors.muted,
+            ),
           ),
-          child: Row(
-            mainAxisAlignment: MainAxisAlignment.center,
-            children: [
-              Text(
-                '${value.toStringAsFixed(1)}h',
-                style: TextStyle(
-                  fontWeight: FontWeight.w800,
-                  fontSize: 10,
-                  color: hasHours ? AppColors.text : AppColors.muted,
-                ),
-              ),
-              const SizedBox(width: 3),
-              Icon(
-                Icons.edit_rounded,
-                size: 10,
-                color: hasHours ? AppColors.text : AppColors.muted,
-              ),
-            ],
-          ),
-        ),
-      ),
-    );
-  }
-}
-
-class _HeaderCellFixed extends StatelessWidget {
-  final String text;
-  final double width;
-  final Color? bg;
-  const _HeaderCellFixed(this.text, this.width, {this.bg});
-
-  @override
-  Widget build(BuildContext context) {
-    return Container(
-      width: width,
-      height: 28,
-      alignment: Alignment.center,
-      padding: const EdgeInsets.symmetric(horizontal: 4),
-      decoration: BoxDecoration(color: (bg ?? AppColors.surface)),
-      child: Text(
-        text,
-        textAlign: TextAlign.center,
-        maxLines: 1,
-        overflow: TextOverflow.ellipsis,
-        style: TextStyle(
-          fontWeight: FontWeight.w900,
-          fontSize: 9,
-          letterSpacing: 0.4,
-          color: AppColors.text,
         ),
       ),
     );

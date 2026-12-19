@@ -13,6 +13,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/kurovoxx/tallerintegracion3/back/social/internal/middleware"
+	"github.com/kurovoxx/tallerintegracion3/back/social/internal/model"
 	"github.com/kurovoxx/tallerintegracion3/back/social/internal/repository"
 	"github.com/kurovoxx/tallerintegracion3/back/social/internal/service"
 )
@@ -133,6 +134,14 @@ func TestMartinIntegration_TodoCRUD_PG(t *testing.T) {
 		return doMartinReq(e.router, method, path, user, body)
 	}
 
+	setGlobal := func(enabled bool) {
+		t.Helper()
+		if _, err := e.groups.SetMemberDefaults(context.Background(), gid, admin, model.MemberPermissionsUpdate{CanEditKanban: &enabled}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	expectStatus(t, do(http.MethodPost, "/groups/"+gid+"/todo", member, map[string]any{"title": "Sin permiso"}), http.StatusForbidden)
+	setGlobal(true)
 	w := do(http.MethodPost, "/groups/"+gid+"/todo", member, map[string]any{"title": "PG-T1"})
 	expectStatus(t, w, http.StatusCreated)
 	tid := martinRespID(t, w)
@@ -155,6 +164,10 @@ func TestMartinIntegration_TodoCRUD_PG(t *testing.T) {
 	if n := e.count(t, `SELECT count(*) FROM social.todo_tasks WHERE id = $1 AND status = 'done'`, tid); n != 1 {
 		t.Fatalf("el PATCH debe persistir status=done")
 	}
+
+	setGlobal(false)
+	expectStatus(t, do(http.MethodGet, "/groups/"+gid+"/todo", member, nil), http.StatusOK)
+	expectStatus(t, do(http.MethodDelete, "/groups/"+gid+"/todo/"+tid, member, nil), http.StatusForbidden)
 
 	w = do(http.MethodDelete, "/groups/"+gid+"/todo/"+tid, admin, nil)
 	expectStatus(t, w, http.StatusOK)

@@ -1,12 +1,12 @@
 package service
 
 import (
-	"strconv"
 	"context"
 	"errors"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/kurovoxx/tallerintegracion3/back/social/internal/repository/sqlc"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -37,7 +37,7 @@ func (s *SprintService) sheetAccessAs(ctx context.Context, groupID, userID strin
 		return gid, err
 	}
 	if adminOnly {
-		return gid, s.requireAdmin(ctx, gid, uid)
+		return gid, requireTaskEditor(ctx, s.repo, gid, uid)
 	}
 	return gid, s.requireMembership(ctx, gid, uid)
 }

@@ -162,6 +162,8 @@ func testSocialRoutes(t *testing.T, s *stack) {
 		}
 		var todo struct{ Data item }
 		todoBody := map[string]string{"title": "Preparar pruebas", "assigned_to": member.id, "status": "todo", "due_date": "2026-10-25"}
+		s.request(t, "POST", base+"/todo", member.token, todoBody, 403, nil)
+		s.request(t, "PATCH", base+"/permissions", owner.token, map[string]bool{"can_edit_kanban": true}, 200, nil)
 		s.request(t, "POST", base+"/todo", member.token, todoBody, 201, &todo)
 		if todo.Data.ID == "" || todo.Data.AssignedTo != member.id || todo.Data.Status != "todo" {
 			t.Fatalf("TODO creado: %+v", todo)
@@ -176,6 +178,9 @@ func testSocialRoutes(t *testing.T, s *stack) {
 		s.request(t, "PATCH", otherBase+"/todo/"+todo.Data.ID, owner.token, map[string]string{"title": "Cruce inválido"}, 404, nil)
 		s.request(t, "DELETE", otherBase+"/todo/"+todo.Data.ID, owner.token, nil, 404, nil)
 		s.request(t, "POST", base+"/todo", member.token, map[string]string{"title": "Asignación inválida", "assigned_to": outsider.id}, 400, nil)
+
+		s.request(t, "PATCH", base+"/permissions", owner.token, map[string]bool{"can_edit_kanban": false}, 200, nil)
+		s.request(t, "PATCH", todoURL, member.token, map[string]string{"status": "todo"}, 403, nil)
 
 		var sheet struct{ Data item }
 		s.request(t, "POST", base+"/sprint-sheets", owner.token, map[string]string{"name": "Sprint rutas", "period_start": "2026-10-19", "period_end": "2026-10-25"}, 201, &sheet)
@@ -272,7 +277,8 @@ func testSocialRoutes(t *testing.T, s *stack) {
 			t.Fatalf("overview: %+v", overview)
 		}
 
-		s.request(t, "DELETE", todoURL, member.token, nil, 200, nil)
+		s.request(t, "DELETE", todoURL, member.token, nil, 403, nil)
+		s.request(t, "DELETE", todoURL, owner.token, nil, 200, nil)
 		s.request(t, "GET", base+"/todo", member.token, nil, 200, &todos)
 		if len(todos.Data) != 0 {
 			t.Fatalf("TODO sigue listado después del delete: %+v", todos)

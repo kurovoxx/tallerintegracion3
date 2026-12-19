@@ -32,6 +32,8 @@ DECLARE
     value bigint := 0;
     result text := '';
 BEGIN
+    -- 8 bytes aleatorios = 64 bits; se descartan los 4 bits bajos para usar
+    -- exactamente 60 bits (12 símbolos de 5 bits).
     FOR i IN 0..6 LOOP
         value := (value << 8) | get_byte(raw, i);
     END LOOP;
@@ -506,6 +508,8 @@ CREATE TABLE notes.note_attachments (
 );
 
 CREATE INDEX idx_note_attachments_note_id ON notes.note_attachments(note_id);
+COMMENT ON COLUMN notes.note_attachments.copied_from_attachment_id IS
+    'Adjunto del apunte original del que se copió este archivo (solo copias)';
 -- Idempotencia del copiado de adjuntos: un reintento reutiliza la fila ya
 -- creada para el mismo adjunto origen en el mismo clon.
 CREATE UNIQUE INDEX uq_note_attachments_copy_source
@@ -765,6 +769,97 @@ CREATE TABLE notes.ai_attachment_consents (
     revoked_at timestamptz,
     updated_at timestamptz NOT NULL DEFAULT now()
 );
+
+-- Zona de estudio (migración notes 011): temporizadores, sets privados de
+-- flashcards con SRS y sesiones de foco. Las imágenes de las tarjetas se
+-- suben a Drive con POST /notes/upload; aquí solo se guardan sus IDs.
+CREATE TABLE notes.study_settings (
+    user_id uuid PRIMARY KEY,
+    defaults_seeded_at timestamptz NOT NULL DEFAULT now()
+);
+
+CREATE TABLE notes.study_timer_presets (
+    id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+    user_id uuid NOT NULL,
+    name varchar(120) NOT NULL CHECK (char_length(btrim(name)) > 0),
+    focus_minutes int NOT NULL CHECK (focus_minutes BETWEEN 1 AND 720),
+    break_minutes int NOT NULL DEFAULT 5 CHECK (break_minutes BETWEEN 0 AND 180),
+    created_at timestamptz NOT NULL DEFAULT now(),
+    updated_at timestamptz NOT NULL DEFAULT now(),
+    UNIQUE (user_id, name)
+);
+
+CREATE INDEX idx_study_timer_presets_user
+    ON notes.study_timer_presets (user_id, created_at);
+
+CREATE TABLE notes.study_flashcard_sets (
+    id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+    user_id uuid NOT NULL,
+    name varchar(120) NOT NULL CHECK (char_length(btrim(name)) > 0),
+    subject_id uuid,
+    last_studied_at timestamptz,
+    created_at timestamptz NOT NULL DEFAULT now(),
+    updated_at timestamptz NOT NULL DEFAULT now()
+);
+
+CREATE INDEX idx_study_flashcard_sets_user
+    ON notes.study_flashcard_sets (user_id, updated_at DESC);
+CREATE INDEX idx_study_flashcard_sets_subject
+    ON notes.study_flashcard_sets (user_id, subject_id);
+
+CREATE TABLE notes.study_flashcards (
+    id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+    set_id uuid NOT NULL REFERENCES notes.study_flashcard_sets(id) ON DELETE CASCADE,
+    front_content text NOT NULL DEFAULT '',
+    back_content text NOT NULL DEFAULT '',
+    front_image_file_id varchar(255),
+    front_image_url varchar(500),
+    back_image_file_id varchar(255),
+    back_image_url varchar(500),
+    position int NOT NULL DEFAULT 0,
+    state varchar(20) NOT NULL DEFAULT 'new'
+        CHECK (state IN ('new', 'learning', 'review', 'relearning')),
+    due_at timestamptz NOT NULL DEFAULT now(),
+    interval_days double precision NOT NULL DEFAULT 0 CHECK (interval_days >= 0),
+    ease_factor double precision NOT NULL DEFAULT 2.5
+        CHECK (ease_factor BETWEEN 1.3 AND 4.0),
+    repetitions int NOT NULL DEFAULT 0 CHECK (repetitions >= 0),
+    lapses int NOT NULL DEFAULT 0 CHECK (lapses >= 0),
+    last_reviewed_at timestamptz,
+    created_at timestamptz NOT NULL DEFAULT now(),
+    updated_at timestamptz NOT NULL DEFAULT now(),
+    CONSTRAINT study_flashcards_content_check CHECK (
+        char_length(btrim(front_content)) > 0
+        OR char_length(btrim(back_content)) > 0
+        OR front_image_file_id IS NOT NULL
+        OR back_image_file_id IS NOT NULL
+    )
+);
+
+CREATE INDEX idx_study_flashcards_set_position
+    ON notes.study_flashcards (set_id, position, created_at);
+CREATE INDEX idx_study_flashcards_due
+    ON notes.study_flashcards (set_id, due_at)
+    WHERE state <> 'new';
+
+CREATE TABLE notes.study_sessions (
+    id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+    user_id uuid NOT NULL,
+    subject_id uuid,
+    timer_name varchar(120) NOT NULL DEFAULT 'Sesión de estudio',
+    focus_minutes int NOT NULL CHECK (focus_minutes BETWEEN 1 AND 720),
+    break_minutes int NOT NULL DEFAULT 0 CHECK (break_minutes BETWEEN 0 AND 180),
+    started_at timestamptz NOT NULL,
+    ended_at timestamptz,
+    completed_focus_seconds int NOT NULL DEFAULT 0 CHECK (completed_focus_seconds >= 0),
+    completed_breaks int NOT NULL DEFAULT 0 CHECK (completed_breaks >= 0),
+    status varchar(20) NOT NULL DEFAULT 'completed'
+        CHECK (status IN ('completed', 'abandoned')),
+    created_at timestamptz NOT NULL DEFAULT now()
+);
+
+CREATE INDEX idx_study_sessions_user_started
+    ON notes.study_sessions (user_id, started_at DESC);
 
 
 -- =====================================================

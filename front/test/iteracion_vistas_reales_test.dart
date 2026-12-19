@@ -985,7 +985,11 @@ void main() {
       expect(find.text('Aún no hay sprints configurados.'), findsOneWidget);
       expect(find.text('Sin tareas por ahora.'), findsNothing);
       expect(find.byKey(const ValueKey('create-sprint-task')), findsOneWidget);
+      await tester.tap(find.byKey(const ValueKey('manage-sprint-actions')));
+      await tester.pumpAndSettle();
       expect(find.text('RECARGAR'), findsOneWidget);
+      await tester.tapAt(const Offset(10, 10));
+      await tester.pumpAndSettle();
       expect(tester.takeException(), isNull);
     });
 
