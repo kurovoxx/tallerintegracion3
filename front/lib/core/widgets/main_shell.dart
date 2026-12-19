@@ -16,6 +16,7 @@ import '../../features/groups/groups_screen.dart';
 import '../../features/home/home_screen.dart';
 import '../../features/notifications/notification_inbox.dart';
 import '../../features/notes/all_notes_screen.dart';
+import '../../features/notes/note_id_search_screen.dart';
 import '../../features/notes/notes_api.dart';
 import '../../features/study/study_zone_screen.dart';
 import '../models/social_models.dart';
@@ -42,6 +43,7 @@ class MainShell extends StatefulWidget {
     super.key,
     this.initialIndex = 0,
     this.userData,
+    this.initialNoteId,
     SocialService? service,
     ProfileService? profileService,
     AdminApi? adminApi,
@@ -55,6 +57,9 @@ class MainShell extends StatefulWidget {
 
   final int initialIndex;
   final Map<String, dynamic>? userData;
+
+  /// UUID de un deep link `/notes/<uuid>` que se abre en el visor por ID.
+  final String? initialNoteId;
   final SocialService? _serviceOverride;
   final ProfileService? _profileOverride;
   final AdminApi? _adminOverride;
@@ -122,6 +127,25 @@ class _MainShellState extends State<MainShell> {
     _unreadTimer = Timer.periodic(
       const Duration(minutes: 1),
       (_) => _loadUnreadNotifications(),
+    );
+    final initialNoteId = widget.initialNoteId?.trim();
+    if (initialNoteId != null && initialNoteId.isNotEmpty) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!mounted) return;
+        _openNoteById(initialNoteId);
+      });
+    }
+  }
+
+  /// Abre el visor autenticado por ID para un enlace `/notes/<uuid>`.
+  void _openNoteById(String noteId) {
+    Navigator.of(context).push(
+      MaterialPageRoute<void>(
+        builder: (_) => NoteIdSearchScreen(
+          initialQuery: noteId,
+          api: widget._notesOverride,
+        ),
+      ),
     );
   }
 

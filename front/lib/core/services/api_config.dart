@@ -3,18 +3,18 @@ import 'package:flutter/foundation.dart'
 
 // Web y aplicaciones instaladas usan los mismos servicios y PostgreSQL de Pillán.
 // Desarrollo local sigue disponible con --dart-define (front/.env.local.example).
-const _pillanOrigin = 'https://ti3-brojas.dev.censei.cl';
+const pillanOrigin = 'https://ti3-brojas.dev.censei.cl';
 const _authBase = String.fromEnvironment(
   'API_BASE_URL',
-  defaultValue: '$_pillanOrigin/api-auth',
+  defaultValue: '$pillanOrigin/api-auth',
 );
 const _notesBase = String.fromEnvironment(
   'NOTES_BASE_URL',
-  defaultValue: '$_pillanOrigin/api-notes',
+  defaultValue: '$pillanOrigin/api-notes',
 );
 const _socialBase = String.fromEnvironment(
   'SOCIAL_BASE_URL',
-  defaultValue: '$_pillanOrigin/api-social',
+  defaultValue: '$pillanOrigin/api-social',
 );
 
 // Microservicio IA (desplegado en cluster externo, no en Pillán).
@@ -35,7 +35,7 @@ String resolveApiBaseUrl(
   if (v.startsWith('/')) {
     if (isWeb) return '${webOrigin ?? Uri.base.origin}$v';
     // Nativo no tiene origen web. Los paths del build web apuntan también a Pillán.
-    return '$_pillanOrigin$v';
+    return '$pillanOrigin$v';
   }
   // En Android, si se configuró explícitamente un backend local con localhost
   // o 127.0.0.1 mediante --dart-define, se traduce a 10.0.2.2 para el emulador.

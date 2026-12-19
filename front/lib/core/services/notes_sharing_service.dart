@@ -2,6 +2,7 @@ import 'dart:convert';
 
 import 'package:http/http.dart' as http;
 
+import '../models/profile_models.dart';
 import 'api_config.dart';
 import 'authed_client.dart';
 import 'session_manager.dart';
@@ -27,8 +28,15 @@ class SharedGroupNote {
     required this.visibility,
     required this.likesCount,
     required this.version,
-    this.ownerUserId,
     this.isLiked = false,
+    this.accessMode,
+    this.sharedNoteId,
+    this.permissionSyncStatus,
+    this.linkUrl,
+    this.authorPublicId,
+    this.authorDisplayName,
+    this.authorPhotoUrl,
+    this.canUnshare = false,
   });
 
   final String noteId;
@@ -36,11 +44,36 @@ class SharedGroupNote {
   final String visibility;
   final int likesCount;
   final int version;
-  final String? ownerUserId;
+  final String? accessMode;
+  final String? sharedNoteId;
+  final String? permissionSyncStatus;
+
+  /// URL autenticada `<origen configurado>/notes/<uuid>` emitida por el
+  /// backend solo para vínculos `link`; puede faltar (contrato legacy).
+  final String? linkUrl;
+
+  /// Código público del autor (nunca el UUID interno). Se valida/normaliza en
+  /// el parseo: un `author_public_id` con forma de UUID o inválido se descarta.
+  final String? authorPublicId;
+
+  /// Nombre visible público del autor, si Identity lo pudo resolver.
+  final String? authorDisplayName;
+
+  /// Miniatura/foto pública del autor (data URL de imagen acotada).
+  final String? authorPhotoUrl;
+
+  /// El backend decide si el solicitante puede retirar este vínculo (autor o
+  /// admin del grupo). La UI no infiere permisos desde `user_id`.
+  final bool canUnshare;
 
   /// true si el usuario actual ya dio like (backend: `is_liked`, resuelto en
   /// lote para toda la página).
   final bool isLiked;
+
+  /// Modo de compartición del vínculo con el grupo (`link` o `restricted`).
+  bool get isLink => accessMode == NotesSharingService.accessModeLink;
+  bool get isRestricted =>
+      accessMode == NotesSharingService.accessModeRestricted;
 
   /// Copia con el estado de like confirmado por el servidor.
   SharedGroupNote copyWith({int? likesCount, bool? isLiked}) =>
@@ -50,19 +83,49 @@ class SharedGroupNote {
         visibility: visibility,
         likesCount: likesCount ?? this.likesCount,
         version: version,
-        ownerUserId: ownerUserId,
         isLiked: isLiked ?? this.isLiked,
+        accessMode: accessMode,
+        sharedNoteId: sharedNoteId,
+        permissionSyncStatus: permissionSyncStatus,
+        linkUrl: linkUrl,
+        authorPublicId: authorPublicId,
+        authorDisplayName: authorDisplayName,
+        authorPhotoUrl: authorPhotoUrl,
+        canUnshare: canUnshare,
       );
 
   factory SharedGroupNote.fromJson(Map<String, dynamic> json) {
+    String? optionalString(Object? value) {
+      final text = value?.toString().trim() ?? '';
+      return text.isEmpty ? null : text;
+    }
+
+    // El backend solo emite una miniatura data URL de imagen (<=120000
+    // caracteres). Se descarta cualquier otro esquema para no cargar recursos
+    // externos ni aceptar datos que no cumplen el contrato público.
+    String? safeAuthorPhoto(Object? value) {
+      final text = value?.toString().trim() ?? '';
+      if (!text.startsWith('data:image/') || text.length > 120000) return null;
+      return text;
+    }
+
     return SharedGroupNote(
       noteId: (json['id'] ?? '').toString(),
       title: (json['title'] ?? 'Sin título').toString(),
       visibility: (json['visibility'] ?? 'private').toString(),
       likesCount: (json['likes_count'] as num?)?.toInt() ?? 0,
       version: (json['version'] as num?)?.toInt() ?? 1,
-      ownerUserId: json['user_id']?.toString(),
       isLiked: json['is_liked'] == true,
+      accessMode: optionalString(json['access_mode']),
+      sharedNoteId: optionalString(json['shared_note_id']),
+      permissionSyncStatus: optionalString(json['permission_sync_status']),
+      linkUrl: optionalString(json['link_url']),
+      authorPublicId: normalizePublicId(
+        (json['author_public_id'] as String?) ?? '',
+      ),
+      authorDisplayName: optionalString(json['author_display_name']),
+      authorPhotoUrl: safeAuthorPhoto(json['author_photo_url']),
+      canUnshare: json['can_unshare'] == true,
     );
   }
 }
@@ -127,6 +190,15 @@ class NotesSharingService {
   /// Modos válidos del backend (back/notes/internal/utils/validator.go).
   static const String accessModeLink = 'link';
   static const String accessModeRestricted = 'restricted';
+
+  /// Descripción única para el modal de compartir y las tarjetas del grupo.
+  /// Link se abre con sesión Sigma: el backend lee Drive con el token del autor
+  /// y el archivo no se publica con un ACL `anyone`. Restricted exige
+  /// membresía vigente; el ACL nominal de Drive es una capa adicional.
+  static const String linkModeDescription =
+      'Cualquier persona con sesión Sigma y el enlace puede verla; solo el autor puede editarla.';
+  static const String restrictedModeDescription =
+      'Solo miembros del grupo con sesión Sigma pueden verla; solo el autor puede editarla.';
 
   Map<String, String> _headers({bool json = false}) {
     final token = SessionManager.token;
