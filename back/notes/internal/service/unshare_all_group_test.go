@@ -153,8 +153,10 @@ func TestUnshareAllKeepsLeaverIfSharedByAnotherGroup(t *testing.T) {
 	}
 }
 
-// TestUnshareAllKeepsLinkAnyone: el modo LINK/anyone no se revoca por una salida.
-func TestUnshareAllKeepsLinkAnyone(t *testing.T) {
+// TestUnshareAllKeepsLinkShareWithoutAnyone: en la salida de un integrante el
+// share Link sigue vigente sin ACL anyone (el acceso lo media Sigma) y no se
+// otorga ni revoca ningún permiso público en Drive.
+func TestUnshareAllKeepsLinkShareWithoutAnyone(t *testing.T) {
 	svc, d, _, social := newRestrictedService()
 	ctx := context.Background()
 	owner, member, group := uuid.NewString(), uuid.NewString(), uuid.NewString()
@@ -168,23 +170,26 @@ func TestUnshareAllKeepsLinkAnyone(t *testing.T) {
 	if _, err := svc.Share(ctx, owner, n.ID, group, "link"); err != nil {
 		t.Fatal(err)
 	}
-	linkGrantsBefore := len(d.LinkGrantCalls)
+	sweepsBefore := len(d.RevokeIDCalls)
 
 	if err := svc.UnshareAll(ctx, member, group); err != nil {
 		t.Fatal(err)
 	}
-	if len(d.LinkGrantCalls) != linkGrantsBefore {
-		t.Fatalf("link se re-otorgó: %v", d.LinkGrantCalls)
+	if len(d.LinkGrantCalls) != 0 {
+		t.Fatalf("link must never be granted: %v", d.LinkGrantCalls)
 	}
-	rows, _ := svc.shared.ListManagedPermissions(ctx, n.ID)
-	foundAnyone := false
-	for _, r := range rows {
-		if r.PrincipalType == model.PermissionPrincipalAnyone && r.SyncStatus == model.PermissionSyncInSync {
-			foundAnyone = true
-		}
+	if len(d.RevokeIDCalls) != sweepsBefore {
+		t.Fatalf("member leave must not sweep/revoke link ACL: before=%d calls=%+v", sweepsBefore, d.RevokeIDCalls)
 	}
-	if !foundAnyone {
-		t.Fatalf("el permiso anyone debe conservarse: %+v", rows)
+	shares, _ := svc.shared.ListByNote(ctx, n.ID)
+	if len(shares) != 1 || shares[0].AccessMode != "link" {
+		t.Fatalf("link share must remain after another member leaves: %+v", shares)
+	}
+	if rows, _ := svc.shared.ListManagedPermissions(ctx, n.ID); len(rows) != 0 {
+		t.Fatalf("link must not keep anyone/email rows: %+v", rows)
+	}
+	if d.HasAnyonePermission(*n.ExternalFileID) {
+		t.Fatal("link note must not have anyone/reader")
 	}
 }
 

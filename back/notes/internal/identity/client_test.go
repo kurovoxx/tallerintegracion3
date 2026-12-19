@@ -3,10 +3,12 @@ package identity
 import (
 	"context"
 	"errors"
+	"strings"
 	"testing"
 	"time"
 
 	identityv1 "github.com/kurovoxx/tallerintegracion3/back/notes/internal/gen/identityv1"
+	"github.com/kurovoxx/tallerintegracion3/back/notes/internal/model"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/metadata"
@@ -119,3 +121,80 @@ func TestPublicProfileClient_LookupPublicIDs(t *testing.T) {
 		t.Fatalf("err = %v, want ErrUnavailable", err)
 	}
 }
+
+func TestPublicProfileClient_LookupPublicProfiles(t *testing.T) {
+	code := "A8KP92MQWX7R"
+	validPhoto := "data:image/png;base64,AAAA"
+	oversizedPhoto := "data:image/png;base64," + strings.Repeat("A", 120001)
+	fake := &fakeLookupClient{users: []*identityv1.User{
+		{
+			UserId:        "u-1",
+			Email:         "ana@test.invalid",
+			PublicId:      &code,
+			DisplayName:   strPtr("  Ana Pérez  "),
+			PhotoThumbUrl: strPtr(validPhoto),
+		},
+		{
+			UserId:        "u-2",
+			Email:         "beto@test.invalid",
+			DisplayName:   strPtr("Beto"),
+			PhotoThumbUrl: strPtr("https://remote.example/photo.png"),
+		},
+		{
+			UserId:        "u-3",
+			Email:         "carla@test.invalid",
+			PublicId:      strPtr("not a public id"),
+			DisplayName:   strPtr(""),
+			PhotoThumbUrl: strPtr(oversizedPhoto),
+		},
+		{
+			UserId:        "u-4",
+			Email:         "dani@test.invalid",
+			PhotoThumbUrl: strPtr("data:text/html;base64,AAAA"),
+		},
+	}}
+	client := NewPublicProfileClient(fake, "clave-interna", time.Second)
+	got, err := client.LookupPublicProfiles(context.Background(), []string{"u-1", "u-2", "u-3", "u-4"})
+	if err != nil {
+		t.Fatalf("LookupPublicProfiles: %v", err)
+	}
+	if fake.gotReq.GetUserIds() == nil || len(fake.gotReq.GetUserIds()) != 4 {
+		t.Fatalf("user ids enviados = %v", fake.gotReq.GetUserIds())
+	}
+	if values := fake.gotMD.Get(metadataInternalKey); len(values) != 1 || values[0] != "clave-interna" {
+		t.Fatalf("metadata %s = %v", metadataInternalKey, values)
+	}
+	want := map[string]model.AuthorPublicProfile{
+		"u-1": {PublicID: "a8kp92mqwx7r", DisplayName: "Ana Pérez", PhotoURL: validPhoto},
+		"u-2": {PublicID: "", DisplayName: "Beto", PhotoURL: ""},
+	}
+	if len(got) != len(want) {
+		t.Fatalf("perfiles = %+v; want %+v", got, want)
+	}
+	for id, w := range want {
+		if got[id] != w {
+			t.Fatalf("perfil %s = %+v; want %+v", id, got[id], w)
+		}
+	}
+	for id := range got {
+		if id == "u-3" || id == "u-4" {
+			t.Fatalf("perfil sin datos públicos válidos no debe mapearse: %s -> %+v", id, got[id])
+		}
+	}
+	for _, p := range got {
+		if strings.Contains(p.DisplayName, "@") || strings.Contains(p.PhotoURL, "remote.example") || strings.Contains(p.PhotoURL, "text/html") {
+			t.Fatalf("perfil filtró datos no permitidos: %+v", p)
+		}
+	}
+
+	empty := &fakeLookupClient{}
+	if got, err := NewPublicProfileClient(empty, "k", time.Second).LookupPublicProfiles(context.Background(), nil); err != nil || len(got) != 0 || empty.gotReq != nil {
+		t.Fatalf("sin ids no debe llamar a Identity: %v %v", got, err)
+	}
+	down := NewPublicProfileClient(&fakeLookupClient{err: status.Error(codes.Unavailable, "x")}, "k", time.Second)
+	if _, err := down.LookupPublicProfiles(context.Background(), []string{"u-1"}); !errors.Is(err, ErrUnavailable) {
+		t.Fatalf("err = %v, want ErrUnavailable", err)
+	}
+}
+
+func strPtr(s string) *string { return &s }

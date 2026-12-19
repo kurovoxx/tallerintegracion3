@@ -53,9 +53,10 @@ func TestSharePersistsDesiredStatePermissions(t *testing.T) {
 	}
 }
 
-// Share link: el principal anyone se persiste con el ID de permiso devuelto por
-// Drive, habilitando revocaciones posteriores sin re-listar el ACL.
-func TestShareLinkPersistsAnyonePermissionID(t *testing.T) {
+// Share link: el acceso Link es mediado por Sigma; no se otorga ni persiste
+// un permiso anyone/reader en Drive. El barrido legacy por ID vacío confirma
+// que no queda ACL pública residual en el archivo.
+func TestShareLinkDoesNotPersistAnyoneOrGrantPublicAcl(t *testing.T) {
 	svc, d, _, social := newRestrictedService()
 	ctx := context.Background()
 	owner, group := uuid.NewString(), uuid.NewString()
@@ -64,18 +65,32 @@ func TestShareLinkPersistsAnyonePermissionID(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := svc.Share(ctx, owner, n.ID, group, "link"); err != nil {
+	sh, err := svc.Share(ctx, owner, n.ID, group, "link")
+	if err != nil {
 		t.Fatal(err)
 	}
+	if sh.PermissionSyncStatus != model.PermissionSyncInSync {
+		t.Fatalf("link share must be in_sync: %+v", sh)
+	}
 	rows, _ := svc.shared.ListManagedPermissions(ctx, n.ID)
-	if len(rows) != 1 || rows[0].PrincipalType != model.PermissionPrincipalAnyone || rows[0].PrincipalKey != "" {
-		t.Fatalf("expected a single anyone row: %+v", rows)
+	if len(rows) != 0 {
+		t.Fatalf("link share must not persist anyone/email rows: %+v", rows)
 	}
-	if rows[0].DrivePermissionID == nil || *rows[0].DrivePermissionID == "" {
-		t.Fatalf("anyone row must persist the Drive permission ID: %+v", rows[0])
+	if len(d.LinkGrantCalls) != 0 {
+		t.Fatalf("link share must not grant anyone/reader: %v", d.LinkGrantCalls)
 	}
-	if len(d.RevokeIDCalls) != 0 {
-		t.Fatal("grant must not revoke")
+	if d.HasAnyonePermission(*n.ExternalFileID) {
+		t.Fatal("link share must not leave anyone/reader on the file")
+	}
+	if len(d.RevokeIDCalls) != 1 || d.RevokeIDCalls[0].PermissionID != "" || d.RevokeIDCalls[0].FileID != *n.ExternalFileID {
+		t.Fatalf("expected one legacy anyone sweep by empty permission id: %+v", d.RevokeIDCalls)
+	}
+	// La verificación exitosa se memoriza: reconciliar no vuelve a listar/borrar.
+	if err := svc.ReconcilePendingNotes(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if len(d.RevokeIDCalls) != 1 {
+		t.Fatalf("memoized legacy sweep must not repeat for the same file: %+v", d.RevokeIDCalls)
 	}
 }
 

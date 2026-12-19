@@ -2,6 +2,7 @@ package repository
 
 import (
 	"context"
+	"sort"
 	"testing"
 	"time"
 
@@ -77,5 +78,51 @@ func TestSharedListByGroupKeysetTiesAndAdmin(t *testing.T) {
 	}
 	if !order[0] || !order[1] || order[2] {
 		t.Fatalf("las notas de admin deben ir primero: %v", order)
+	}
+}
+
+// ListNotesWithRestrictedShares con cursor vacío (primera página del
+// reconciliador) no debe castear '' a uuid en PostgreSQL; además pagina por
+// keyset sin repetir notas y omite las de modo link.
+func TestSharedListNotesWithRestrictedSharesEmptyCursor(t *testing.T) {
+	pool := outboxTestPool(t)
+	ctx := context.Background()
+	if _, err := pool.Exec(ctx, `
+		ALTER TABLE notes.shared_notes
+			ADD COLUMN group_id uuid NOT NULL,
+			ADD COLUMN access_mode varchar(20) NOT NULL DEFAULT 'link'`); err != nil {
+		t.Fatal(err)
+	}
+	group := uuid.NewString()
+	var want []string
+	for i, mode := range []string{"restricted", "link", "restricted", "restricted"} {
+		noteID := uuid.NewString()
+		if _, err := pool.Exec(ctx, `INSERT INTO notes.notes (id, user_id) VALUES ($1, $2)`, noteID, uuid.NewString()); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := pool.Exec(ctx, `INSERT INTO notes.shared_notes (note_id, group_id, access_mode) VALUES ($1, $2, $3)`,
+			noteID, group, mode); err != nil {
+			t.Fatalf("fila %d: %v", i, err)
+		}
+		if mode == "restricted" {
+			want = append(want, noteID)
+		}
+	}
+	sort.Strings(want)
+	repo := NewSharedRepository(pool)
+
+	first, err := repo.ListNotesWithRestrictedShares(ctx, nil, 2, "")
+	if err != nil {
+		t.Fatalf("cursor vacío: %v", err)
+	}
+	if len(first) != 2 || first[0] != want[0] || first[1] != want[1] {
+		t.Fatalf("primera página = %v, esperaba %v", first, want[:2])
+	}
+	second, err := repo.ListNotesWithRestrictedShares(ctx, nil, 2, first[len(first)-1])
+	if err != nil {
+		t.Fatalf("segunda página: %v", err)
+	}
+	if len(second) != 1 || second[0] != want[2] {
+		t.Fatalf("segunda página = %v, esperaba %v", second, want[2:])
 	}
 }

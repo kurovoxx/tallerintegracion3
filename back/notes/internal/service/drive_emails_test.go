@@ -119,10 +119,11 @@ func TestRestrictedDedupGoogleEmails(t *testing.T) {
 	}
 }
 
-// TestLinkThenRestrictedKeepsAnyoneAndGrantsGoogle: LINK en un grupo →
-// RESTRICTED en otro conserva el permiso anyone y añade los correos Google
-// (shares mixtos). Un mismo grupo solo admite un vínculo por nota.
-func TestLinkThenRestrictedKeepsAnyoneAndGrantsGoogle(t *testing.T) {
+// TestLinkThenRestrictedGrantsOnlyGoogleEmailWithoutAnyone: LINK en un grupo
+// no otorga permiso anyone/reader; RESTRICTED en otro añade únicamente los
+// correos Google conectados (shares mixtos). Un mismo grupo solo admite un
+// vínculo por nota.
+func TestLinkThenRestrictedGrantsOnlyGoogleEmailWithoutAnyone(t *testing.T) {
 	svc, d, _, social := newRestrictedService()
 	ctx := context.Background()
 	owner, linkGroup, group := uuid.NewString(), uuid.NewString(), uuid.NewString()
@@ -138,15 +139,20 @@ func TestLinkThenRestrictedKeepsAnyoneAndGrantsGoogle(t *testing.T) {
 	if _, err := svc.Share(ctx, owner, n.ID, linkGroup, "link"); err != nil {
 		t.Fatalf("share link: %v", err)
 	}
-	if len(d.LinkGrantCalls) != 1 {
-		t.Fatalf("link no se otorgó: %v", d.LinkGrantCalls)
+	if len(d.LinkGrantCalls) != 0 {
+		t.Fatalf("link no debe otorgar anyone/reader: %v", d.LinkGrantCalls)
+	}
+	if d.HasAnyonePermission(*n.ExternalFileID) {
+		t.Fatal("link no debe dejar anyone/reader en el archivo")
 	}
 	if _, err := svc.Share(ctx, owner, n.ID, group, "restricted"); err != nil {
 		t.Fatalf("share restricted: %v", err)
 	}
-	// El link sigue vigente y NO se re-otorgó (anyone ya en in_sync).
-	if len(d.LinkGrantCalls) != 1 {
-		t.Fatalf("link se re-otorgó: %v", d.LinkGrantCalls)
+	if len(d.LinkGrantCalls) != 0 {
+		t.Fatalf("restricted tampoco otorga anyone/reader: %v", d.LinkGrantCalls)
+	}
+	if d.HasAnyonePermission(*n.ExternalFileID) {
+		t.Fatal("restricted no debe dejar anyone/reader en el archivo")
 	}
 	got := map[string]bool{}
 	for _, gc := range d.GrantCalls {
@@ -160,8 +166,8 @@ func TestLinkThenRestrictedKeepsAnyoneAndGrantsGoogle(t *testing.T) {
 	for _, r := range rows {
 		types[r.PrincipalType] = true
 	}
-	if !types[model.PermissionPrincipalAnyone] || !types[model.PermissionPrincipalEmail] {
-		t.Fatalf("deben coexistir anyone + email: %+v", rows)
+	if types[model.PermissionPrincipalAnyone] || !types[model.PermissionPrincipalEmail] {
+		t.Fatalf("solo deben coexistir filas nominales email (sin anyone): %+v", rows)
 	}
 }
 
@@ -265,5 +271,57 @@ func TestDriveEmailDirectoryComposite(t *testing.T) {
 	)
 	if _, _, err := dirErr.ListMemberDriveEmails(ctx, "g"); err == nil {
 		t.Fatal("debía propagar el error del store")
+	}
+}
+
+// fakeEmailStoreWithConnected implementa además ConnectedDriveEmailResolver.
+type fakeEmailStoreWithConnected struct {
+	fakeEmailStore
+	connected map[string]string
+	err       error
+}
+
+func (f fakeEmailStoreWithConnected) ConnectedDriveEmail(_ context.Context, userID string) (string, error) {
+	if f.err != nil {
+		return "", f.err
+	}
+	return f.connected[userID], nil
+}
+
+func TestDriveEmailDirectoryConnectedDriveEmailDelegatesWhenSupported(t *testing.T) {
+	ctx := context.Background()
+	dir := NewDriveEmailDirectory(fakeMemberIDs{}, fakeEmailStoreWithConnected{
+		connected: map[string]string{"u1": "Owner@Gmail.com"},
+	})
+	resolver, ok := dir.(ConnectedDriveEmailResolver)
+	if !ok {
+		t.Fatal("driveEmailDirectory debe implementar ConnectedDriveEmailResolver")
+	}
+	email, err := resolver.ConnectedDriveEmail(ctx, "u1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if email != "Owner@Gmail.com" {
+		t.Fatalf("email = %q", email)
+	}
+	if _, err := resolver.ConnectedDriveEmail(ctx, "sin-conexion"); err != nil {
+		t.Fatal(err)
+	}
+
+	// Store sin la capacidad opcional: devuelve "" sin error (sin exclusión).
+	dirNo := NewDriveEmailDirectory(fakeMemberIDs{}, fakeEmailStore{})
+	resolverNo, ok := dirNo.(ConnectedDriveEmailResolver)
+	if !ok {
+		t.Fatal("driveEmailDirectory debe implementar ConnectedDriveEmailResolver")
+	}
+	if email, err := resolverNo.ConnectedDriveEmail(ctx, "u1"); err != nil || email != "" {
+		t.Fatalf("sin resolver: email=%q err=%v", email, err)
+	}
+
+	// Error del resolver subyacente se propaga.
+	dirErr := NewDriveEmailDirectory(fakeMemberIDs{}, fakeEmailStoreWithConnected{err: errors.New("db down")})
+	resolverErr := dirErr.(ConnectedDriveEmailResolver)
+	if _, err := resolverErr.ConnectedDriveEmail(ctx, "u1"); err == nil {
+		t.Fatal("debía propagar el error del resolver")
 	}
 }

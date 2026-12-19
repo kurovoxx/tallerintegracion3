@@ -18,6 +18,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/kurovoxx/tallerintegracion3/back/notes/internal/drive"
 	"github.com/kurovoxx/tallerintegracion3/back/notes/internal/middleware"
+	"github.com/kurovoxx/tallerintegracion3/back/notes/internal/model"
 	"github.com/kurovoxx/tallerintegracion3/back/notes/internal/service"
 )
 
@@ -1302,6 +1303,385 @@ func TestGroupNotesLikeFromMember(t *testing.T) {
 	outsider := genToken(uuid.NewString(), "student")
 	if w = do(http.MethodPost, "/notes/"+noteID+"/like", outsider, ""); w.Code != http.StatusNotFound {
 		t.Fatalf("like externo esperaba 404, got %d %s", w.Code, w.Body.String())
+	}
+}
+
+// GET /groups/:id/notes y POST /notes/:id/share exponen link_url solo para
+// vínculos Link cuando hay origen configurado; Restricted y el modo sin origen
+// conservan el contrato previo sin el campo.
+func TestGroupNoteLinkURLOnlyForLinkShares(t *testing.T) {
+	r, svc, _, social := setupRouter()
+	svc.SetPublicAppURL("https://sigma.test/")
+	owner := uuid.NewString()
+	member := uuid.NewString()
+	groupID := uuid.NewString()
+	social.AddAdmin(owner, groupID)
+	social.AddMember(member, groupID)
+	ownerTok := genToken(owner, "student")
+	memberTok := genToken(member, "student")
+
+	do := func(method, path, tok, body string) *httptest.ResponseRecorder {
+		w := httptest.NewRecorder()
+		req := httptest.NewRequest(method, path, bytes.NewBufferString(body))
+		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set("Authorization", "Bearer "+tok)
+		r.ServeHTTP(w, req)
+		return w
+	}
+	createNote := func(title string) string {
+		t.Helper()
+		w := do(http.MethodPost, "/notes", ownerTok, fmt.Sprintf(`{"title":"%s","visibility":"private"}`, title))
+		if w.Code != http.StatusCreated {
+			t.Fatalf("create %s: %d %s", title, w.Code, w.Body.String())
+		}
+		var cre map[string]string
+		if err := json.Unmarshal(w.Body.Bytes(), &cre); err != nil {
+			t.Fatal(err)
+		}
+		return cre["note_id"]
+	}
+	share := func(noteID, mode string) map[string]interface{} {
+		t.Helper()
+		w := do(http.MethodPost, "/notes/"+noteID+"/share", ownerTok,
+			fmt.Sprintf(`{"group_id":"%s","access_mode":"%s"}`, groupID, mode))
+		if w.Code != http.StatusCreated {
+			t.Fatalf("share %s (%s): %d %s", noteID, mode, w.Code, w.Body.String())
+		}
+		var resp map[string]interface{}
+		if err := json.Unmarshal(w.Body.Bytes(), &resp); err != nil {
+			t.Fatal(err)
+		}
+		return resp
+	}
+
+	linkNote := createNote("Link URL")
+	linkResp := share(linkNote, "link")
+	wantLink := "https://sigma.test/notes/" + linkNote
+	if linkResp["link_url"] != wantLink {
+		t.Fatalf("POST share link_url = %v; want %s", linkResp["link_url"], wantLink)
+	}
+	if linkResp["shared_note_id"] == "" || linkResp["shared_note_id"] == nil {
+		t.Fatalf("POST share sin shared_note_id: %v", linkResp)
+	}
+
+	restrictedNote := createNote("Restricted sin URL")
+	restrictedResp := share(restrictedNote, "restricted")
+	if _, present := restrictedResp["link_url"]; present {
+		t.Fatalf("Restricted no debe emitir link_url: %v", restrictedResp)
+	}
+
+	list := func() map[string]map[string]interface{} {
+		t.Helper()
+		w := do(http.MethodGet, "/groups/"+groupID+"/notes", memberTok, "")
+		if w.Code != http.StatusOK {
+			t.Fatalf("list: %d %s", w.Code, w.Body.String())
+		}
+		var resp struct {
+			Notes []map[string]interface{} `json:"notes"`
+		}
+		if err := json.Unmarshal(w.Body.Bytes(), &resp); err != nil {
+			t.Fatal(err)
+		}
+		byID := make(map[string]map[string]interface{}, len(resp.Notes))
+		for _, it := range resp.Notes {
+			byID[it["id"].(string)] = it
+		}
+		return byID
+	}
+
+	byID := list()
+	if got := byID[linkNote]["link_url"]; got != wantLink {
+		t.Fatalf("list Link link_url = %v; want %s", got, wantLink)
+	}
+	if _, present := byID[restrictedNote]["link_url"]; present {
+		t.Fatalf("list Restricted no debe emitir link_url: %v", byID[restrictedNote])
+	}
+
+	// Sin origen configurado se omite link_url (contrato legacy).
+	svc.SetPublicAppURL("")
+	byID = list()
+	if _, present := byID[linkNote]["link_url"]; present {
+		t.Fatalf("sin origen configurado no debe emitir link_url: %v", byID[linkNote])
+	}
+}
+
+// GET /groups/:id/notes expone access_mode, shared_note_id y
+// permission_sync_status de cada nota compartida para distinguir Link de
+// Restricted y permitir retirar shares propios tras recargar.
+func TestListGroupNotesEmitsShareMetadata(t *testing.T) {
+	r, _, _, social := setupRouter()
+	owner := uuid.NewString()
+	member := uuid.NewString()
+	groupID := uuid.NewString()
+	social.AddAdmin(owner, groupID)
+	social.AddMember(member, groupID)
+	ownerTok := genToken(owner, "student")
+	memberTok := genToken(member, "student")
+
+	do := func(method, path, tok, body string) *httptest.ResponseRecorder {
+		w := httptest.NewRecorder()
+		req := httptest.NewRequest(method, path, bytes.NewBufferString(body))
+		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set("Authorization", "Bearer "+tok)
+		r.ServeHTTP(w, req)
+		return w
+	}
+	createAndShare := func(title, mode string) (noteID, sharedID string) {
+		t.Helper()
+		w := do(http.MethodPost, "/notes", ownerTok, fmt.Sprintf(`{"title":"%s","visibility":"private"}`, title))
+		if w.Code != http.StatusCreated {
+			t.Fatalf("create %s: %d %s", title, w.Code, w.Body.String())
+		}
+		var cre map[string]string
+		_ = json.Unmarshal(w.Body.Bytes(), &cre)
+		w = do(http.MethodPost, "/notes/"+cre["note_id"]+"/share", ownerTok,
+			fmt.Sprintf(`{"group_id":"%s","access_mode":"%s"}`, groupID, mode))
+		if w.Code != http.StatusCreated {
+			t.Fatalf("share %s: %d %s", title, w.Code, w.Body.String())
+		}
+		var sh map[string]string
+		_ = json.Unmarshal(w.Body.Bytes(), &sh)
+		if sh["shared_note_id"] == "" {
+			t.Fatalf("share %s sin shared_note_id: %v", title, sh)
+		}
+		return cre["note_id"], sh["shared_note_id"]
+	}
+
+	linkNote, linkShareID := createAndShare("Link note", "link")
+	restrictedNote, restrictedShareID := createAndShare("Restricted note", "restricted")
+
+	w := do(http.MethodGet, "/groups/"+groupID+"/notes", memberTok, "")
+	if w.Code != http.StatusOK {
+		t.Fatalf("list: %d %s", w.Code, w.Body.String())
+	}
+	var resp struct {
+		Notes []map[string]interface{} `json:"notes"`
+	}
+	if err := json.Unmarshal(w.Body.Bytes(), &resp); err != nil {
+		t.Fatal(err)
+	}
+	if len(resp.Notes) != 2 {
+		t.Fatalf("esperaba 2 notas, got %v", resp.Notes)
+	}
+	byID := map[string]map[string]interface{}{}
+	for _, it := range resp.Notes {
+		byID[it["id"].(string)] = it
+	}
+	linkItem := byID[linkNote]
+	if linkItem == nil {
+		t.Fatalf("falta la nota link: %v", byID)
+	}
+	if linkItem["access_mode"] != "link" || linkItem["shared_note_id"] != linkShareID {
+		t.Fatalf("metadatos link inesperados: %v", linkItem)
+	}
+	if linkItem["permission_sync_status"] != "in_sync" {
+		t.Fatalf("permission_sync_status link inesperado: %v", linkItem)
+	}
+	restrItem := byID[restrictedNote]
+	if restrItem == nil {
+		t.Fatalf("falta la nota restricted: %v", byID)
+	}
+	if restrItem["access_mode"] != "restricted" || restrItem["shared_note_id"] != restrictedShareID {
+		t.Fatalf("metadatos restricted inesperados: %v", restrItem)
+	}
+	if restrItem["permission_sync_status"] != "in_sync" {
+		t.Fatalf("permission_sync_status restricted inesperado: %v", restrItem)
+	}
+
+	// Tras dejar de compartir, la nota sale del listado del grupo.
+	if w := do(http.MethodDelete, "/notes/shared/"+linkShareID, ownerTok, ""); w.Code != http.StatusNoContent {
+		t.Fatalf("unshare: %d %s", w.Code, w.Body.String())
+	}
+	w = do(http.MethodGet, "/groups/"+groupID+"/notes", memberTok, "")
+	if w.Code != http.StatusOK {
+		t.Fatalf("list tras unshare: %d %s", w.Code, w.Body.String())
+	}
+	resp.Notes = nil
+	_ = json.Unmarshal(w.Body.Bytes(), &resp)
+	if len(resp.Notes) != 1 || resp.Notes[0]["id"] != restrictedNote {
+		t.Fatalf("solo debe quedar la restricted: %v", resp.Notes)
+	}
+}
+
+type fakeGroupAuthorProfiles struct {
+	profiles map[string]model.AuthorPublicProfile
+	calls    int
+	gotIDs   [][]string
+}
+
+func (f *fakeGroupAuthorProfiles) LookupPublicProfiles(_ context.Context, ids []string) (map[string]model.AuthorPublicProfile, error) {
+	f.calls++
+	f.gotIDs = append(f.gotIDs, append([]string(nil), ids...))
+	out := map[string]model.AuthorPublicProfile{}
+	for _, id := range ids {
+		if p, ok := f.profiles[id]; ok {
+			out[id] = p
+		}
+	}
+	return out, nil
+}
+
+// GET /groups/:id/notes expone el perfil público del autor (sin user_id,
+// correo ni UUID), resuelto en un lote por página, y can_unshare según autor o
+// admin del grupo. Sin resolvedor, el listado sigue funcionando sin author_*.
+func TestListGroupNotesAuthorProfileAndCanUnshare(t *testing.T) {
+	r, svc, _, social := setupRouter()
+	authorA, authorB := uuid.NewString(), uuid.NewString()
+	groupAdmin, member := uuid.NewString(), uuid.NewString()
+	groupID := uuid.NewString()
+	social.AddSharer(authorA, groupID)
+	social.AddAdmin(authorB, groupID)
+	social.AddAdmin(groupAdmin, groupID)
+	social.AddMember(member, groupID)
+
+	validPhoto := "data:image/png;base64,AAAA"
+	fake := &fakeGroupAuthorProfiles{profiles: map[string]model.AuthorPublicProfile{
+		authorA: {
+			PublicID:    "a8kp92mqwx7r",
+			DisplayName: "Ana Pérez",
+			PhotoURL:    validPhoto,
+		},
+		authorB: {DisplayName: "Beto"},
+	}}
+	svc.SetAuthorPublicProfileResolver(fake)
+
+	do := func(method, path, tok, body string) *httptest.ResponseRecorder {
+		w := httptest.NewRecorder()
+		req := httptest.NewRequest(method, path, bytes.NewBufferString(body))
+		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set("Authorization", "Bearer "+tok)
+		r.ServeHTTP(w, req)
+		return w
+	}
+	createAndShare := func(authorTok, title string) (noteID, sharedID string) {
+		t.Helper()
+		w := do(http.MethodPost, "/notes", authorTok, fmt.Sprintf(`{"title":"%s","visibility":"private"}`, title))
+		if w.Code != http.StatusCreated {
+			t.Fatalf("create %s: %d %s", title, w.Code, w.Body.String())
+		}
+		var cre map[string]string
+		_ = json.Unmarshal(w.Body.Bytes(), &cre)
+		w = do(http.MethodPost, "/notes/"+cre["note_id"]+"/share", authorTok,
+			fmt.Sprintf(`{"group_id":"%s","access_mode":"link"}`, groupID))
+		if w.Code != http.StatusCreated {
+			t.Fatalf("share %s: %d %s", title, w.Code, w.Body.String())
+		}
+		var sh map[string]string
+		_ = json.Unmarshal(w.Body.Bytes(), &sh)
+		if sh["shared_note_id"] == "" {
+			t.Fatalf("share %s sin shared_note_id: %v", title, sh)
+		}
+		return cre["note_id"], sh["shared_note_id"]
+	}
+	noteA, shareA := createAndShare(genToken(authorA, "student"), "Nota de Ana")
+	noteB, shareB := createAndShare(genToken(authorB, "student"), "Nota de Beto")
+
+	list := func(tok string) (map[string]map[string]interface{}, string) {
+		t.Helper()
+		fake.calls = 0
+		fake.gotIDs = nil
+		w := do(http.MethodGet, "/groups/"+groupID+"/notes", tok, "")
+		if w.Code != http.StatusOK {
+			t.Fatalf("list: %d %s", w.Code, w.Body.String())
+		}
+		if fake.calls != 1 {
+			t.Fatalf("debe resolver perfiles en un lote por página, llamadas=%d", fake.calls)
+		}
+		if len(fake.gotIDs) != 1 || len(fake.gotIDs[0]) != 2 {
+			t.Fatalf("ids de autores consultados: %+v", fake.gotIDs)
+		}
+		var resp struct {
+			Notes []map[string]interface{} `json:"notes"`
+		}
+		if err := json.Unmarshal(w.Body.Bytes(), &resp); err != nil {
+			t.Fatal(err)
+		}
+		byID := map[string]map[string]interface{}{}
+		for _, it := range resp.Notes {
+			byID[it["id"].(string)] = it
+		}
+		return byID, w.Body.String()
+	}
+
+	memberTok := genToken(member, "student")
+	byID, body := list(memberTok)
+	if len(byID) != 2 {
+		t.Fatalf("esperaba 2 notas, got %+v", byID)
+	}
+	for _, leaked := range []string{"user_id", "email", "author_email", "author_user_id"} {
+		if strings.Contains(body, `"`+leaked+`"`) {
+			t.Fatalf("respuesta filtró campo %q: %s", leaked, body)
+		}
+	}
+	if strings.Contains(body, authorA) || strings.Contains(body, authorB) {
+		t.Fatalf("respuesta no debe exponer UUID de autor: %s", body)
+	}
+	itemA := byID[noteA]
+	if itemA == nil {
+		t.Fatalf("falta nota de Ana: %+v", byID)
+	}
+	if itemA["author_public_id"] != "a8kp92mqwx7r" || itemA["author_display_name"] != "Ana Pérez" || itemA["author_photo_url"] != validPhoto {
+		t.Fatalf("perfil público de Ana inesperado: %+v", itemA)
+	}
+	if itemA["can_unshare"] != false {
+		t.Fatalf("miembro común no debe poder retirar share ajeno: %+v", itemA)
+	}
+	if itemA["access_mode"] != "link" || itemA["shared_note_id"] != shareA || itemA["permission_sync_status"] != "in_sync" {
+		t.Fatalf("metadatos de share inesperados: %+v", itemA)
+	}
+	itemB := byID[noteB]
+	if itemB == nil {
+		t.Fatalf("falta nota de Beto: %+v", byID)
+	}
+	if itemB["author_display_name"] != "Beto" {
+		t.Fatalf("nombre de Beto inesperado: %+v", itemB)
+	}
+	if _, present := itemB["author_public_id"]; present {
+		t.Fatalf("sin public_id no debe emitirse author_public_id: %+v", itemB)
+	}
+	if _, present := itemB["author_photo_url"]; present {
+		t.Fatalf("sin foto no debe emitirse author_photo_url: %+v", itemB)
+	}
+	if itemB["can_unshare"] != false || itemB["shared_note_id"] != shareB {
+		t.Fatalf("item B inesperado: %+v", itemB)
+	}
+
+	// Autor no admin: solo puede retirar su propia nota.
+	byAuthor, _ := list(genToken(authorA, "student"))
+	if byAuthor[noteA]["can_unshare"] != true || byAuthor[noteB]["can_unshare"] != false {
+		t.Fatalf("autor no admin debe poder retirar solo la propia: A=%+v B=%+v", byAuthor[noteA], byAuthor[noteB])
+	}
+	// Admin del grupo que no es autor: puede retirar cualquier share del grupo.
+	byAdmin, _ := list(genToken(groupAdmin, "student"))
+	if byAdmin[noteA]["can_unshare"] != true || byAdmin[noteB]["can_unshare"] != true {
+		t.Fatalf("admin del grupo debe poder retirar shares: A=%+v B=%+v", byAdmin[noteA], byAdmin[noteB])
+	}
+
+	// Sin resolvedor (legacy/nil): el listado responde y omite author_*.
+	svc.SetAuthorPublicProfileResolver(nil)
+	fake.calls = 0
+	w := do(http.MethodGet, "/groups/"+groupID+"/notes", memberTok, "")
+	if w.Code != http.StatusOK {
+		t.Fatalf("list sin resolvedor: %d %s", w.Code, w.Body.String())
+	}
+	if fake.calls != 0 {
+		t.Fatalf("nil resolver no debe invocar Identity: %d", fake.calls)
+	}
+	var legacyResp struct {
+		Notes []map[string]interface{} `json:"notes"`
+	}
+	if err := json.Unmarshal(w.Body.Bytes(), &legacyResp); err != nil {
+		t.Fatal(err)
+	}
+	if len(legacyResp.Notes) != 2 {
+		t.Fatalf("listado legacy inesperado: %+v", legacyResp.Notes)
+	}
+	for _, it := range legacyResp.Notes {
+		for _, key := range []string{"author_public_id", "author_display_name", "author_photo_url"} {
+			if _, present := it[key]; present {
+				t.Fatalf("sin resolvedor no debe emitir %s: %+v", key, it)
+			}
+		}
 	}
 }
 
