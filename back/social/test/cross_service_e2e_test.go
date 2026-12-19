@@ -386,7 +386,8 @@ func TestCrossServiceAccountDeletionCompletesNormallyAndCanRepeat(t *testing.T) 
 	s := startStack(t)
 	target := s.register(t, "Cuenta a eliminar")
 	survivor := s.register(t, "Miembro que conserva acceso")
-	for _, user := range []testUser{target, survivor} {
+	remainingMember := s.register(t, "Miembro vigente")
+	for _, user := range []testUser{target, survivor, remainingMember} {
 		if _, err := s.pool.Exec(context.Background(), `
 			INSERT INTO identity.oauth_connections(user_id,provider,access_token,refresh_token,external_account_email)
 			VALUES($1::uuid,'google_drive','synthetic-access','synthetic-refresh',$2)
@@ -396,6 +397,7 @@ func TestCrossServiceAccountDeletionCompletesNormallyAndCanRepeat(t *testing.T) 
 	}
 	groupID, invite := s.group(t, target)
 	s.join(t, survivor, groupID, invite, http.StatusCreated)
+	s.join(t, remainingMember, groupID, invite, http.StatusCreated)
 	foreignNote := s.note(t, survivor)
 	s.setRole(t, target, groupID, survivor, "admin") // compartir exige admin
 	s.share(t, survivor, foreignNote, groupID, http.StatusCreated)
@@ -410,7 +412,10 @@ func TestCrossServiceAccountDeletionCompletesNormallyAndCanRepeat(t *testing.T) 
 	}
 	assertPostDeletionState := func() {
 		t.Helper()
-		var oauthCount, identityCount, groupCount, shareCount, targetPermissionCount, survivorPermissionCount int
+		var oauthCount, identityCount, survivorAccountCount, remainingAccountCount int
+		var groupCount, targetMembershipCount, survivorMembershipCount, remainingMembershipCount int
+		var shareCount, noteOwnerCount int
+		var targetPermissionCount, ownerPermissionCount, remainingPermissionCount, remainingInSyncPermissionCount int
 		queries := []struct {
 			query string
 			args  []any
@@ -418,18 +423,41 @@ func TestCrossServiceAccountDeletionCompletesNormallyAndCanRepeat(t *testing.T) 
 		}{
 			{`SELECT count(*) FROM identity.oauth_connections WHERE user_id=$1::uuid`, []any{target.id}, &oauthCount},
 			{`SELECT count(*) FROM identity.users WHERE id=$1::uuid`, []any{target.id}, &identityCount},
+			{`SELECT count(*) FROM identity.users WHERE id=$1::uuid`, []any{survivor.id}, &survivorAccountCount},
+			{`SELECT count(*) FROM identity.users WHERE id=$1::uuid`, []any{remainingMember.id}, &remainingAccountCount},
 			{`SELECT count(*) FROM social.groups WHERE id=$1::uuid`, []any{groupID}, &groupCount},
+			{`SELECT count(*) FROM social.group_memberships WHERE group_id=$1::uuid AND user_id=$2::uuid`, []any{groupID, target.id}, &targetMembershipCount},
+			{`SELECT count(*) FROM social.group_memberships WHERE group_id=$1::uuid AND user_id=$2::uuid`, []any{groupID, survivor.id}, &survivorMembershipCount},
+			{`SELECT count(*) FROM social.group_memberships WHERE group_id=$1::uuid AND user_id=$2::uuid`, []any{groupID, remainingMember.id}, &remainingMembershipCount},
 			{`SELECT count(*) FROM notes.shared_notes WHERE note_id=$1::uuid AND group_id=$2::uuid`, []any{foreignNote, groupID}, &shareCount},
+			{`SELECT count(*) FROM notes.notes WHERE id=$1::uuid AND user_id=$2::uuid`, []any{foreignNote, survivor.id}, &noteOwnerCount},
 			{`SELECT count(*) FROM notes.drive_managed_permissions WHERE note_id=$1::uuid AND principal_type='email' AND lower(principal_key)=lower($2)`, []any{foreignNote, target.email}, &targetPermissionCount},
-			{`SELECT count(*) FROM notes.drive_managed_permissions WHERE note_id=$1::uuid AND principal_type='email' AND lower(principal_key)=lower($2) AND sync_status='in_sync'`, []any{foreignNote, survivor.email}, &survivorPermissionCount},
+			// El autor es owner del archivo en Drive: su correo se excluye del ACL administrado.
+			{`SELECT count(*) FROM notes.drive_managed_permissions WHERE note_id=$1::uuid AND principal_type='email' AND lower(principal_key)=lower($2)`, []any{foreignNote, survivor.email}, &ownerPermissionCount},
+			{`SELECT count(*) FROM notes.drive_managed_permissions WHERE note_id=$1::uuid AND principal_type='email' AND lower(principal_key)=lower($2) AND role='reader'`, []any{foreignNote, remainingMember.email}, &remainingPermissionCount},
+			{`SELECT count(*) FROM notes.drive_managed_permissions WHERE note_id=$1::uuid AND principal_type='email' AND lower(principal_key)=lower($2) AND role='reader' AND sync_status='in_sync'`, []any{foreignNote, remainingMember.email}, &remainingInSyncPermissionCount},
 		}
 		for _, q := range queries {
 			if err := s.pool.QueryRow(context.Background(), q.query, q.args...).Scan(q.to); err != nil {
 				t.Fatal(err)
 			}
 		}
-		if oauthCount != 0 || identityCount != 0 || groupCount != 1 || shareCount != 1 || targetPermissionCount != 0 || survivorPermissionCount != 1 {
-			t.Fatalf("post-deletion state oauth=%d identity=%d group=%d share=%d target_permission=%d survivor_permission=%d", oauthCount, identityCount, groupCount, shareCount, targetPermissionCount, survivorPermissionCount)
+		if oauthCount != 0 || identityCount != 0 || survivorAccountCount != 1 || remainingAccountCount != 1 ||
+			groupCount != 1 || targetMembershipCount != 0 || survivorMembershipCount != 1 || remainingMembershipCount != 1 ||
+			shareCount != 1 || noteOwnerCount != 1 || targetPermissionCount != 0 || ownerPermissionCount != 0 ||
+			remainingPermissionCount != 1 || remainingInSyncPermissionCount != 1 {
+			t.Fatalf("post-deletion state oauth=%d identity=%d survivor_identity=%d remaining_identity=%d group=%d target_membership=%d survivor_membership=%d remaining_membership=%d share=%d note_owner=%d target_permission=%d owner_permission=%d remaining_permission=%d remaining_in_sync=%d",
+				oauthCount, identityCount, survivorAccountCount, remainingAccountCount,
+				groupCount, targetMembershipCount, survivorMembershipCount, remainingMembershipCount,
+				shareCount, noteOwnerCount, targetPermissionCount, ownerPermissionCount, remainingPermissionCount, remainingInSyncPermissionCount)
+		}
+		// Solo el miembro vigente no propietario conserva una fila administrada; repetir no duplica registros.
+		var totalPermissionCount int
+		if err := s.pool.QueryRow(context.Background(), `SELECT count(*) FROM notes.drive_managed_permissions WHERE note_id=$1::uuid`, foreignNote).Scan(&totalPermissionCount); err != nil {
+			t.Fatal(err)
+		}
+		if totalPermissionCount != 1 {
+			t.Fatalf("post-deletion managed permissions for note=%d, want 1", totalPermissionCount)
 		}
 	}
 	assertPostDeletionState()
