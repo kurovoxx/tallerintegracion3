@@ -147,7 +147,10 @@ type GroupService struct {
 	notesBaseURL string
 	// unsharer es el transporte de limpieza de apuntes (gRPC por defecto, con
 	// fallback HTTP interno). Inyectable para tests.
-	unsharer          NotesUnsharer
+	unsharer NotesUnsharer
+	// reconciler notifica cambios de membresía a Notes (best-effort gRPC).
+	// Inyectable/desactivable para tests.
+	reconciler        NotesGroupReconciler
 	users             UserDirectory
 	accountTargetGate AccountTargetGate
 	// chat es opcional: quita del canal Stream a quien deja el grupo.
@@ -201,11 +204,13 @@ func NewGroupService(groups GroupStore, notifier GroupCreatedNotifier) *GroupSer
 	if notesURL == "" {
 		notesURL = defaultNotesBaseURL
 	}
+	notesClient := newNotesGRPCUnsharer(os.Getenv("NOTES_GRPC_URL"), os.Getenv("INTERNAL_API_KEY"))
 	return &GroupService{
 		groups:       groups,
 		notifier:     notifier,
 		notesBaseURL: notesURL,
-		unsharer:     newNotesGRPCUnsharer(os.Getenv("NOTES_GRPC_URL"), os.Getenv("INTERNAL_API_KEY")),
+		unsharer:     notesClient,
+		reconciler:   notesClient,
 	}
 }
 
@@ -218,6 +223,30 @@ func (s *GroupService) SetNotesBaseURL(url string) {
 // gRPC y fuerza el fallback HTTP.
 func (s *GroupService) SetNotesUnsharer(u NotesUnsharer) {
 	s.unsharer = u
+}
+
+// SetNotesReconciler sustituye/desactiva la notificación de cambios de
+// membresía a Notes (tests).
+func (s *GroupService) SetNotesReconciler(r NotesGroupReconciler) {
+	s.reconciler = r
+}
+
+// reconcileGroupPermissions avisa a Notes del cambio de membresía para que
+// reconverja el ACL de Drive de las notas compartidas con el grupo. Best-effort
+// en background: un fallo solo se registra y la convergencia periódica de
+// Notes cubre la recuperación.
+func (s *GroupService) reconcileGroupPermissions(groupID string) {
+	reconciler := s.reconciler
+	if reconciler == nil {
+		return
+	}
+	GoBestEffort("notes-reconcile-group", func(ctx context.Context) {
+		callCtx, cancel := context.WithTimeout(ctx, notesReconcileTimeout)
+		defer cancel()
+		if err := reconciler.ReconcileGroupPermissions(callCtx, groupID); err != nil {
+			log.Printf("social: reconciliación de permisos Notes grupo %s falló: %v", groupID, err)
+		}
+	})
 }
 
 // SetUserDirectory inyecta el directorio Identity (usado por tests y main).
@@ -406,7 +435,11 @@ func (s *GroupService) JoinGroup(ctx context.Context, groupID string, inviteToke
 	if !utils.ValidateUUID(inviteToken) {
 		return ErrInvalidInviteToken
 	}
-	return mapStoreErr(s.groups.JoinWithInviteToken(ctx, groupID, inviteToken, userID))
+	if err := mapStoreErr(s.groups.JoinWithInviteToken(ctx, groupID, inviteToken, userID)); err != nil {
+		return err
+	}
+	s.reconcileGroupPermissions(groupID)
+	return nil
 }
 
 // JoinByInviteCode une al usuario a un grupo usando solo el código de
@@ -440,6 +473,7 @@ func (s *GroupService) JoinByInviteCode(ctx context.Context, code string, userID
 	if err := s.groups.JoinWithInviteToken(ctx, group.ID, token, userID); err != nil {
 		return nil, mapStoreErr(err)
 	}
+	s.reconcileGroupPermissions(group.ID)
 	return &model.JoinResult{GroupID: group.ID, Name: group.Name, AlreadyMember: wasMember}, nil
 }
 
@@ -635,6 +669,7 @@ func (s *GroupService) KickMember(ctx context.Context, groupID, adminID, targetU
 		return err
 	}
 	s.removeFromChat(targetUserID, groupID)
+	s.reconcileGroupPermissions(groupID)
 	if cleanupSharedNotes {
 		go s.unshareNotes(targetUserID, groupID, token)
 	}
@@ -653,6 +688,7 @@ func (s *GroupService) BanMember(ctx context.Context, groupID, adminID, targetUs
 		return err
 	}
 	s.removeFromChat(targetUserID, groupID)
+	s.reconcileGroupPermissions(groupID)
 	if cleanupSharedNotes {
 		go s.unshareNotes(targetUserID, groupID, token)
 	}
@@ -814,6 +850,7 @@ func (s *GroupService) LeaveGroup(ctx context.Context, groupID string, userID st
 		return mapStoreErr(err)
 	}
 	s.removeFromChat(userID, groupID)
+	s.reconcileGroupPermissions(groupID)
 	if cleanupSharedNotes {
 		go s.unshareNotes(userID, groupID, token)
 	}
@@ -888,6 +925,7 @@ func (s *GroupService) HandleAccountDeletion(ctx context.Context, userID string,
 			log.Printf("social: grupo %s eliminado: %s era el último miembro", r.GroupID, userID)
 		}
 		s.removeFromChat(userID, r.GroupID)
+		s.reconcileGroupPermissions(r.GroupID)
 		if strings.TrimSpace(token) != "" {
 			go s.unshareNotes(userID, r.GroupID, token)
 		}
