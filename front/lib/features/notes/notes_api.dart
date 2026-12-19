@@ -16,6 +16,7 @@ class RemoteNote {
     required this.visibility,
     required this.updatedAt,
     this.subjectId,
+    this.tags = const <String>[],
   });
 
   final String id;
@@ -24,6 +25,7 @@ class RemoteNote {
   final String visibility;
   final DateTime updatedAt;
   final String? subjectId;
+  final List<String> tags;
 
   factory RemoteNote.fromJson(Map<String, dynamic> j) {
     DateTime when;
@@ -41,6 +43,9 @@ class RemoteNote {
       visibility: (j['visibility'] as String?) ?? 'private',
       updatedAt: when,
       subjectId: subject,
+      tags: (j['tags'] as List? ?? const []).whereType<String>().toList(
+        growable: false,
+      ),
     );
   }
 }
@@ -158,6 +163,7 @@ class NoteDetail {
     this.isOwn = false,
     this.updatedAt,
     this.attachments = const <Map<String, dynamic>>[],
+    this.tags = const <String>[],
   });
 
   final String id;
@@ -177,6 +183,7 @@ class NoteDetail {
   /// `attachments`). El visor los necesita para resolver `attachment:<uuid>` y
   /// mostrar las imágenes sin exponer URLs internas de Drive.
   final List<Map<String, dynamic>> attachments;
+  final List<String> tags;
 
   bool get isPublic => visibility == 'public';
 
@@ -199,6 +206,9 @@ class NoteDetail {
             .map((e) => Map<String, dynamic>.from(e))
             .toList(growable: false) ??
         const <Map<String, dynamic>>[],
+    tags: (j['tags'] as List? ?? const []).whereType<String>().toList(
+      growable: false,
+    ),
   );
 
   NoteDetail copyWith({
@@ -220,6 +230,7 @@ class NoteDetail {
     isOwn: isOwn,
     updatedAt: updatedAt,
     attachments: attachments,
+    tags: tags,
   );
 }
 
@@ -303,6 +314,7 @@ class PublicNoteSummary {
     this.createdAt,
     this.updatedAt,
     this.authorPublicId,
+    this.tags = const <String>[],
   });
 
   final String id;
@@ -311,6 +323,7 @@ class PublicNoteSummary {
   /// identificador interno del autor.
   final String? authorPublicId;
   final String title;
+  final List<String> tags;
   final String? subjectId;
 
   /// Orden del backend: likes desc y, en empate, más reciente primero.
@@ -324,6 +337,9 @@ class PublicNoteSummary {
       id: id,
       authorPublicId: authorPublicIdFromJson(j),
       title: (j['title'] as String?) ?? 'Sin título',
+      tags: (j['tags'] as List? ?? const []).whereType<String>().toList(
+        growable: false,
+      ),
       subjectId: j['subject_id'] as String?,
       createdAt: DateTime.tryParse(j['created_at']?.toString() ?? ''),
       updatedAt: DateTime.tryParse(j['updated_at']?.toString() ?? ''),
@@ -640,6 +656,7 @@ class NotesApi {
     required String title,
     required String content,
     required String visibility,
+    List<String> tags = const <String>[],
   }) async {
     final res = await AuthedHttp.run(
       () => _client
@@ -650,6 +667,7 @@ class NotesApi {
               'title': title.trim(),
               'content': content.trim(),
               'visibility': visibility.trim(),
+              'tags': tags,
             }),
           )
           .timeout(const Duration(seconds: 10)),
@@ -933,6 +951,7 @@ class NotesApi {
   /// GET /notes/public — apuntes públicos de otros usuarios.
   Future<NotesPage<PublicNoteSummary>> listPublic({
     String query = '',
+    String? tag,
     String? subjectId,
     String? cursor,
     int limit = 20,
@@ -942,6 +961,8 @@ class NotesApi {
       '/notes/public',
       query: <String, String>{
         if (query.trim().isNotEmpty) 'q': query.trim(),
+        if ((tag ?? '').trim().isNotEmpty)
+          'tag': tag!.trim().replaceFirst(RegExp(r'^#'), ''),
         if ((subjectId ?? '').isNotEmpty) 'subject_id': subjectId!,
         if ((cursor ?? '').isNotEmpty) 'cursor': cursor!,
         'limit': '$limit',

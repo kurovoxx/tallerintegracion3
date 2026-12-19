@@ -209,7 +209,7 @@ func TestListPublic_InteraccionesEnLoteSinN1(t *testing.T) {
 	for i := 1; i <= 5; i++ {
 		seedPublicListNote(t, noteStore, publicNoteID(i), owner, "N", "public", time.Now().UTC().Add(time.Duration(i)*time.Second))
 	}
-	if _, _, err := svc.ListPublic(context.Background(), uuid.NewString(), "", "", "", 20); err != nil {
+	if _, _, err := svc.ListPublic(context.Background(), uuid.NewString(), "", "", "", "", 20); err != nil {
 		t.Fatal(err)
 	}
 	if saved.countByNoteCalls != 0 || saved.existsCalls != 0 || likes.existsCalls != 0 {

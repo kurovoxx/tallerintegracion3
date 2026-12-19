@@ -477,6 +477,15 @@ CREATE TABLE notes.notes (
     updated_at timestamptz NOT NULL DEFAULT now()
 );
 
+CREATE TABLE notes.note_tags (
+    note_id uuid NOT NULL REFERENCES notes.notes(id) ON DELETE CASCADE,
+    tag varchar(32) NOT NULL CHECK (tag ~ '^[[:alnum:]_]+$'),
+    PRIMARY KEY (note_id, tag)
+);
+
+CREATE INDEX idx_note_tags_tag_note
+    ON notes.note_tags (tag, note_id);
+
 CREATE INDEX idx_notes_user_id ON notes.notes(user_id);
 CREATE INDEX idx_notes_subject_id ON notes.notes(subject_id);
 CREATE INDEX idx_notes_visibility ON notes.notes(visibility);

@@ -337,7 +337,7 @@ func TestListPublicExcludesOwnAndPrivateAndCanBeSaved(t *testing.T) {
 	if _, err := svc.Create(ctx, me, "Mi álgebra", nil, "public", stringPtr("x"), ""); err != nil {
 		t.Fatal(err)
 	}
-	items, _, err := svc.ListPublic(ctx, me, "álgebra", "", "", 0)
+	items, _, err := svc.ListPublic(ctx, me, "álgebra", "", "", "", 0)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -351,7 +351,7 @@ func TestListPublicExcludesOwnAndPrivateAndCanBeSaved(t *testing.T) {
 	if err := svc.Like(ctx, me, pub.ID); err != nil {
 		t.Fatal(err)
 	}
-	items, _, _ = svc.ListPublic(ctx, me, "", "", "", 0)
+	items, _, _ = svc.ListPublic(ctx, me, "", "", "", "", 0)
 	if len(items) != 1 || !items[0].IsSaved || !items[0].IsLiked || items[0].LikesCount != 1 || items[0].SavesCount != 1 {
 		t.Fatalf("estado tras guardar/likear: %+v", items)
 	}
@@ -385,7 +385,7 @@ func TestListPublicOrdenaPorMeGusta(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	items, _, err := svc.ListPublic(ctx, reader, "", "", "", 0)
+	items, _, err := svc.ListPublic(ctx, reader, "", "", "", "", 0)
 	if err != nil {
 		t.Fatal(err)
 	}

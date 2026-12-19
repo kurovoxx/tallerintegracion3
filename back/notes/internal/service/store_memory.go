@@ -47,11 +47,12 @@ func (m *MemoryNoteStore) recordTombstoneLocked(n *model.Note) {
 // con archivo en Drive, ordenados por «me gusta» (más arriba), desempate por
 // fecha de creación descendente, búsqueda literal en el título (sin
 // distinguir mayúsculas) y filtro opcional por materia.
-func (m *MemoryNoteStore) ListPublic(ctx context.Context, excludeUserID, query, subjectID, cursor string, limit int) ([]*model.Note, string, error) {
+func (m *MemoryNoteStore) ListPublic(ctx context.Context, excludeUserID, query, subjectID, tag, cursor string, limit int) ([]*model.Note, string, error) {
 	if limit <= 0 || limit > 100 {
 		limit = 20
 	}
 	q := strings.ToLower(strings.TrimSpace(query))
+	tag = strings.TrimPrefix(strings.ToLower(strings.TrimSpace(tag)), "#")
 	m.mu.RLock()
 	out := make([]*model.Note, 0)
 	for _, n := range m.notes {
@@ -64,9 +65,13 @@ func (m *MemoryNoteStore) ListPublic(ctx context.Context, excludeUserID, query, 
 		if subjectID != "" && (n.SubjectID == nil || *n.SubjectID != subjectID) {
 			continue
 		}
+		if tag != "" && !containsNoteTag(n.Tags, tag) {
+			continue
+		}
 		cop := *n
 		out = append(out, &cop)
 	}
+
 	m.mu.RUnlock()
 	sort.SliceStable(out, func(i, j int) bool {
 		if out[i].LikesCount != out[j].LikesCount {
@@ -93,6 +98,26 @@ func (m *MemoryNoteStore) ListPublic(ctx context.Context, excludeUserID, query, 
 		next = out[limit-1].ID
 	}
 	return out, next, nil
+}
+
+func (m *MemoryNoteStore) SetTags(ctx context.Context, noteID, userID string, tags []string) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	note, ok := m.notes[noteID]
+	if !ok || note.UserID != userID {
+		return fmt.Errorf("set tags: note not found")
+	}
+	note.Tags = append([]string(nil), tags...)
+	return nil
+}
+
+func containsNoteTag(tags []string, wanted string) bool {
+	for _, tag := range tags {
+		if tag == wanted {
+			return true
+		}
+	}
+	return false
 }
 
 // GetTombstone devuelve la lápida de un apunte borrado (nil si no hay).

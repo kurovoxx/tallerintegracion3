@@ -49,6 +49,37 @@ var (
 	ErrSourceAccessDenied = &ServiceError{Code: utils.ErrNoteUnavailable, Message: "No se pudo acceder al archivo origen en Drive"}
 )
 
+var noteTagPattern = regexp.MustCompile(`^[\p{L}\p{N}_]{1,32}$`)
+
+const maxNoteTags = 10
+
+type NoteTagStore interface {
+	SetTags(ctx context.Context, noteID, userID string, tags []string) error
+}
+
+func normalizeNoteTags(tags []string) ([]string, error) {
+	normalized := make([]string, 0, len(tags))
+	seen := make(map[string]struct{}, len(tags))
+	for _, raw := range tags {
+		tag := strings.TrimPrefix(strings.ToLower(strings.TrimSpace(raw)), "#")
+		if tag == "" {
+			continue
+		}
+		if !noteTagPattern.MatchString(tag) {
+			return nil, newServiceErrorMsg(utils.ErrBadRequest, "etiqueta inválida")
+		}
+		if _, ok := seen[tag]; ok {
+			continue
+		}
+		if len(normalized) == maxNoteTags {
+			return nil, newServiceErrorMsg(utils.ErrBadRequest, "máximo 10 etiquetas por apunte")
+		}
+		seen[tag] = struct{}{}
+		normalized = append(normalized, tag)
+	}
+	return normalized, nil
+}
+
 // Regex de sanitización: el match es case-insensitive y tolera atributos/espacios
 // dentro de las etiquetas y alrededor de los eventos, de modo que variantes como
 // <SCRIPT src="x">, <iframe>, OnLoad = o "JaVaScRiPt:" no evadan el filtro.
@@ -802,6 +833,14 @@ func validateSubjectID(s *string) error {
 // reutiliza la fila/búsqueda remota existente y continúa la reconciliación en
 // lugar de crear una nota duplicada.
 func (s *NoteService) Create(ctx context.Context, userID string, title string, subjectID *string, visibility string, content *string, idempotencyKey string) (note *model.Note, err error) {
+	return s.CreateWithTags(ctx, userID, title, subjectID, visibility, content, nil, idempotencyKey)
+}
+
+func (s *NoteService) CreateWithTags(ctx context.Context, userID string, title string, subjectID *string, visibility string, content *string, tags []string, idempotencyKey string) (note *model.Note, err error) {
+	tags, err = normalizeNoteTags(tags)
+	if err != nil {
+		return nil, err
+	}
 	// Validación estricta temprana: título (1-255 tras TrimSpace) y subject_id
 	// (UUID válido tras TrimSpace) se rechazan ANTES de tocar DB, Drive o la
 	// idempotencia durable.
@@ -862,7 +901,7 @@ func (s *NoteService) Create(ctx context.Context, userID string, title string, s
 	pgInserted := false
 	opKey := idemKey("create", idempotencyKey)
 	if opKey != "" {
-		requestHash := idempotencyRequestHash("create", userID, title, derefOrEmpty(subjectID), visibility, mdContent)
+		requestHash := idempotencyRequestHash("create", userID, title, derefOrEmpty(subjectID), visibility, mdContent, strings.Join(tags, "\x00"))
 		rec, replay, claimed, idemErr := s.beginIdempotentOperation(ctx, userID, "create", opKey, requestHash, true, &noteID)
 		if idemErr != nil {
 			return nil, idemErr
@@ -915,6 +954,16 @@ func (s *NoteService) Create(ctx context.Context, userID string, title string, s
 			s.completeIdempotentOperation(ctx, userID, "create", opKey, note.ID)
 		}
 		return note, nil
+	}
+	if len(tags) > 0 {
+		tagStore, ok := s.notes.(NoteTagStore)
+		if !ok {
+			return nil, ErrInternalDatabase
+		}
+		if err := tagStore.SetTags(ctx, note.ID, userID, tags); err != nil {
+			return nil, ErrInternalDatabase
+		}
+		note.Tags = append([]string(nil), tags...)
 	}
 
 	// 2. Crear archivo en Drive del autor con contexto acotado (15s) y hasta 3

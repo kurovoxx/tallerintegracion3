@@ -18,7 +18,7 @@ type NoteTombstoneReader interface {
 // PublicNoteLister es implementado por los NoteStore que pueden listar
 // apuntes públicos de otros usuarios (GET /notes/public).
 type PublicNoteLister interface {
-	ListPublic(ctx context.Context, excludeUserID, query, subjectID, cursor string, limit int) ([]*model.Note, string, error)
+	ListPublic(ctx context.Context, excludeUserID, query, subjectID, tag, cursor string, limit int) ([]*model.Note, string, error)
 }
 
 // SavedBatchStore permite resolver saves_count, is_saved e is_liked de una
@@ -391,7 +391,7 @@ func (s *NoteService) ListSaved(ctx context.Context, userID string, filter Saved
 // ListPublic implementa GET /notes/public: apuntes públicos de OTROS usuarios
 // (los propios ya están en "Mis apuntes") con contadores y estado del
 // solicitante, para poder darles like o guardarlos desde la tarjeta.
-func (s *NoteService) ListPublic(ctx context.Context, requesterID, query, subjectID, cursor string, limit int) ([]*model.PublicNoteView, string, error) {
+func (s *NoteService) ListPublic(ctx context.Context, requesterID, query, subjectID, tag, cursor string, limit int) ([]*model.PublicNoteView, string, error) {
 	if limit <= 0 {
 		limit = savedListDefaultLimit
 	}
@@ -407,11 +407,19 @@ func (s *NoteService) ListPublic(ctx context.Context, requesterID, query, subjec
 	if len(query) > 300 {
 		return nil, "", newServiceErrorMsg(utils.ErrBadRequest, "q demasiado largo")
 	}
+	normalizedTags, tagErr := normalizeNoteTags([]string{tag})
+	if tagErr != nil {
+		return nil, "", tagErr
+	}
+	tag = ""
+	if len(normalizedTags) > 0 {
+		tag = normalizedTags[0]
+	}
 	lister, ok := s.notes.(PublicNoteLister)
 	if !ok {
 		return []*model.PublicNoteView{}, "", nil
 	}
-	notes, next, err := lister.ListPublic(ctx, requesterID, query, subjectID, cursor, limit)
+	notes, next, err := lister.ListPublic(ctx, requesterID, query, subjectID, tag, cursor, limit)
 	if err != nil {
 		return nil, "", ErrInternalDatabase
 	}
@@ -435,6 +443,7 @@ func (s *NoteService) ListPublic(ctx context.Context, requesterID, query, subjec
 		out = append(out, &model.PublicNoteView{
 			ID: n.ID, UserID: n.UserID, AuthorPublicID: codes[n.UserID],
 			Title: n.Title, SubjectID: n.SubjectID,
+			Tags:       n.Tags,
 			Visibility: n.Visibility, LikesCount: st.LikesCount,
 			SavesCount: st.SavesCount, IsLiked: st.IsLiked, IsSaved: st.IsSaved,
 			CreatedAt: n.CreatedAt, UpdatedAt: n.UpdatedAt,

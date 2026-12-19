@@ -85,6 +85,7 @@ void main() {
         remote[realId] = {
           'id': realId,
           'title': b['title'],
+          'tags': b['tags'],
           'user_id': 'owner',
           'version': getVersion(),
           'content': b['content'],
@@ -253,6 +254,32 @@ void main() {
       ),
       everyElement('GET /notes/$realId'),
     );
+    await t.pumpWidget(const SizedBox());
+  });
+
+  testWidgets('crear con etiquetas las sincroniza al backend', (t) async {
+    final db = AppDatabase.forTesting(NativeDatabase.memory());
+    final remote = <String, Map<String, dynamic>>{};
+    await setup(
+      t,
+      db: db,
+      mock: buildMock(
+        calls: [],
+        remote: remote,
+        getVersion: () => 1,
+        bumpVersion: () {},
+      ),
+    );
+    await openCreate(t);
+    await t.enterText(find.byKey(const Key('create-note-tag-input')), '#Ola');
+    await t.tap(find.byKey(const Key('create-note-add-tag')));
+    await t.pumpAndSettle();
+    await submitCreate(t, 'Apunte etiquetado', 'Contenido');
+    await waitFor(t, () => remote.containsKey(realId));
+
+    expect(remote[realId]!['tags'], ['ola']);
+    final local = await db.select(db.localNotes).getSingle();
+    expect(local.tagsJson, '["ola"]');
     await t.pumpWidget(const SizedBox());
   });
 
