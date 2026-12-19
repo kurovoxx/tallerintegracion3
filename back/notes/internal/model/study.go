@@ -1,0 +1,77 @@
+package model
+
+import "time"
+
+// StudyTimer es un temporizador de estudio predefinido o personalizado.
+type StudyTimer struct {
+	ID           string    `json:"id"`
+	Name         string    `json:"name"`
+	FocusMinutes int       `json:"focus_minutes"`
+	BreakMinutes int       `json:"break_minutes"`
+	CreatedAt    time.Time `json:"created_at"`
+	UpdatedAt    time.Time `json:"updated_at"`
+}
+
+// StudyCardInput es la representación de una tarjeta dentro de la edición
+// completa de un set. ID nil crea una tarjeta nueva; si viene informado se
+// actualiza conservando su estado SRS.
+type StudyCardInput struct {
+	ID               *string `json:"id"`
+	FrontContent     string  `json:"front_content"`
+	BackContent      string  `json:"back_content"`
+	FrontImageFileID *string `json:"front_image_file_id"`
+	FrontImageURL    *string `json:"front_image_url"`
+	BackImageFileID  *string `json:"back_image_file_id"`
+	BackImageURL     *string `json:"back_image_url"`
+}
+
+// StudyCard es una flashcard con su estado de repetición espaciada.
+type StudyCard struct {
+	ID               string     `json:"id"`
+	SetID            string     `json:"set_id"`
+	FrontContent     string     `json:"front_content"`
+	BackContent      string     `json:"back_content"`
+	FrontImageFileID *string    `json:"front_image_file_id"`
+	FrontImageURL    *string    `json:"front_image_url"`
+	BackImageFileID  *string    `json:"back_image_file_id"`
+	BackImageURL     *string    `json:"back_image_url"`
+	Position         int        `json:"position"`
+	State            string     `json:"state"`
+	DueAt            time.Time  `json:"due_at"`
+	IntervalDays     float64    `json:"interval_days"`
+	EaseFactor       float64    `json:"ease_factor"`
+	Repetitions      int        `json:"repetitions"`
+	Lapses           int        `json:"lapses"`
+	LastReviewedAt   *time.Time `json:"last_reviewed_at"`
+	CreatedAt        time.Time  `json:"created_at"`
+	UpdatedAt        time.Time  `json:"updated_at"`
+}
+
+// StudySet es un set privado de flashcards. Cards solo se incluye en el
+// detalle; en los listados se envían los contadores.
+type StudySet struct {
+	ID            string      `json:"id"`
+	Name          string      `json:"name"`
+	SubjectID     *string     `json:"subject_id"`
+	LastStudiedAt *time.Time  `json:"last_studied_at"`
+	CreatedAt     time.Time   `json:"created_at"`
+	UpdatedAt     time.Time   `json:"updated_at"`
+	CardCount     int         `json:"card_count"`
+	DueCount      int         `json:"due_count"`
+	Cards         []StudyCard `json:"cards,omitempty"`
+}
+
+// StudySession registra una sesión de foco terminada o abandonada.
+type StudySession struct {
+	ID                    string     `json:"id"`
+	SubjectID             *string    `json:"subject_id"`
+	TimerName             string     `json:"timer_name"`
+	FocusMinutes          int        `json:"focus_minutes"`
+	BreakMinutes          int        `json:"break_minutes"`
+	StartedAt             time.Time  `json:"started_at"`
+	EndedAt               *time.Time `json:"ended_at"`
+	CompletedFocusSeconds int        `json:"completed_focus_seconds"`
+	CompletedBreaks       int        `json:"completed_breaks"`
+	Status                string     `json:"status"`
+	CreatedAt             time.Time  `json:"created_at"`
+}
