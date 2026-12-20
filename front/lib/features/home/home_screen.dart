@@ -6,7 +6,6 @@ import '../../core/services/session_manager.dart';
 import '../../core/services/social_service.dart';
 import '../../core/theme/app_theme.dart';
 import '../../core/widgets/neobrutalism.dart';
-import '../../core/widgets/user_avatar.dart';
 import '../academic/academic_api.dart';
 import '../academic/academic_models.dart';
 import '../notes/notes_api.dart';
@@ -26,20 +25,10 @@ const List<String> _months = [
   'DIC',
 ];
 
-const List<String> _weekdays = [
-  'LUN',
-  'MAR',
-  'MIÉ',
-  'JUE',
-  'VIE',
-  'SÁB',
-  'DOM',
-];
-
 /// `academic.subjects.status` de una materia que se está cursando.
 const String _subjectInProgress = 'in_progress';
 
-/// Pantalla de inicio: resumen del día con cursos en curso, grupos,
+/// Pantalla de inicio: resumen del día con cursos en progreso, grupos,
 /// invitaciones, apuntes recientes y próximas fechas.
 ///
 /// Cada bloque carga de forma independiente y best-effort: si un servicio
@@ -162,7 +151,7 @@ class _HomeScreenState extends State<HomeScreen> {
             ..sort((a, b) => (b.semester ?? 0).compareTo(a.semester ?? 0));
       if (!mounted) return;
       setState(() {
-        _courses = active.take(5).toList();
+        _courses = active.take(6).toList();
         _coursesTotal = active.length;
         _coursesLoading = false;
       });
@@ -212,7 +201,7 @@ class _HomeScreenState extends State<HomeScreen> {
       _notesError = null;
     });
     try {
-      // Solo mostramos 5: pedir 20 (en vez de 50) reduce payload y el lote
+      // Solo mostramos los más recientes: pedir 20 reduce payload y el lote
       // de interacciones. El backend lista por created_at, así que 20 da
       // margen razonable para ordenar por updated_at en el cliente.
       final all = await _notesApi.listMyNotes(limit: 20);
@@ -220,7 +209,7 @@ class _HomeScreenState extends State<HomeScreen> {
         ..sort((a, b) => b.updatedAt.compareTo(a.updatedAt));
       if (!mounted) return;
       setState(() {
-        _notes = sorted.take(5).toList();
+        _notes = sorted.take(4).toList();
         _notesLoading = false;
       });
     } catch (_) {
@@ -247,7 +236,7 @@ class _HomeScreenState extends State<HomeScreen> {
       }).toList()..sort((a, b) => _eventDate(a)!.compareTo(_eventDate(b)!));
       if (!mounted) return;
       setState(() {
-        _events = upcoming.take(5).toList();
+        _events = upcoming.take(4).toList();
         _eventsLoading = false;
       });
     } catch (_) {
@@ -275,20 +264,18 @@ class _HomeScreenState extends State<HomeScreen> {
     return fallback.isEmpty ? 'estudiante' : fallback;
   }
 
-  String get _greeting {
-    final hour = DateTime.now().hour;
-    final saludo = hour < 12
-        ? 'Buenos días'
-        : (hour < 20 ? 'Buenas tardes' : 'Buenas noches');
-    return '$saludo, $_displayName';
+  String get _eventRangeLabel {
+    final now = DateTime.now();
+    final start = DateTime(now.year, now.month, now.day);
+    final end = start.add(const Duration(days: 13));
+    final from =
+        '${start.day.toString().padLeft(2, '0')} ${_months[start.month - 1].toLowerCase()}';
+    final to =
+        '${end.day.toString().padLeft(2, '0')} ${_months[end.month - 1].toLowerCase()}';
+    return '$from – $to';
   }
 
-  String get _todayLabel {
-    final now = DateTime.now();
-    final day = now.day.toString().padLeft(2, '0');
-    return '${_weekdays[now.weekday - 1]} $day '
-        '${_months[now.month - 1]} ${now.year}';
-  }
+  static String _countLabel(int value) => value.toString().padLeft(2, '0');
 
   @override
   Widget build(BuildContext context) {
@@ -302,7 +289,7 @@ class _HomeScreenState extends State<HomeScreen> {
             maxWidth: AppDimens.contentMaxWidth,
             padding: EdgeInsets.fromLTRB(
               compact ? AppDimens.spaceLg : AppDimens.spaceXl,
-              AppDimens.spaceXl,
+              AppDimens.spaceLg,
               compact ? AppDimens.spaceLg : AppDimens.spaceXl,
               AppDimens.spaceXxl,
             ),
@@ -310,7 +297,7 @@ class _HomeScreenState extends State<HomeScreen> {
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
                 _buildHero(),
-                const SizedBox(height: AppDimens.spaceXl),
+                const SizedBox(height: AppDimens.spaceMd),
                 _buildDashboard(),
               ],
             ),
@@ -321,12 +308,260 @@ class _HomeScreenState extends State<HomeScreen> {
   }
 
   Widget _buildHero() {
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final compact = context.breakpoint == AppBreakpoint.compact;
+        final showIllustration = constraints.maxWidth >= 760;
+        final titleSize = compact ? 28.0 : (showIllustration ? 36.0 : 32.0);
+
+        final content = Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Wrap(
+              spacing: AppDimens.spaceSm,
+              runSpacing: AppDimens.spaceXs,
+              crossAxisAlignment: WrapCrossAlignment.center,
+              children: [
+                Container(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 8,
+                    vertical: 4,
+                  ),
+                  decoration: BoxDecoration(color: AppColors.border),
+                  child: Text(
+                    'INICIO',
+                    style: TextStyle(
+                      fontSize: 10.5,
+                      fontWeight: FontWeight.w900,
+                      letterSpacing: 0.8,
+                      color: AppColors.onPrimary,
+                    ),
+                  ),
+                ),
+                Container(
+                  key: const ValueKey('home-hero-eyebrow'),
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 8,
+                    vertical: 4,
+                  ),
+                  decoration: BoxDecoration(
+                    color: AppColors.surface,
+                    border: Border.all(color: AppColors.outline, width: 1.5),
+                  ),
+                  child: Text(
+                    'TU ESPACIO DE ESTUDIO',
+                    style: TextStyle(
+                      fontSize: 10.5,
+                      fontWeight: FontWeight.w900,
+                      letterSpacing: 0.8,
+                      color: AppColors.text,
+                    ),
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 14),
+            Text(
+              '¡Bienvenido, $_displayName!',
+              key: const ValueKey('home-title'),
+              maxLines: 2,
+              overflow: TextOverflow.ellipsis,
+              style: TextStyle(
+                fontSize: titleSize,
+                fontWeight: FontWeight.w900,
+                height: 1.05,
+                letterSpacing: -1,
+                color: AppColors.onAccent,
+              ),
+            ),
+            const SizedBox(height: 8),
+            Text(
+              'Esto es lo que está pasando en tu mundo académico.',
+              style: TextStyle(
+                fontSize: compact ? 12.5 : 13.5,
+                fontWeight: FontWeight.w700,
+                color: AppColors.onAccent,
+              ),
+            ),
+            const SizedBox(height: 18),
+            Wrap(
+              spacing: AppDimens.spaceSm,
+              runSpacing: AppDimens.spaceSm,
+              crossAxisAlignment: WrapCrossAlignment.center,
+              children: [
+                _HeroStat(
+                  key: const ValueKey('home-stat-courses'),
+                  icon: Icons.menu_book_rounded,
+                  value: _coursesLoading ? '—' : _countLabel(_coursesTotal),
+                  label: 'Cursos activos',
+                ),
+                _HeroStat(
+                  key: const ValueKey('home-stat-groups'),
+                  icon: Icons.groups_rounded,
+                  value: _groupsLoading ? '—' : _countLabel(_groups.length),
+                  label: 'Grupos',
+                ),
+                if (_invitationsTotal > 0)
+                  _HeroStat(
+                    key: const ValueKey('home-stat-invitations'),
+                    icon: Icons.mail_outline_rounded,
+                    value: _countLabel(_invitationsTotal),
+                    label: 'Invitaciones',
+                  ),
+                if (widget.onOpenCalculator != null)
+                  NeobrutalistButton(
+                    key: const ValueKey('home-open-calculator'),
+                    label: 'Calculadora',
+                    icon: Icons.calculate_rounded,
+                    variant: NeobrutalistButtonVariant.secondary,
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: AppDimens.spaceMd,
+                      vertical: 10,
+                    ),
+                    onPressed: widget.onOpenCalculator,
+                  ),
+              ],
+            ),
+          ],
+        );
+
+        return Container(
+          key: const ValueKey('home-hero'),
+          width: double.infinity,
+          padding: EdgeInsets.all(
+            compact ? AppDimens.spaceLg : AppDimens.spaceXl,
+          ),
+          decoration: BoxDecoration(
+            color: AppColors.accentYellow,
+            border: Border.all(
+              color: AppColors.outline,
+              width: AppDimens.borderWidth,
+            ),
+            boxShadow: AppShadows.card,
+          ),
+          child: showIllustration
+              ? Row(
+                  crossAxisAlignment: CrossAxisAlignment.center,
+                  children: [
+                    Expanded(child: content),
+                    const SizedBox(width: AppDimens.spaceXl),
+                    const _HeroBooksIllustration(),
+                  ],
+                )
+              : content,
+        );
+      },
+    );
+  }
+
+  Widget _buildDashboard() {
+    const gap = AppDimens.spaceMd;
     final compact = context.breakpoint == AppBreakpoint.compact;
-    final profile = ProfileService.current.value;
-    final avatarSize = compact ? 54.0 : 64.0;
-    return Container(
-      width: double.infinity,
-      padding: EdgeInsets.all(compact ? AppDimens.spaceLg : 20),
+    final courses = _buildCoursesSection();
+    final groups = _buildGroupsSection();
+    final notes = _buildNotesSection();
+    final events = _buildEventsSection();
+
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final twoColumns = !compact && constraints.maxWidth >= 840;
+        if (!twoColumns) {
+          return Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              courses,
+              const SizedBox(height: gap),
+              groups,
+              const SizedBox(height: gap),
+              events,
+              const SizedBox(height: gap),
+              notes,
+            ],
+          );
+        }
+
+        return Row(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Expanded(
+              flex: 3,
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  courses,
+                  const SizedBox(height: gap),
+                  groups,
+                ],
+              ),
+            ),
+            const SizedBox(width: gap),
+            Expanded(
+              flex: 2,
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  events,
+                  const SizedBox(height: gap),
+                  notes,
+                ],
+              ),
+            ),
+          ],
+        );
+      },
+    );
+  }
+
+  Widget _buildCoursesSection() {
+    final body = _sectionBody(
+      loading: _coursesLoading,
+      error: _coursesError,
+      onRetry: _loadCourses,
+      empty: _courses.isEmpty,
+      emptyIcon: Icons.menu_book_rounded,
+      emptyTitle: 'No tienes cursos en curso.',
+      emptySubtitle: 'Agrega materias desde Malla Curricular.',
+      child: _responsiveGrid(
+        maxColumns: 2,
+        minItemWidth: 230,
+        children: [for (final subject in _courses) _buildCourseCard(subject)],
+      ),
+    );
+
+    return Column(
+      key: const ValueKey('home-courses-section'),
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        _HomeSectionHeader(
+          icon: Icons.menu_book_rounded,
+          title: 'Cursos en progreso',
+          trailing: widget.onOpenCourses == null
+              ? null
+              : _SectionAction(
+                  label: 'VER CURSOS',
+                  onTap: widget.onOpenCourses!,
+                ),
+        ),
+        const SizedBox(height: AppDimens.spaceSm),
+        body,
+      ],
+    );
+  }
+
+  Widget _buildCourseCard(AcademicSubject subject) {
+    final meta = [subject.code, subject.professor]
+        .whereType<String>()
+        .map((value) => value.trim())
+        .where((value) => value.isNotEmpty)
+        .join(' · ');
+    final hasContent = subject.contentTotal > 0;
+    final progress = hasContent
+        ? (subject.contentDone / subject.contentTotal).clamp(0.0, 1.0)
+        : 0.0;
+
+    final card = Container(
+      key: ValueKey('home-course-${subject.id}'),
+      padding: const EdgeInsets.all(AppDimens.spaceMd),
       decoration: BoxDecoration(
         color: AppColors.surface,
         border: Border.all(
@@ -339,290 +574,174 @@ class _HomeScreenState extends State<HomeScreen> {
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           Row(
-            crossAxisAlignment: CrossAxisAlignment.center,
+            crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              UserAvatar(
-                name: _displayName,
-                size: avatarSize,
-                photoUrl: profile?.photoThumbUrl ?? profile?.photoUrl,
-                borderRadius: BorderRadius.circular(AppDimens.radiusSoft),
-                border: Border.all(
-                  color: AppColors.outline,
-                  width: AppDimens.borderWidth,
+              Container(
+                width: 34,
+                height: 34,
+                alignment: Alignment.center,
+                decoration: BoxDecoration(
+                  color: AppColors.accentYellow,
+                  border: Border.all(color: AppColors.outline, width: 1.5),
+                  boxShadow: AppShadows.badge,
                 ),
-                boxShadow: AppShadows.badge,
+                child: Icon(
+                  _courseIcon(subject.name),
+                  size: 18,
+                  color: AppColors.onAccent,
+                ),
               ),
-              const SizedBox(width: AppDimens.spaceLg),
+              const SizedBox(width: AppDimens.spaceSm),
               Expanded(
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     Text(
-                      'INICIO',
+                      subject.name,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
                       style: TextStyle(
-                        fontSize: compact ? 20 : 24,
+                        fontSize: 13,
                         fontWeight: FontWeight.w900,
-                        letterSpacing: -0.5,
                         color: AppColors.text,
                       ),
                     ),
-                    const SizedBox(height: 2),
-                    Text(
-                      '$_greeting · $_todayLabel',
-                      maxLines: 2,
-                      overflow: TextOverflow.ellipsis,
-                      style: TextStyle(
-                        fontSize: 12.5,
-                        fontWeight: FontWeight.w700,
-                        color: AppColors.mutedStrong,
+                    if (meta.isNotEmpty) ...[
+                      const SizedBox(height: 2),
+                      Text(
+                        meta,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                          fontSize: 11,
+                          fontWeight: FontWeight.w600,
+                          color: AppColors.mutedStrong,
+                        ),
                       ),
-                    ),
+                    ],
                   ],
                 ),
               ),
+              const SizedBox(width: AppDimens.spaceXs),
+              Icon(Icons.north_east_rounded, size: 16, color: AppColors.text),
             ],
           ),
-          const SizedBox(height: AppDimens.spaceLg),
-          Wrap(
-            spacing: AppDimens.spaceSm,
-            runSpacing: AppDimens.spaceSm,
+          const SizedBox(height: AppDimens.spaceMd),
+          Row(
             children: [
-              _StatBadge(
-                icon: Icons.menu_book_rounded,
-                label: _coursesLoading
-                    ? '— CURSANDO'
-                    : '$_coursesTotal CURSANDO',
-                tone: NeobrutalistTone.accent,
-              ),
-              _StatBadge(
-                icon: Icons.groups_rounded,
-                label: _groupsLoading
-                    ? '— GRUPOS'
-                    : '${_groups.length} ${_groups.length == 1 ? 'GRUPO' : 'GRUPOS'}',
-              ),
-              if (_invitationsTotal > 0)
-                _StatBadge(
-                  icon: Icons.mail_outline_rounded,
-                  label:
-                      '$_invitationsTotal ${_invitationsTotal == 1 ? 'INVITACIÓN' : 'INVITACIONES'}',
-                  tone: NeobrutalistTone.info,
-                ),
-            ],
-          ),
-        ],
-      ),
-    );
-  }
-
-  Widget _buildDashboard() {
-    final compact = context.breakpoint == AppBreakpoint.compact;
-    final expanded = context.breakpoint == AppBreakpoint.expanded;
-    const gap = AppDimens.gutter;
-
-    final courses = _buildCoursesSection();
-    final groups = _buildGroupsSection();
-    final notes = _buildNotesSection();
-    final events = _buildEventsSection();
-    final quickActions = _buildQuickActionsSection();
-
-    if (compact) {
-      return Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          courses,
-          const SizedBox(height: gap),
-          groups,
-          const SizedBox(height: gap),
-          notes,
-          const SizedBox(height: gap),
-          events,
-          const SizedBox(height: gap),
-          quickActions,
-        ],
-      );
-    }
-
-    final leftFlex = expanded ? 3 : 1;
-    final rightFlex = expanded ? 2 : 1;
-    return Row(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        Expanded(
-          flex: leftFlex,
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              courses,
-              const SizedBox(height: gap),
-              notes,
-            ],
-          ),
-        ),
-        const SizedBox(width: gap),
-        Expanded(
-          flex: rightFlex,
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              groups,
-              const SizedBox(height: gap),
-              events,
-              const SizedBox(height: gap),
-              quickActions,
-            ],
-          ),
-        ),
-      ],
-    );
-  }
-
-  Widget _buildCoursesSection() {
-    return _HomeSection(
-      title: 'CURSOS EN CURSO',
-      icon: Icons.menu_book_rounded,
-      actionLabel: 'VER CURSOS',
-      onAction: widget.onOpenCourses,
-      child: _sectionBody(
-        loading: _coursesLoading,
-        error: _coursesError,
-        onRetry: _loadCourses,
-        empty: _courses.isEmpty,
-        emptyIcon: Icons.menu_book_rounded,
-        emptyTitle: 'No tienes cursos en curso.',
-        emptySubtitle: 'Agrega materias desde Malla Curricular.',
-        child: Column(
-          children: [
-            for (var i = 0; i < _courses.length; i++) ...[
-              if (i > 0) _rowDivider(),
-              _buildCourseRow(_courses[i]),
-            ],
-          ],
-        ),
-      ),
-    );
-  }
-
-  Widget _buildCourseRow(AcademicSubject subject) {
-    final meta = [subject.code, subject.professor]
-        .whereType<String>()
-        .map((value) => value.trim())
-        .where((value) => value.isNotEmpty)
-        .join(' · ');
-    final hasContent = subject.contentTotal > 0;
-    final progress = hasContent
-        ? (subject.contentDone / subject.contentTotal).clamp(0.0, 1.0)
-        : 0.0;
-    return Padding(
-      padding: const EdgeInsets.symmetric(vertical: 9),
-      child: Row(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Container(
-            width: 32,
-            height: 32,
-            alignment: Alignment.center,
-            decoration: BoxDecoration(
-              color: AppColors.surfaceLow,
-              border: Border.all(color: AppColors.outline, width: 1.5),
-            ),
-            child: Text(
-              subject.semester?.toString() ?? '–',
-              style: TextStyle(
-                fontSize: 12,
-                fontWeight: FontWeight.w900,
-                color: AppColors.text,
-              ),
-            ),
-          ),
-          const SizedBox(width: AppDimens.spaceMd),
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(
-                  subject.name,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
+              Expanded(child: _ProgressBar(value: progress)),
+              const SizedBox(width: AppDimens.spaceSm),
+              SizedBox(
+                width: 34,
+                child: Text(
+                  hasContent ? '${(progress * 100).round()}%' : '—',
+                  textAlign: TextAlign.right,
                   style: TextStyle(
-                    fontSize: 13,
-                    fontWeight: FontWeight.w800,
+                    fontSize: 10.5,
+                    fontWeight: FontWeight.w900,
                     color: AppColors.text,
                   ),
                 ),
-                if (meta.isNotEmpty) ...[
-                  const SizedBox(height: 1),
-                  Text(
-                    meta,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: TextStyle(
-                      fontSize: 11,
-                      fontWeight: FontWeight.w600,
-                      color: AppColors.mutedStrong,
-                    ),
-                  ),
-                ],
-                const SizedBox(height: 6),
-                Row(
-                  children: [
-                    Expanded(child: _ProgressBar(value: progress)),
-                    const SizedBox(width: AppDimens.spaceSm),
-                    Text(
-                      hasContent ? '${(progress * 100).round()}%' : '—',
-                      style: TextStyle(
-                        fontSize: 10,
-                        fontWeight: FontWeight.w900,
-                        color: AppColors.text,
-                      ),
-                    ),
-                  ],
-                ),
-              ],
-            ),
+              ),
+            ],
           ),
         ],
       ),
     );
+
+    if (widget.onOpenCourses == null) return card;
+    return ClickCursor(
+      child: GestureDetector(
+        behavior: HitTestBehavior.opaque,
+        onTap: widget.onOpenCourses,
+        child: card,
+      ),
+    );
+  }
+
+  IconData _courseIcon(String name) {
+    final clean = name.toLowerCase();
+    if (clean.contains('cálc') ||
+        clean.contains('calc') ||
+        clean.contains('matem')) {
+      return Icons.calculate_rounded;
+    }
+    if (clean.contains('program') || clean.contains('compu')) {
+      return Icons.code_rounded;
+    }
+    if (clean.contains('dise')) return Icons.design_services_rounded;
+    if (clean.contains('estad')) return Icons.show_chart_rounded;
+    if (clean.contains('comun') || clean.contains('escrit')) {
+      return Icons.description_outlined;
+    }
+    if (clean.contains('ingl') ||
+        clean.contains('idioma') ||
+        clean.contains('franc')) {
+      return Icons.language_rounded;
+    }
+    return Icons.menu_book_rounded;
   }
 
   Widget _buildGroupsSection() {
     final visibleGroups = _groups.take(4).toList();
     final hiddenGroups = _groups.length - visibleGroups.length;
     final isEmpty = _groups.isEmpty && _invitations.isEmpty;
-    return _HomeSection(
-      title: 'TUS GRUPOS',
-      icon: Icons.groups_rounded,
-      actionLabel: 'VER GRUPOS',
-      onAction: widget.onOpenGroups,
-      footer: hiddenGroups > 0
-          ? Text(
+    final body = _sectionBody(
+      loading: _groupsLoading,
+      error: _groupsError,
+      onRetry: _loadGroups,
+      empty: isEmpty,
+      emptyIcon: Icons.groups_rounded,
+      emptyTitle: 'Aún no perteneces a ningún grupo.',
+      emptySubtitle: 'Crea o únete a un grupo en Grupos Académicos.',
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          if (_invitations.isNotEmpty) ...[
+            _buildInvitationsBlock(),
+            if (visibleGroups.isNotEmpty)
+              const SizedBox(height: AppDimens.spaceMd),
+          ],
+          if (visibleGroups.isNotEmpty)
+            _responsiveGrid(
+              maxColumns: 3,
+              minItemWidth: 150,
+              children: [
+                for (final group in visibleGroups) _buildGroupCard(group),
+              ],
+            ),
+          if (hiddenGroups > 0) ...[
+            const SizedBox(height: AppDimens.spaceSm),
+            Text(
               'y $hiddenGroups ${hiddenGroups == 1 ? 'grupo más' : 'grupos más'}',
               style: TextStyle(
                 fontSize: 11,
                 fontWeight: FontWeight.w700,
                 color: AppColors.mutedStrong,
               ),
-            )
-          : null,
-      child: _sectionBody(
-        loading: _groupsLoading,
-        error: _groupsError,
-        onRetry: _loadGroups,
-        empty: isEmpty,
-        emptyIcon: Icons.groups_rounded,
-        emptyTitle: 'Aún no perteneces a ningún grupo.',
-        emptySubtitle: 'Crea o únete a un grupo en Grupos Académicos.',
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            if (_invitations.isNotEmpty) _buildInvitationsBlock(),
-            for (var i = 0; i < visibleGroups.length; i++) ...[
-              if (i > 0 || _invitations.isNotEmpty) _rowDivider(),
-              _buildGroupRow(visibleGroups[i]),
-            ],
+            ),
           ],
-        ),
+        ],
       ),
+    );
+
+    return Column(
+      key: const ValueKey('home-groups-section'),
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        _HomeSectionHeader(
+          icon: Icons.groups_rounded,
+          title: 'Mis grupos',
+          trailing: widget.onOpenGroups == null
+              ? null
+              : _SectionAction(
+                  label: 'VER GRUPOS',
+                  onTap: widget.onOpenGroups!,
+                ),
+        ),
+        const SizedBox(height: AppDimens.spaceSm),
+        body,
+      ],
     );
   }
 
@@ -699,105 +818,159 @@ class _HomeScreenState extends State<HomeScreen> {
     );
   }
 
-  Widget _buildGroupRow(GroupCard group) {
+  Widget _buildGroupCard(GroupCard group) {
     final isAdmin = group.role == 'admin';
-    return Padding(
-      padding: const EdgeInsets.symmetric(vertical: 8),
-      child: Row(
+    final description = (group.description ?? '').trim();
+    final card = Container(
+      key: ValueKey('home-group-${group.groupId}'),
+      padding: const EdgeInsets.all(AppDimens.spaceMd),
+      decoration: BoxDecoration(
+        color: AppColors.surface,
+        border: Border.all(
+          color: AppColors.outline,
+          width: AppDimens.borderWidth,
+        ),
+        boxShadow: AppShadows.card,
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          UserAvatar(
-            name: group.name,
-            size: 32,
-            photoUrl: group.photoThumbUrl,
-            borderRadius: BorderRadius.circular(AppDimens.radiusSoft),
-            border: Border.all(color: AppColors.outline, width: 1.5),
-            boxShadow: AppShadows.badge,
-          ),
-          const SizedBox(width: AppDimens.spaceMd),
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(
+          Row(
+            children: [
+              Icon(Icons.group_outlined, size: 16, color: AppColors.text),
+              const SizedBox(width: AppDimens.spaceXs),
+              Expanded(
+                child: Text(
                   group.name,
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
                   style: TextStyle(
                     fontSize: 12.5,
-                    fontWeight: FontWeight.w800,
+                    fontWeight: FontWeight.w900,
                     color: AppColors.text,
                   ),
                 ),
-                Text(
-                  '${group.memberCount} '
-                  '${group.memberCount == 1 ? 'integrante' : 'integrantes'}',
-                  style: TextStyle(
-                    fontSize: 10.5,
-                    fontWeight: FontWeight.w600,
-                    color: AppColors.mutedStrong,
-                  ),
-                ),
-              ],
+              ),
+              const SizedBox(width: AppDimens.spaceXs),
+              Icon(Icons.north_east_rounded, size: 14, color: AppColors.text),
+            ],
+          ),
+          const SizedBox(height: 6),
+          Text(
+            description.isNotEmpty
+                ? description
+                : (isAdmin ? 'Administrador' : 'Miembro'),
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: TextStyle(
+              fontSize: 10.5,
+              fontWeight: FontWeight.w600,
+              color: AppColors.mutedStrong,
             ),
           ),
-          const SizedBox(width: AppDimens.spaceXs),
-          NeobrutalistBadge(
-            label: isAdmin ? 'Admin' : 'Miembro',
-            tone: isAdmin ? NeobrutalistTone.accent : NeobrutalistTone.neutral,
-            compact: true,
+          const SizedBox(height: 4),
+          Text(
+            '${group.memberCount} '
+            '${group.memberCount == 1 ? 'integrante' : 'integrantes'}',
+            style: TextStyle(
+              fontSize: 11,
+              fontWeight: FontWeight.w800,
+              color: AppColors.text,
+            ),
           ),
         ],
+      ),
+    );
+
+    if (widget.onOpenGroups == null) return card;
+    return ClickCursor(
+      child: GestureDetector(
+        behavior: HitTestBehavior.opaque,
+        onTap: widget.onOpenGroups,
+        child: card,
       ),
     );
   }
 
   Widget _buildNotesSection() {
-    return _HomeSection(
-      title: 'APUNTES RECIENTES',
-      icon: Icons.description_rounded,
-      actionLabel: 'VER APUNTES',
-      onAction: widget.onOpenNotes,
-      child: _sectionBody(
-        loading: _notesLoading,
-        error: _notesError,
-        onRetry: _loadNotes,
-        empty: _notes.isEmpty,
-        emptyIcon: Icons.description_rounded,
-        emptyTitle: 'Todavía no has creado apuntes.',
-        emptySubtitle: 'Tu primer apunte aparecerá aquí.',
-        child: Column(
-          children: [
-            for (var i = 0; i < _notes.length; i++) ...[
-              if (i > 0) _rowDivider(),
-              _buildNoteRow(_notes[i]),
-            ],
+    final body = _sectionBody(
+      loading: _notesLoading,
+      error: _notesError,
+      onRetry: _loadNotes,
+      empty: _notes.isEmpty,
+      emptyIcon: Icons.description_rounded,
+      emptyTitle: 'Todavía no has creado apuntes.',
+      emptySubtitle: 'Tu primer apunte aparecerá aquí.',
+      frameState: false,
+      child: Column(
+        children: [
+          for (var i = 0; i < _notes.length; i++) ...[
+            if (i > 0) _rowDivider(),
+            _buildNoteRow(_notes[i]),
           ],
-        ),
+        ],
       ),
+    );
+
+    return Column(
+      key: const ValueKey('home-notes-section'),
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        _HomeSectionHeader(
+          icon: Icons.description_rounded,
+          title: 'Apuntes recientes',
+          trailing: widget.onOpenNotes == null
+              ? null
+              : _SectionAction(
+                  label: 'VER APUNTES',
+                  onTap: widget.onOpenNotes!,
+                ),
+        ),
+        const SizedBox(height: AppDimens.spaceSm),
+        Align(
+          alignment: Alignment.centerLeft,
+          child: NeobrutalistButton(
+            key: const ValueKey('home-create-note'),
+            label: 'Crear apunte',
+            icon: Icons.add_rounded,
+            variant: NeobrutalistButtonVariant.accent,
+            padding: const EdgeInsets.symmetric(
+              horizontal: AppDimens.spaceMd,
+              vertical: 10,
+            ),
+            onPressed: widget.onCreateNote,
+          ),
+        ),
+        const SizedBox(height: AppDimens.spaceSm),
+        Container(
+          decoration: BoxDecoration(
+            color: AppColors.surface,
+            border: Border.all(
+              color: AppColors.outline,
+              width: AppDimens.borderWidth,
+            ),
+            boxShadow: AppShadows.card,
+          ),
+          child: Padding(
+            padding: const EdgeInsets.symmetric(
+              horizontal: AppDimens.spaceMd,
+              vertical: AppDimens.spaceXs,
+            ),
+            child: body,
+          ),
+        ),
+      ],
     );
   }
 
   Widget _buildNoteRow(RemoteNote note) {
     final isPublic = note.visibility == 'public';
-    return Padding(
-      padding: const EdgeInsets.symmetric(vertical: 8),
+    final row = Padding(
+      padding: const EdgeInsets.symmetric(vertical: AppDimens.spaceSm),
       child: Row(
         children: [
-          Container(
-            width: 28,
-            height: 28,
-            alignment: Alignment.center,
-            decoration: BoxDecoration(
-              color: AppColors.surfaceLow,
-              border: Border.all(color: AppColors.outline, width: 1.5),
-            ),
-            child: Icon(
-              Icons.article_outlined,
-              size: 15,
-              color: AppColors.text,
-            ),
-          ),
-          const SizedBox(width: AppDimens.spaceMd),
+          Icon(Icons.description_outlined, size: 18, color: AppColors.text),
+          const SizedBox(width: AppDimens.spaceSm),
           Expanded(
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
@@ -808,7 +981,7 @@ class _HomeScreenState extends State<HomeScreen> {
                   overflow: TextOverflow.ellipsis,
                   style: TextStyle(
                     fontSize: 12.5,
-                    fontWeight: FontWeight.w800,
+                    fontWeight: FontWeight.w900,
                     color: AppColors.text,
                   ),
                 ),
@@ -831,35 +1004,119 @@ class _HomeScreenState extends State<HomeScreen> {
               compact: true,
             ),
           ],
+          const SizedBox(width: AppDimens.spaceXs),
+          Icon(Icons.north_east_rounded, size: 14, color: AppColors.text),
         ],
+      ),
+    );
+
+    if (widget.onOpenNotes == null) return row;
+    return ClickCursor(
+      child: GestureDetector(
+        key: ValueKey('home-note-${note.id}'),
+        behavior: HitTestBehavior.opaque,
+        onTap: widget.onOpenNotes,
+        child: row,
       ),
     );
   }
 
   Widget _buildEventsSection() {
-    return _HomeSection(
-      title: 'PRÓXIMAS FECHAS',
-      icon: Icons.event_rounded,
-      actionLabel: 'VER HORARIO',
-      onAction: widget.onOpenSchedule,
-      child: _sectionBody(
-        loading: _eventsLoading,
-        error: _eventsError,
-        onRetry: _loadEvents,
-        empty: _events.isEmpty,
-        emptyIcon: Icons.event_available_rounded,
-        emptyTitle: 'No tienes fechas próximas.',
-        emptySubtitle:
-            'Las evaluaciones y entregas que registres saldrán aquí.',
-        child: Column(
-          children: [
-            for (var i = 0; i < _events.length; i++) ...[
-              if (i > 0) _rowDivider(),
-              _buildEventRow(_events[i]),
-            ],
+    final body = _sectionBody(
+      loading: _eventsLoading,
+      error: _eventsError,
+      onRetry: _loadEvents,
+      empty: _events.isEmpty,
+      emptyIcon: Icons.event_available_rounded,
+      emptyTitle: 'No tienes fechas próximas.',
+      emptySubtitle: 'Las evaluaciones y entregas que registres saldrán aquí.',
+      frameState: false,
+      child: Column(
+        children: [
+          for (var i = 0; i < _events.length; i++) ...[
+            if (i > 0) _rowDivider(),
+            _buildEventRow(_events[i]),
           ],
-        ),
+        ],
       ),
+    );
+
+    return Column(
+      key: const ValueKey('home-events-section'),
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        _HomeSectionHeader(
+          icon: Icons.calendar_month_rounded,
+          title: 'Próximas fechas',
+          trailing: widget.onOpenSchedule == null
+              ? null
+              : _SectionAction(
+                  label: 'VER HORARIO',
+                  onTap: widget.onOpenSchedule!,
+                ),
+        ),
+        const SizedBox(height: AppDimens.spaceSm),
+        Container(
+          decoration: BoxDecoration(
+            color: AppColors.surface,
+            border: Border.all(
+              color: AppColors.outline,
+              width: AppDimens.borderWidth,
+            ),
+            boxShadow: AppShadows.card,
+          ),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Container(
+                padding: const EdgeInsets.symmetric(
+                  horizontal: AppDimens.spaceMd,
+                  vertical: 10,
+                ),
+                decoration: BoxDecoration(
+                  color: AppColors.accentYellow,
+                  border: Border(
+                    bottom: BorderSide(
+                      color: AppColors.outline,
+                      width: AppDimens.borderWidth,
+                    ),
+                  ),
+                ),
+                child: Row(
+                  children: [
+                    Expanded(
+                      child: Text(
+                        'PRÓXIMAS 2 SEMANAS',
+                        style: TextStyle(
+                          fontSize: 10,
+                          fontWeight: FontWeight.w900,
+                          letterSpacing: 0.5,
+                          color: AppColors.onAccent,
+                        ),
+                      ),
+                    ),
+                    Text(
+                      _eventRangeLabel,
+                      style: TextStyle(
+                        fontSize: 10.5,
+                        fontWeight: FontWeight.w900,
+                        color: AppColors.onAccent,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              Padding(
+                padding: const EdgeInsets.symmetric(
+                  horizontal: AppDimens.spaceMd,
+                  vertical: AppDimens.spaceXs,
+                ),
+                child: body,
+              ),
+            ],
+          ),
+        ),
+      ],
     );
   }
 
@@ -867,17 +1124,21 @@ class _HomeScreenState extends State<HomeScreen> {
     final date = _eventDate(event);
     final day = date == null ? '—' : date.day.toString().padLeft(2, '0');
     final month = date == null ? '' : _months[date.month - 1];
-    return Padding(
-      padding: const EdgeInsets.symmetric(vertical: 8),
+    final row = Padding(
+      padding: const EdgeInsets.symmetric(vertical: AppDimens.spaceSm),
       child: Row(
+        crossAxisAlignment: CrossAxisAlignment.center,
         children: [
           Container(
-            width: 38,
-            height: 40,
+            width: 44,
+            height: 46,
             alignment: Alignment.center,
             decoration: BoxDecoration(
-              color: AppColors.accentYellow,
-              border: Border.all(color: AppColors.outline, width: 1.5),
+              color: AppColors.surface,
+              border: Border.all(
+                color: AppColors.outline,
+                width: AppDimens.borderWidth,
+              ),
               boxShadow: AppShadows.badge,
             ),
             child: Column(
@@ -886,12 +1147,13 @@ class _HomeScreenState extends State<HomeScreen> {
                 Text(
                   day,
                   style: TextStyle(
-                    fontSize: 14,
+                    fontSize: 16,
                     fontWeight: FontWeight.w900,
                     height: 1,
                     color: AppColors.text,
                   ),
                 ),
+                const SizedBox(height: 2),
                 Text(
                   month,
                   style: TextStyle(
@@ -909,18 +1171,20 @@ class _HomeScreenState extends State<HomeScreen> {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
+                _EventToneBadge(type: event.type),
+                const SizedBox(height: 4),
                 Text(
                   event.title,
                   maxLines: 2,
                   overflow: TextOverflow.ellipsis,
                   style: TextStyle(
                     fontSize: 12.5,
-                    fontWeight: FontWeight.w800,
+                    fontWeight: FontWeight.w900,
                     color: AppColors.text,
                   ),
                 ),
                 if ((event.description ?? '').trim().isNotEmpty) ...[
-                  const SizedBox(height: 1),
+                  const SizedBox(height: 2),
                   Text(
                     event.description!.trim(),
                     maxLines: 1,
@@ -936,43 +1200,18 @@ class _HomeScreenState extends State<HomeScreen> {
             ),
           ),
           const SizedBox(width: AppDimens.spaceXs),
-          _EventToneBadge(type: event.type),
+          Icon(Icons.north_east_rounded, size: 14, color: AppColors.text),
         ],
       ),
     );
-  }
 
-  Widget _buildQuickActionsSection() {
-    return _HomeSection(
-      title: 'ACCIONES RÁPIDAS',
-      icon: Icons.bolt_rounded,
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          NeobrutalistButton(
-            label: 'Nuevo apunte',
-            icon: Icons.edit_note_rounded,
-            variant: NeobrutalistButtonVariant.accent,
-            expand: true,
-            onPressed: widget.onCreateNote,
-          ),
-          const SizedBox(height: AppDimens.spaceSm),
-          NeobrutalistButton(
-            label: 'Ver horarios',
-            icon: Icons.calendar_month_rounded,
-            variant: NeobrutalistButtonVariant.secondary,
-            expand: true,
-            onPressed: widget.onOpenSchedule,
-          ),
-          const SizedBox(height: AppDimens.spaceSm),
-          NeobrutalistButton(
-            label: 'Calculadora',
-            icon: Icons.calculate_rounded,
-            variant: NeobrutalistButtonVariant.secondary,
-            expand: true,
-            onPressed: widget.onOpenCalculator,
-          ),
-        ],
+    if (widget.onOpenSchedule == null) return row;
+    return ClickCursor(
+      child: GestureDetector(
+        key: ValueKey('home-event-${event.id}'),
+        behavior: HitTestBehavior.opaque,
+        onTap: widget.onOpenSchedule,
+        child: row,
       ),
     );
   }
@@ -986,17 +1225,72 @@ class _HomeScreenState extends State<HomeScreen> {
     required String emptyTitle,
     required String emptySubtitle,
     required Widget child,
+    bool frameState = true,
   }) {
-    if (loading) return const _LoadingBlock();
-    if (error != null) return _ErrorBlock(message: error, onRetry: onRetry);
-    if (empty) {
-      return _EmptyBlock(
+    Widget content;
+    if (loading) {
+      content = const _LoadingBlock();
+    } else if (error != null) {
+      content = _ErrorBlock(message: error, onRetry: onRetry);
+    } else if (empty) {
+      content = _EmptyBlock(
         icon: emptyIcon,
         title: emptyTitle,
         subtitle: emptySubtitle,
       );
+    } else {
+      return child;
     }
-    return child;
+
+    if (!frameState) {
+      return Padding(
+        padding: const EdgeInsets.symmetric(
+          horizontal: AppDimens.spaceXs,
+          vertical: AppDimens.spaceSm,
+        ),
+        child: content,
+      );
+    }
+    return Container(
+      padding: const EdgeInsets.all(AppDimens.spaceMd),
+      decoration: BoxDecoration(
+        color: AppColors.surface,
+        border: Border.all(
+          color: AppColors.outline,
+          width: AppDimens.borderWidth,
+        ),
+        boxShadow: AppShadows.card,
+      ),
+      child: content,
+    );
+  }
+
+  Widget _responsiveGrid({
+    required int maxColumns,
+    required double minItemWidth,
+    required List<Widget> children,
+  }) {
+    if (children.isEmpty) return const SizedBox.shrink();
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        const spacing = AppDimens.spaceMd;
+        var columns = maxColumns;
+        while (columns > 1 &&
+            constraints.maxWidth <
+                minItemWidth * columns + spacing * (columns - 1)) {
+          columns--;
+        }
+        final width =
+            (constraints.maxWidth - spacing * (columns - 1)) / columns;
+        return Wrap(
+          spacing: spacing,
+          runSpacing: spacing,
+          children: [
+            for (final child in children) SizedBox(width: width, child: child),
+          ],
+        );
+      },
+    );
   }
 
   Widget _rowDivider() {
@@ -1016,80 +1310,290 @@ class _HomeScreenState extends State<HomeScreen> {
   }
 }
 
-class _HomeSection extends StatelessWidget {
-  const _HomeSection({
-    required this.title,
+class _HeroStat extends StatelessWidget {
+  const _HeroStat({
+    super.key,
     required this.icon,
-    required this.child,
-    this.actionLabel,
-    this.onAction,
-    this.footer,
+    required this.value,
+    required this.label,
   });
 
-  final String title;
   final IconData icon;
-  final Widget child;
-  final String? actionLabel;
-  final VoidCallback? onAction;
-  final Widget? footer;
+  final String value;
+  final String label;
 
   @override
   Widget build(BuildContext context) {
-    return NeobrutalistCard(
-      padding: EdgeInsets.zero,
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
+    return Container(
+      padding: const EdgeInsets.symmetric(
+        horizontal: AppDimens.spaceMd,
+        vertical: 9,
+      ),
+      decoration: BoxDecoration(
+        color: AppColors.surface,
+        border: Border.all(
+          color: AppColors.outline,
+          width: AppDimens.borderWidth,
+        ),
+        boxShadow: AppShadows.badge,
+      ),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
         children: [
-          Padding(
-            padding: const EdgeInsets.fromLTRB(14, 12, 10, 12),
-            child: Row(
-              children: [
-                Container(
-                  width: 26,
-                  height: 26,
-                  alignment: Alignment.center,
-                  decoration: BoxDecoration(
-                    color: AppColors.accentYellow,
-                    border: Border.all(color: AppColors.outline, width: 1.5),
-                  ),
-                  child: Icon(icon, size: 15, color: AppColors.onAccent),
-                ),
-                const SizedBox(width: AppDimens.spaceSm),
-                Expanded(
-                  child: Text(
-                    title,
-                    style: TextStyle(
-                      fontSize: 12,
-                      fontWeight: FontWeight.w900,
-                      letterSpacing: 0.6,
-                      color: AppColors.text,
-                    ),
-                  ),
-                ),
-                if (actionLabel != null && onAction != null)
-                  _SectionAction(label: actionLabel!, onTap: onAction!),
-              ],
+          Icon(icon, size: 18, color: AppColors.text),
+          const SizedBox(width: AppDimens.spaceSm),
+          Text(
+            value,
+            style: TextStyle(
+              fontSize: 17,
+              fontWeight: FontWeight.w900,
+              color: AppColors.text,
             ),
           ),
-          Divider(
-            color: AppColors.outline,
-            thickness: AppDimens.borderWidth,
-            height: 1,
+          const SizedBox(width: 6),
+          Text(
+            label,
+            style: TextStyle(
+              fontSize: 12,
+              fontWeight: FontWeight.w800,
+              color: AppColors.text,
+            ),
           ),
-          Padding(padding: const EdgeInsets.all(14), child: child),
-          if (footer != null) ...[
-            Divider(
-              color: AppColors.outline,
-              thickness: AppDimens.borderWidth,
-              height: 1,
-            ),
-            Padding(
-              padding: const EdgeInsets.fromLTRB(14, 10, 14, 12),
-              child: footer!,
-            ),
-          ],
         ],
       ),
+    );
+  }
+}
+
+class _HeroBooksIllustration extends StatelessWidget {
+  const _HeroBooksIllustration();
+
+  @override
+  Widget build(BuildContext context) {
+    return SizedBox(
+      width: 250,
+      height: 172,
+      child: Stack(
+        clipBehavior: Clip.none,
+        alignment: Alignment.center,
+        children: [
+          Positioned(
+            right: 18,
+            top: 2,
+            child: Icon(
+              Icons.auto_awesome,
+              size: 28,
+              color: AppColors.onAccent,
+            ),
+          ),
+          Positioned(
+            left: 18,
+            top: 24,
+            child: Icon(Icons.add, size: 20, color: AppColors.onAccent),
+          ),
+          Positioned(
+            right: 12,
+            bottom: 26,
+            child: Icon(Icons.add, size: 18, color: AppColors.onAccent),
+          ),
+          Positioned(
+            left: 34,
+            bottom: 10,
+            child: Icon(
+              Icons.diamond_outlined,
+              size: 10,
+              color: AppColors.onAccent,
+            ),
+          ),
+          Positioned(
+            bottom: 20,
+            child: Transform.rotate(
+              angle: 0.07,
+              child: const _BookShape(width: 192, height: 40),
+            ),
+          ),
+          Positioned(
+            bottom: 52,
+            child: Transform.rotate(
+              angle: -0.05,
+              child: const _BookShape(
+                width: 174,
+                height: 40,
+                spineHighlight: true,
+              ),
+            ),
+          ),
+          Positioned(
+            bottom: 86,
+            child: Transform.rotate(
+              angle: -0.11,
+              child: const _BookShape(
+                width: 158,
+                height: 48,
+                topHighlight: true,
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _BookShape extends StatelessWidget {
+  const _BookShape({
+    required this.width,
+    required this.height,
+    this.spineHighlight = false,
+    this.topHighlight = false,
+  });
+
+  final double width;
+  final double height;
+  final bool spineHighlight;
+  final bool topHighlight;
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      width: width,
+      height: height,
+      decoration: BoxDecoration(
+        color: AppColors.surface,
+        border: Border.all(
+          color: AppColors.outline,
+          width: AppDimens.borderWidth,
+        ),
+        boxShadow: AppShadows.badge,
+      ),
+      child: Row(
+        children: [
+          Container(
+            width: 11,
+            decoration: BoxDecoration(
+              color: spineHighlight
+                  ? AppColors.accentYellow
+                  : AppColors.surfaceLow,
+              border: Border(
+                right: BorderSide(color: AppColors.outline, width: 1.5),
+              ),
+            ),
+          ),
+          Expanded(
+            child: Padding(
+              padding: const EdgeInsets.symmetric(
+                horizontal: AppDimens.spaceMd,
+              ),
+              child: topHighlight
+                  ? Column(
+                      mainAxisAlignment: MainAxisAlignment.center,
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Container(
+                          width: width * 0.72,
+                          height: 18,
+                          padding: const EdgeInsets.symmetric(horizontal: 8),
+                          decoration: BoxDecoration(
+                            color: AppColors.accentYellow,
+                            border: Border.all(
+                              color: AppColors.outline,
+                              width: 1.5,
+                            ),
+                          ),
+                          child: Column(
+                            mainAxisAlignment: MainAxisAlignment.center,
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Container(
+                                width: width * 0.42,
+                                height: 2.5,
+                                color: AppColors.outline,
+                              ),
+                              const SizedBox(height: 3),
+                              Container(
+                                width: width * 0.28,
+                                height: 2.5,
+                                color: AppColors.outline,
+                              ),
+                            ],
+                          ),
+                        ),
+                      ],
+                    )
+                  : Column(
+                      mainAxisAlignment: MainAxisAlignment.center,
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Container(
+                          width: width * 0.52,
+                          height: 2.5,
+                          color: AppColors.outline,
+                        ),
+                        const SizedBox(height: 5),
+                        Container(
+                          width: width * 0.34,
+                          height: 2.5,
+                          color: AppColors.outline,
+                        ),
+                      ],
+                    ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _HomeSectionHeader extends StatelessWidget {
+  const _HomeSectionHeader({
+    required this.icon,
+    required this.title,
+    this.trailing,
+  });
+
+  final IconData icon;
+  final String title;
+  final Widget? trailing;
+
+  @override
+  Widget build(BuildContext context) {
+    return Row(
+      crossAxisAlignment: CrossAxisAlignment.center,
+      children: [
+        Container(
+          width: 38,
+          height: 38,
+          alignment: Alignment.center,
+          decoration: BoxDecoration(
+            color: AppColors.accentYellow,
+            border: Border.all(
+              color: AppColors.outline,
+              width: AppDimens.borderWidth,
+            ),
+            boxShadow: AppShadows.badge,
+          ),
+          child: Icon(icon, size: 20, color: AppColors.onAccent),
+        ),
+        const SizedBox(width: AppDimens.spaceMd),
+        Expanded(
+          child: Text(
+            title,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: TextStyle(
+              fontSize: 20,
+              fontWeight: FontWeight.w900,
+              letterSpacing: -0.4,
+              color: AppColors.title,
+            ),
+          ),
+        ),
+        if (trailing != null) ...[
+          const SizedBox(width: AppDimens.spaceSm),
+          trailing!,
+        ],
+      ],
     );
   }
 }
@@ -1103,51 +1607,44 @@ class _SectionAction extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return ClickCursor(
-      child: GestureDetector(
-        behavior: HitTestBehavior.opaque,
-        onTap: onTap,
-        child: Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 4),
-          child: Row(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Text(
-                label.toUpperCase(),
-                style: TextStyle(
-                  fontSize: 9.5,
-                  fontWeight: FontWeight.w900,
-                  letterSpacing: 0.5,
-                  color: AppColors.accentBlueDeep,
+      child: Semantics(
+        button: true,
+        label: label,
+        child: GestureDetector(
+          behavior: HitTestBehavior.opaque,
+          onTap: onTap,
+          child: Container(
+            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
+            decoration: BoxDecoration(
+              color: AppColors.surface,
+              border: Border.all(color: AppColors.outline, width: 1.5),
+              borderRadius: BorderRadius.circular(AppDimens.radiusChip),
+              boxShadow: AppShadows.badge,
+            ),
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Text(
+                  label.toUpperCase(),
+                  style: TextStyle(
+                    fontSize: 9.5,
+                    fontWeight: FontWeight.w900,
+                    letterSpacing: 0.5,
+                    color: AppColors.text,
+                  ),
                 ),
-              ),
-              const SizedBox(width: 2),
-              Icon(
-                Icons.arrow_forward_rounded,
-                size: 13,
-                color: AppColors.accentBlueDeep,
-              ),
-            ],
+                const SizedBox(width: 3),
+                Icon(
+                  Icons.arrow_forward_rounded,
+                  size: 12,
+                  color: AppColors.text,
+                ),
+              ],
+            ),
           ),
         ),
       ),
     );
-  }
-}
-
-class _StatBadge extends StatelessWidget {
-  const _StatBadge({
-    required this.icon,
-    required this.label,
-    this.tone = NeobrutalistTone.neutral,
-  });
-
-  final IconData icon;
-  final String label;
-  final NeobrutalistTone tone;
-
-  @override
-  Widget build(BuildContext context) {
-    return NeobrutalistBadge(label: label, tone: tone, icon: icon);
   }
 }
 
@@ -1159,7 +1656,7 @@ class _ProgressBar extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return Container(
-      height: 8,
+      height: 7,
       decoration: BoxDecoration(
         color: AppColors.surfaceLow,
         border: Border.all(color: AppColors.outline, width: 1.5),

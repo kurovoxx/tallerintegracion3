@@ -233,19 +233,22 @@ void main() {
 
     expect(find.text('INICIO'), findsOneWidget);
     expect(find.textContaining('Ana Pérez'), findsOneWidget);
-    expect(find.text('CURSOS EN CURSO'), findsOneWidget);
+    expect(find.text('TU ESPACIO DE ESTUDIO'), findsOneWidget);
+    expect(find.byKey(const ValueKey('home-hero')), findsOneWidget);
+    expect(find.text('Cursos en progreso'), findsOneWidget);
     expect(find.text('Cálculo II'), findsOneWidget);
     expect(find.text('Física I'), findsOneWidget);
     expect(find.text('Aprobado'), findsNothing);
-    expect(find.text('TUS GRUPOS'), findsOneWidget);
+    expect(find.text('Mis grupos'), findsOneWidget);
     expect(find.text('Equipo Alpha'), findsOneWidget);
     expect(find.text('INVITACIONES PENDIENTES'), findsOneWidget);
     expect(find.text('Beta'), findsOneWidget);
-    expect(find.text('APUNTES RECIENTES'), findsOneWidget);
+    expect(find.text('Apuntes recientes'), findsOneWidget);
     expect(find.text('Apunte de prueba'), findsOneWidget);
-    expect(find.text('PRÓXIMAS FECHAS'), findsOneWidget);
+    expect(find.text('Próximas fechas'), findsOneWidget);
+    expect(find.text('PRÓXIMAS 2 SEMANAS'), findsOneWidget);
     expect(find.text('Entrega TP'), findsOneWidget);
-    expect(find.text('ACCIONES RÁPIDAS'), findsOneWidget);
+    expect(find.byKey(const ValueKey('home-create-note')), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
 
@@ -280,7 +283,9 @@ void main() {
     await tester.tap(find.text('VER GRUPOS'));
     await tester.tap(find.text('VER APUNTES'));
     await tester.tap(find.text('VER HORARIO'));
-    await tester.tap(find.text('NUEVO APUNTE'));
+    await tester.ensureVisible(find.text('CREAR APUNTE'));
+    await tester.tap(find.text('CREAR APUNTE'));
+    await tester.ensureVisible(find.text('CALCULADORA'));
     await tester.tap(find.text('CALCULADORA'));
     await tester.pump();
 
@@ -355,7 +360,8 @@ void main() {
     );
 
     expect(find.text('INICIO'), findsOneWidget);
-    expect(find.text('CURSOS EN CURSO'), findsOneWidget);
+    expect(find.text('Cursos en progreso'), findsOneWidget);
+    expect(find.byKey(const ValueKey('home-hero')), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
 }
