@@ -27,6 +27,7 @@ void main() {
             'photo_thumb_url': 'data:image/png;base64,thumb',
             'phone': '+569',
             'institution': 'UCT',
+            'career': 'Ingeniería Civil Informática',
             'description': 'Hola',
             'visibility': 'public',
           }),
@@ -40,6 +41,7 @@ void main() {
     final p = await service.getProfile();
     expect(p.displayName, 'Ana');
     expect(p.institution, 'UCT');
+    expect(p.career, 'Ingeniería Civil Informática');
     expect(p.visibility, 'public');
     expect(p.photoThumbUrl, 'data:image/png;base64,thumb');
   });
@@ -168,12 +170,14 @@ void main() {
         final body = jsonDecode(request.body) as Map<String, dynamic>;
         expect(body.containsKey('user_id'), isFalse);
         expect(body['display_name'], 'Ana B');
+        expect(body['career'], 'Ingeniería Civil Informática');
         return http.Response(
           jsonEncode(<String, dynamic>{
             'display_name': 'Ana B',
             'photo_url': null,
             'phone': null,
             'institution': 'UCT',
+            'career': 'Ingeniería Civil Informática',
             'description': 'Hola',
             'visibility': 'private',
           }),
@@ -187,8 +191,10 @@ void main() {
     final updated = await service.patchProfile(<String, dynamic>{
       'display_name': 'Ana B',
       'visibility': 'private',
+      'career': 'Ingeniería Civil Informática',
     });
     expect(updated.displayName, 'Ana B');
     expect(updated.visibility, 'private');
+    expect(updated.career, 'Ingeniería Civil Informática');
   });
 }

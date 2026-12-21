@@ -52,7 +52,7 @@ func TestAuthIntegration_AccountDeletionPreservesRowsUntilCompleteAndCascades(t 
 
 	createFixture := func(email string) string {
 		t.Helper()
-		user, err := users.CreateUser(ctx, email, "synthetic-password-hash", "QA account", nil, nil, nil, nil, nil)
+		user, err := users.CreateUser(ctx, email, "synthetic-password-hash", "QA account", nil, nil, nil, nil, nil, nil)
 		if err != nil {
 			t.Fatalf("create identity fixture: %v", err)
 		}
@@ -165,7 +165,7 @@ func TestAuthIntegrationLoginAndRefreshAreBlockedAfterDeletionBegins(t *testing.
 	pool := setupIntegrationPool(t)
 	ctx := context.Background()
 	users := repository.NewUserRepository(pool)
-	user, err := users.CreateUser(ctx, "deleting-account@example.test", "synthetic-hash", "Deleting account", nil, nil, nil, nil, nil)
+	user, err := users.CreateUser(ctx, "deleting-account@example.test", "synthetic-hash", "Deleting account", nil, nil, nil, nil, nil, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -206,7 +206,7 @@ func TestAuthIntegrationAccountGateDoesNotConsumeBusinessPool(t *testing.T) {
 	users := repository.NewUserRepository(pool)
 	var userIDs []string
 	for _, email := range []string{"gate-one@example.test", "gate-two@example.test"} {
-		user, err := users.CreateUser(ctx, email, "synthetic-hash", "Pool gate", nil, nil, nil, nil, nil)
+		user, err := users.CreateUser(ctx, email, "synthetic-hash", "Pool gate", nil, nil, nil, nil, nil, nil)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -237,7 +237,7 @@ func TestAuthIntegration_InFlightRequestFinishesBeforeDeleteAndOldJWTIsBlocked(t
 	pool := setupIntegrationPool(t)
 	ctx := context.Background()
 	users := repository.NewUserRepository(pool)
-	user, err := users.CreateUser(ctx, "lock-delete@test.invalid", "synthetic-password-hash", "QA account", nil, nil, nil, nil, nil)
+	user, err := users.CreateUser(ctx, "lock-delete@test.invalid", "synthetic-password-hash", "QA account", nil, nil, nil, nil, nil, nil)
 	if err != nil {
 		t.Fatal(err)
 	}

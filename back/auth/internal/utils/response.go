@@ -32,6 +32,7 @@ const (
 	ErrEmailTaken         = "email_taken"
 	ErrInvalidDisplayName = "invalid_display_name"
 	ErrInvalidVisibility  = "invalid_visibility"
+	ErrInvalidCareer      = "invalid_career"
 	ErrInvalidCredentials = "invalid_credentials"
 	ErrUnauthorized       = "unauthorized"
 	ErrForbidden          = "forbidden"
@@ -61,6 +62,8 @@ func MessageForCode(code string) string {
 		return "display_name requerido (1-100 caracteres, no vacío)"
 	case ErrInvalidVisibility:
 		return "visibility debe ser public o private"
+	case ErrInvalidCareer:
+		return "career excede 200 caracteres"
 	case ErrInvalidCredentials:
 		return "Credenciales inválidas"
 	case ErrUnauthorized:
@@ -98,7 +101,7 @@ func MessageForCode(code string) string {
 func StatusForCode(code string) int {
 	switch code {
 	case ErrInvalidEmail, ErrWeakPassword, ErrInvalidDisplayName, ErrInvalidVisibility,
-		ErrEmailMismatch, ErrInvalidRedirect:
+		ErrInvalidCareer, ErrEmailMismatch, ErrInvalidRedirect:
 		return http.StatusBadRequest
 	case ErrEmailTaken, ErrAdminSelfChange, ErrCannotSuspendAdmin:
 		return http.StatusConflict

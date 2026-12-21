@@ -221,11 +221,16 @@ void main() {
     await tester.enterText(fields.at(0), 'Ana Pérez');
     await tester.enterText(fields.at(1), 'registro@alu.uct.cl');
     await tester.enterText(fields.at(2), 'Universidad Católica de Temuco');
-    await tester.enterText(fields.at(3), 'Pass1234');
+    await tester.enterText(fields.at(3), 'Ingeniería Civil Informática');
+    await tester.enterText(fields.at(4), 'Pass1234');
     await tester.tap(find.text('CREAR MI CUENTA'));
     await tester.pumpAndSettle();
 
     expect(backend.paths, ['/auth/register']); // no inicia sesión
+    final registerBody =
+        jsonDecode(backend.requests.single.body) as Map<String, dynamic>;
+    expect(registerBody['institution'], 'Universidad Católica de Temuco');
+    expect(registerBody['career'], 'Ingeniería Civil Informática');
     expect(find.text('CUENTA CREADA - CONFIRMA TU CORREO'), findsOneWidget);
     expect(find.byType(EmailVerificationScreen), findsOneWidget);
     expect(_prefilledEmail(tester), 'registro@alu.uct.cl');

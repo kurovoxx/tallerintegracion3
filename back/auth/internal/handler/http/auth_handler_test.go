@@ -24,14 +24,16 @@ func init() { gin.SetMode(gin.TestMode) }
 // mocks para handler (reutiliza lógica de service test)
 
 type mockUserRepoH struct {
-	users map[string]*model.User
+	users      map[string]*model.User
+	lastCareer *string
 }
 
 func newMockUserRepoH() *mockUserRepoH {
 	return &mockUserRepoH{users: make(map[string]*model.User)}
 }
 
-func (m *mockUserRepoH) CreateUser(ctx context.Context, email, passwordHash, displayName string, photoURL, phone, institution, description, visibility *string) (*model.User, error) {
+func (m *mockUserRepoH) CreateUser(ctx context.Context, email, passwordHash, displayName string, photoURL, phone, institution, description, visibility, career *string) (*model.User, error) {
+	m.lastCareer = career
 	email = strings.ToLower(strings.TrimSpace(email))
 	if _, ok := m.users[email]; ok {
 		return nil, &mockErrH{msg: "email_taken: duplicate"}
@@ -816,3 +818,61 @@ func TestAuthHandler_Logout_NoEmiteTokens(t *testing.T) {
 // Evitar imports no usados
 var _ = repository.GenerateRawToken
 var _ = bcrypt.CompareHashAndPassword
+
+func TestAuthHandler_Register_CareerSeForwarda(t *testing.T) {
+	repo := newMockUserRepoH()
+	jwtSvc, _ := service.NuevoJWTService(service.ConfiguracionJWT{
+		ClaveSecreta: []byte("handler-test-secret-32-chars-long"),
+		Issuer:       "apuntes-auth",
+		Audience:     "apuntes-client",
+		Duracion:     15 * time.Minute,
+	})
+	svc := service.NewAuthService(repo, &mockRefreshH{}, jwtSvc, 900, 604800)
+	h := NewAuthHandler(svc)
+
+	body, _ := json.Marshal(map[string]string{
+		"email":    "career@test.invalid",
+		"password": "Pass1234",
+		"career":   "  Ingeniería Civil Informática  ",
+	})
+	w := httptest.NewRecorder()
+	c, _ := gin.CreateTestContext(w)
+	c.Request = httptest.NewRequest("POST", "/auth/register", bytes.NewReader(body))
+	c.Request.Header.Set("Content-Type", "application/json")
+	h.Register(c)
+	if w.Code != http.StatusCreated {
+		t.Fatalf("esperado 201, got %d %s", w.Code, w.Body.String())
+	}
+	if repo.lastCareer == nil || *repo.lastCareer != "Ingeniería Civil Informática" {
+		t.Fatalf("career debe normalizarse y llegar al repositorio, got %v", repo.lastCareer)
+	}
+}
+
+func TestAuthHandler_Register_CareerLargo_400(t *testing.T) {
+	repo := newMockUserRepoH()
+	jwtSvc, _ := service.NuevoJWTService(service.ConfiguracionJWT{
+		ClaveSecreta: []byte("handler-test-secret-32-chars-long"),
+		Issuer:       "apuntes-auth",
+		Audience:     "apuntes-client",
+		Duracion:     15 * time.Minute,
+	})
+	svc := service.NewAuthService(repo, &mockRefreshH{}, jwtSvc, 900, 604800)
+	h := NewAuthHandler(svc)
+
+	body, _ := json.Marshal(map[string]string{
+		"email":    "careerlong@test.invalid",
+		"password": "Pass1234",
+		"career":   strings.Repeat("a", 201),
+	})
+	w := httptest.NewRecorder()
+	c, _ := gin.CreateTestContext(w)
+	c.Request = httptest.NewRequest("POST", "/auth/register", bytes.NewReader(body))
+	c.Request.Header.Set("Content-Type", "application/json")
+	h.Register(c)
+	if w.Code != http.StatusBadRequest {
+		t.Fatalf("esperado 400 career larga, got %d %s", w.Code, w.Body.String())
+	}
+	if repo.lastCareer != nil {
+		t.Fatal("no debe crearse usuario con career >200")
+	}
+}

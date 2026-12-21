@@ -18,6 +18,7 @@ import (
 type mockUserRepo struct {
 	usersByEmail map[string]*model.User
 	usersByID    map[string]*model.User
+	lastCareer   *string
 }
 
 func newMockUserRepo() *mockUserRepo {
@@ -27,7 +28,8 @@ func newMockUserRepo() *mockUserRepo {
 	}
 }
 
-func (m *mockUserRepo) CreateUser(ctx context.Context, email, passwordHash, displayName string, photoURL, phone, institution, description, visibility *string) (*model.User, error) {
+func (m *mockUserRepo) CreateUser(ctx context.Context, email, passwordHash, displayName string, photoURL, phone, institution, description, visibility, career *string) (*model.User, error) {
+	m.lastCareer = career
 	// Simula repo real: valida display_name y inserta
 	email = strings.ToLower(strings.TrimSpace(email))
 	if _, exists := m.usersByEmail[email]; exists {
@@ -171,7 +173,7 @@ func newJWTForTest(t *testing.T) *JWTService {
 func TestRegister_SinRole_Exitoso(t *testing.T) {
 	repo := newMockUserRepo()
 	svc := NewAuthService(repo, newMockRefreshRepo(), newJWTForTest(t), 900, 604800)
-	user, err := svc.Register(context.Background(), "newuser@example.invalid", "Pass1234", nil, nil, nil, nil, nil, nil)
+	user, err := svc.Register(context.Background(), "newuser@example.invalid", "Pass1234", nil, nil, nil, nil, nil, nil, nil)
 	if err != nil {
 		t.Fatalf("register sin role debe ser exitoso, got %v", err)
 	}
@@ -194,7 +196,7 @@ func TestRegister_NoExigeRole(t *testing.T) {
 	repo := newMockUserRepo()
 	svc := NewAuthService(repo, newMockRefreshRepo(), newJWTForTest(t), 900, 604800)
 	// No se pasa role, debe funcionar
-	_, err := svc.Register(context.Background(), "norole@example.invalid", "Pass1234", nil, nil, nil, nil, nil, nil)
+	_, err := svc.Register(context.Background(), "norole@example.invalid", "Pass1234", nil, nil, nil, nil, nil, nil, nil)
 	if err != nil {
 		t.Fatalf("no debe exigir role, got %v", err)
 	}
@@ -204,7 +206,7 @@ func TestRegister_NoExigeRole(t *testing.T) {
 func TestRegister_NoDevuelveRole(t *testing.T) {
 	repo := newMockUserRepo()
 	svc := NewAuthService(repo, newMockRefreshRepo(), newJWTForTest(t), 900, 604800)
-	user, err := svc.Register(context.Background(), "noreturnrole@example.invalid", "Pass1234", nil, nil, nil, nil, nil, nil)
+	user, err := svc.Register(context.Background(), "noreturnrole@example.invalid", "Pass1234", nil, nil, nil, nil, nil, nil, nil)
 	if err != nil {
 		t.Fatalf("err %v", err)
 	}
@@ -220,11 +222,11 @@ func TestRegister_NoDevuelveRole(t *testing.T) {
 func TestRegister_EmailDuplicado_409(t *testing.T) {
 	repo := newMockUserRepo()
 	svc := NewAuthService(repo, newMockRefreshRepo(), newJWTForTest(t), 900, 604800)
-	_, err := svc.Register(context.Background(), "dup@example.invalid", "Pass1234", nil, nil, nil, nil, nil, nil)
+	_, err := svc.Register(context.Background(), "dup@example.invalid", "Pass1234", nil, nil, nil, nil, nil, nil, nil)
 	if err != nil {
 		t.Fatalf("primer registro %v", err)
 	}
-	_, err = svc.Register(context.Background(), "dup@example.invalid", "Pass1234", nil, nil, nil, nil, nil, nil)
+	_, err = svc.Register(context.Background(), "dup@example.invalid", "Pass1234", nil, nil, nil, nil, nil, nil, nil)
 	if err == nil {
 		t.Fatal("esperaba email_taken")
 	}
@@ -238,7 +240,7 @@ func TestRegister_EmailDuplicado_409(t *testing.T) {
 func TestRegister_EmailInvalido_400(t *testing.T) {
 	repo := newMockUserRepo()
 	svc := NewAuthService(repo, newMockRefreshRepo(), newJWTForTest(t), 900, 604800)
-	_, err := svc.Register(context.Background(), "no-email", "Pass1234", nil, nil, nil, nil, nil, nil)
+	_, err := svc.Register(context.Background(), "no-email", "Pass1234", nil, nil, nil, nil, nil, nil, nil)
 	if err == nil {
 		t.Fatal("esperado invalid_email")
 	}
@@ -252,7 +254,7 @@ func TestRegister_EmailInvalido_400(t *testing.T) {
 func TestRegister_PasswordInvalida_400(t *testing.T) {
 	repo := newMockUserRepo()
 	svc := NewAuthService(repo, newMockRefreshRepo(), newJWTForTest(t), 900, 604800)
-	_, err := svc.Register(context.Background(), "valid@example.invalid", "123", nil, nil, nil, nil, nil, nil) // débil
+	_, err := svc.Register(context.Background(), "valid@example.invalid", "123", nil, nil, nil, nil, nil, nil, nil) // débil
 	if err == nil {
 		t.Fatal("esperado weak_password")
 	}
@@ -268,7 +270,7 @@ func TestLogin_Valido_SinRole_JWT(t *testing.T) {
 	jwtSvc := newJWTForTest(t)
 	svc := NewAuthService(repo, newMockRefreshRepo(), jwtSvc, 900, 604800)
 	// Registrar primero
-	_, err := svc.Register(context.Background(), "loginuser@example.invalid", "Pass1234", nil, nil, nil, nil, nil, nil)
+	_, err := svc.Register(context.Background(), "loginuser@example.invalid", "Pass1234", nil, nil, nil, nil, nil, nil, nil)
 	if err != nil {
 		t.Fatalf("register %v", err)
 	}
@@ -323,7 +325,7 @@ func TestLogin_Valido_SinRole_JWT(t *testing.T) {
 func TestLogin_CredencialesInvalidas_401(t *testing.T) {
 	repo := newMockUserRepo()
 	svc := NewAuthService(repo, newMockRefreshRepo(), newJWTForTest(t), 900, 604800)
-	svc.Register(context.Background(), "login2@example.invalid", "Pass1234", nil, nil, nil, nil, nil, nil)
+	svc.Register(context.Background(), "login2@example.invalid", "Pass1234", nil, nil, nil, nil, nil, nil, nil)
 	_, err := svc.Login(context.Background(), "login2@example.invalid", "WrongPass1")
 	if err == nil {
 		t.Fatal("esperado invalid_credentials")
@@ -344,7 +346,7 @@ func TestNoExisteValidacionRole(t *testing.T) {
 	svc := NewAuthService(repo, newMockRefreshRepo(), newJWTForTest(t), 900, 604800)
 	// Intentar registrar con payload que antes hubiera sido role inválido — ahora debe ignorarse
 	// Como Register ya no recibe role, el registro debe ser exitoso aunque antes hubiera sido "admin"
-	user, err := svc.Register(context.Background(), "norole2@example.invalid", "Pass1234", nil, nil, nil, nil, nil, nil)
+	user, err := svc.Register(context.Background(), "norole2@example.invalid", "Pass1234", nil, nil, nil, nil, nil, nil, nil)
 	if err != nil {
 		t.Fatalf("register sin role no debe fallar por role, got %v", err)
 	}
@@ -360,7 +362,7 @@ func TestNoExisteValidacionRole(t *testing.T) {
 func TestRegister_DisplayNameDerivadoDelEmail(t *testing.T) {
 	repo := newMockUserRepo()
 	svc := NewAuthService(repo, newMockRefreshRepo(), newJWTForTest(t), 900, 604800)
-	user, err := svc.Register(context.Background(), "juan.perez@example.invalid", "Pass1234", nil, nil, nil, nil, nil, nil)
+	user, err := svc.Register(context.Background(), "juan.perez@example.invalid", "Pass1234", nil, nil, nil, nil, nil, nil, nil)
 	if err != nil {
 		t.Fatalf("err %v", err)
 	}
@@ -368,7 +370,7 @@ func TestRegister_DisplayNameDerivadoDelEmail(t *testing.T) {
 		t.Fatal("user nil")
 	}
 	custom := "Mi Nombre"
-	user2, err := svc.Register(context.Background(), "otro@example.invalid", "Pass1234", &custom, nil, nil, nil, nil, nil)
+	user2, err := svc.Register(context.Background(), "otro@example.invalid", "Pass1234", &custom, nil, nil, nil, nil, nil, nil)
 	if err != nil {
 		t.Fatalf("custom display_name %v", err)
 	}
@@ -381,7 +383,7 @@ func TestRegister_DisplayNameExplicitoValido(t *testing.T) {
 	repo := newMockUserRepo()
 	svc := NewAuthService(repo, newMockRefreshRepo(), newJWTForTest(t), 900, 604800)
 	display := "Nombre Valido"
-	user, err := svc.Register(context.Background(), "explicitvalid@example.invalid", "Pass1234", &display, nil, nil, nil, nil, nil)
+	user, err := svc.Register(context.Background(), "explicitvalid@example.invalid", "Pass1234", &display, nil, nil, nil, nil, nil, nil)
 	if err != nil {
 		t.Fatalf("display_name explícito válido debe pasar, got %v", err)
 	}
@@ -394,7 +396,7 @@ func TestRegister_DisplayNameExplicitoVacio_Deriva(t *testing.T) {
 	repo := newMockUserRepo()
 	svc := NewAuthService(repo, newMockRefreshRepo(), newJWTForTest(t), 900, 604800)
 	empty := ""
-	user, err := svc.Register(context.Background(), "vacio@example.invalid", "Pass1234", &empty, nil, nil, nil, nil, nil)
+	user, err := svc.Register(context.Background(), "vacio@example.invalid", "Pass1234", &empty, nil, nil, nil, nil, nil, nil)
 	if err != nil {
 		t.Fatalf("display_name vacío debe derivar del email y no fallar, got %v", err)
 	}
@@ -403,7 +405,7 @@ func TestRegister_DisplayNameExplicitoVacio_Deriva(t *testing.T) {
 	}
 	// También con espacios
 	spaces := "   "
-	user2, err := svc.Register(context.Background(), "vacio2@example.invalid", "Pass1234", &spaces, nil, nil, nil, nil, nil)
+	user2, err := svc.Register(context.Background(), "vacio2@example.invalid", "Pass1234", &spaces, nil, nil, nil, nil, nil, nil)
 	if err != nil {
 		t.Fatalf("display_name espacios debe derivar, got %v", err)
 	}
@@ -419,7 +421,7 @@ func TestRegister_DisplayNameExplicitoLargo_400(t *testing.T) {
 	for i := 0; i < 101; i++ {
 		largo += "a"
 	}
-	_, err := svc.Register(context.Background(), "largo@example.invalid", "Pass1234", &largo, nil, nil, nil, nil, nil)
+	_, err := svc.Register(context.Background(), "largo@example.invalid", "Pass1234", &largo, nil, nil, nil, nil, nil, nil)
 	if err == nil {
 		t.Fatal("esperado invalid_display_name por >100")
 	}
@@ -438,7 +440,7 @@ func TestRegister_EmailLocalPartLargo_TruncaA100(t *testing.T) {
 	}
 	email := local + "@example.invalid"
 	// email local 150 >100, pero email total 150+1+15=166 <255, válido
-	user, err := svc.Register(context.Background(), email, "Pass1234", nil, nil, nil, nil, nil, nil)
+	user, err := svc.Register(context.Background(), email, "Pass1234", nil, nil, nil, nil, nil, nil, nil)
 	if err != nil {
 		t.Fatalf("email local largo debe truncar display_name a 100 y no fallar, got %v", err)
 	}
@@ -456,7 +458,7 @@ func TestRegister_EmailLocalPartVacio_FallbackUsuario(t *testing.T) {
 	repo := newMockUserRepo()
 	svc := NewAuthService(repo, newMockRefreshRepo(), newJWTForTest(t), 900, 604800)
 	// Email normal debe derivar local-part, no fallback
-	user, err := svc.Register(context.Background(), "normal@example.invalid", "Pass1234", nil, nil, nil, nil, nil, nil)
+	user, err := svc.Register(context.Background(), "normal@example.invalid", "Pass1234", nil, nil, nil, nil, nil, nil, nil)
 	if err != nil {
 		t.Fatalf("err %v", err)
 	}
@@ -477,7 +479,7 @@ func TestRefresh_Valido_Rota(t *testing.T) {
 	jwtSvc := newJWTForTest(t)
 	svc := NewAuthService(repo, refreshRepo, jwtSvc, 900, 604800)
 	// Registrar y login para obtener refresh_token
-	_, err := svc.Register(context.Background(), "refresh1@example.invalid", "Pass1234", nil, nil, nil, nil, nil, nil)
+	_, err := svc.Register(context.Background(), "refresh1@example.invalid", "Pass1234", nil, nil, nil, nil, nil, nil, nil)
 	if err != nil {
 		t.Fatalf("register %v", err)
 	}
@@ -535,7 +537,7 @@ func TestRefresh_TokenRevocado_401(t *testing.T) {
 	repo := newMockUserRepo()
 	refreshRepo := newMockRefreshRepo()
 	svc := NewAuthService(repo, refreshRepo, newJWTForTest(t), 900, 604800)
-	svc.Register(context.Background(), "revoked@example.invalid", "Pass1234", nil, nil, nil, nil, nil, nil)
+	svc.Register(context.Background(), "revoked@example.invalid", "Pass1234", nil, nil, nil, nil, nil, nil, nil)
 	loginRes, _ := svc.Login(context.Background(), "revoked@example.invalid", "Pass1234")
 	oldRefresh := loginRes.RefreshToken
 	// Primera rotación revoca el viejo
@@ -556,7 +558,7 @@ func TestRefresh_TokenExpirado_401(t *testing.T) {
 	refreshRepo := newMockRefreshRepo()
 	jwtSvc := newJWTForTest(t)
 	svc := NewAuthService(repo, refreshRepo, jwtSvc, 900, 604800)
-	svc.Register(context.Background(), "expired@example.invalid", "Pass1234", nil, nil, nil, nil, nil, nil)
+	svc.Register(context.Background(), "expired@example.invalid", "Pass1234", nil, nil, nil, nil, nil, nil, nil)
 	// Crear manualmente un refresh_token expirado
 	raw, hash, _ := repository.GenerateRawToken()
 	// Guardar con expires_at en pasado
@@ -589,7 +591,7 @@ func TestRefresh_ReutilizacionTokenViejo_Falla(t *testing.T) {
 	repo := newMockUserRepo()
 	refreshRepo := newMockRefreshRepo()
 	svc := NewAuthService(repo, refreshRepo, newJWTForTest(t), 900, 604800)
-	svc.Register(context.Background(), "reuse@example.invalid", "Pass1234", nil, nil, nil, nil, nil, nil)
+	svc.Register(context.Background(), "reuse@example.invalid", "Pass1234", nil, nil, nil, nil, nil, nil, nil)
 	loginRes, _ := svc.Login(context.Background(), "reuse@example.invalid", "Pass1234")
 	oldRefresh := loginRes.RefreshToken
 	// Primer refresh ok
@@ -628,7 +630,7 @@ func TestLogout_Activo_204_Revocado(t *testing.T) {
 	repo := newMockUserRepo()
 	refreshRepo := newMockRefreshRepo()
 	svc := NewAuthService(repo, refreshRepo, newJWTForTest(t), 900, 604800)
-	svc.Register(context.Background(), "logout1@example.invalid", "Pass1234", nil, nil, nil, nil, nil, nil)
+	svc.Register(context.Background(), "logout1@example.invalid", "Pass1234", nil, nil, nil, nil, nil, nil, nil)
 	loginRes, _ := svc.Login(context.Background(), "logout1@example.invalid", "Pass1234")
 	err := svc.Logout(context.Background(), loginRes.RefreshToken)
 	if err != nil {
@@ -644,7 +646,7 @@ func TestLogout_YaRevocado_204(t *testing.T) {
 	repo := newMockUserRepo()
 	refreshRepo := newMockRefreshRepo()
 	svc := NewAuthService(repo, refreshRepo, newJWTForTest(t), 900, 604800)
-	svc.Register(context.Background(), "logout2@example.invalid", "Pass1234", nil, nil, nil, nil, nil, nil)
+	svc.Register(context.Background(), "logout2@example.invalid", "Pass1234", nil, nil, nil, nil, nil, nil, nil)
 	loginRes, _ := svc.Login(context.Background(), "logout2@example.invalid", "Pass1234")
 	svc.Logout(context.Background(), loginRes.RefreshToken)        // primera vez revoca
 	err := svc.Logout(context.Background(), loginRes.RefreshToken) // segunda vez ya revocado
@@ -676,7 +678,7 @@ func TestLogout_Expirado_204_Revocado(t *testing.T) {
 	repo := newMockUserRepo()
 	refreshRepo := newMockRefreshRepo()
 	svc := NewAuthService(repo, refreshRepo, newJWTForTest(t), 900, 604800)
-	svc.Register(context.Background(), "logoutexp@example.invalid", "Pass1234", nil, nil, nil, nil, nil, nil)
+	svc.Register(context.Background(), "logoutexp@example.invalid", "Pass1234", nil, nil, nil, nil, nil, nil, nil)
 	user, _ := repo.GetByEmail(context.Background(), "logoutexp@example.invalid")
 	raw, hash, _ := repository.GenerateRawToken()
 	refreshRepo.Create(context.Background(), user.ID, hash, nil, time.Now().Add(-1*time.Hour)) // expirado
@@ -693,7 +695,7 @@ func TestLogout_Expirado_204_Revocado(t *testing.T) {
 func TestLogout_BodyVacio_400(t *testing.T) {
 	repo := newMockUserRepo()
 	svc := NewAuthService(repo, newMockRefreshRepo(), newJWTForTest(t), 900, 604800)
-	_, err := svc.Register(context.Background(), "x@example.invalid", "Pass1234", nil, nil, nil, nil, nil, nil)
+	_, err := svc.Register(context.Background(), "x@example.invalid", "Pass1234", nil, nil, nil, nil, nil, nil, nil)
 	if err != nil {
 		t.Fatalf("register %v", err)
 	}
@@ -714,7 +716,7 @@ func TestLogout_NoEmiteTokens(t *testing.T) {
 	repo := newMockUserRepo()
 	refreshRepo := newMockRefreshRepo()
 	svc := NewAuthService(repo, refreshRepo, newJWTForTest(t), 900, 604800)
-	svc.Register(context.Background(), "noemit@example.invalid", "Pass1234", nil, nil, nil, nil, nil, nil)
+	svc.Register(context.Background(), "noemit@example.invalid", "Pass1234", nil, nil, nil, nil, nil, nil, nil)
 	loginRes, _ := svc.Login(context.Background(), "noemit@example.invalid", "Pass1234")
 	err := svc.Logout(context.Background(), loginRes.RefreshToken)
 	if err != nil {
@@ -732,3 +734,45 @@ func TestLogout_NoEmiteTokens(t *testing.T) {
 // Evitar import no usado
 var _ = repository.GenerateRawToken
 var _ = bcrypt.CompareHashAndPassword
+
+func TestRegister_PersisteCareer(t *testing.T) {
+	repo := newMockUserRepo()
+	svc := NewAuthService(repo, newMockRefreshRepo(), newJWTForTest(t), 900, 604800)
+	career := "  Ingeniería Civil Informática  "
+	user, err := svc.Register(context.Background(), "career@example.invalid", "Pass1234", nil, nil, nil, nil, nil, nil, &career)
+	if err != nil {
+		t.Fatalf("register con career debe ser exitoso, got %v", err)
+	}
+	if user == nil || user.Email != "career@example.invalid" {
+		t.Fatalf("usuario inesperado: %+v", user)
+	}
+	if repo.lastCareer == nil || *repo.lastCareer != "Ingeniería Civil Informática" {
+		t.Fatalf("career debe normalizarse y llegar al repositorio, got %v", repo.lastCareer)
+	}
+}
+
+func TestRegister_CareerVacio_SeNormalizaNil(t *testing.T) {
+	repo := newMockUserRepo()
+	svc := NewAuthService(repo, newMockRefreshRepo(), newJWTForTest(t), 900, 604800)
+	career := "   "
+	if _, err := svc.Register(context.Background(), "careerblank@example.invalid", "Pass1234", nil, nil, nil, nil, nil, nil, &career); err != nil {
+		t.Fatalf("register con career vacío debe ser exitoso, got %v", err)
+	}
+	if repo.lastCareer != nil {
+		t.Fatalf("career vacío debe normalizarse a nil, got %q", *repo.lastCareer)
+	}
+}
+
+func TestRegister_CareerLargo_400(t *testing.T) {
+	repo := newMockUserRepo()
+	svc := NewAuthService(repo, newMockRefreshRepo(), newJWTForTest(t), 900, 604800)
+	largo := strings.Repeat("a", 201)
+	_, err := svc.Register(context.Background(), "careerlong@example.invalid", "Pass1234", nil, nil, nil, nil, nil, nil, &largo)
+	if err == nil {
+		t.Fatal("esperado invalid_career por >200")
+	}
+	se, ok := err.(*ServiceError)
+	if !ok || se.Code != "invalid_career" {
+		t.Fatalf("esperado invalid_career, got %v", err)
+	}
+}

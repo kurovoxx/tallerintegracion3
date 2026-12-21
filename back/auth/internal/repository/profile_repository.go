@@ -30,11 +30,11 @@ func (r *ProfileRepository) GetByUserID(ctx context.Context, userID string) (*mo
 	var p model.Profile
 	query := `
 		SELECT p.user_id, p.display_name, p.photo_url, p.photo_thumb_url, p.phone,
-		       p.institution, p.description, p.visibility, p.updated_at, u.public_id
+		       p.institution, p.career, p.description, p.visibility, p.updated_at, u.public_id
 		FROM identity.profiles p
 		JOIN identity.users u ON u.id = p.user_id
 		WHERE p.user_id = $1`
-	err := r.pool.QueryRow(ctx, query, userID).Scan(&p.UserID, &p.DisplayName, &p.PhotoURL, &p.PhotoThumbURL, &p.Phone, &p.Institution, &p.Description, &p.Visibility, &p.UpdatedAt, &p.PublicID)
+	err := r.pool.QueryRow(ctx, query, userID).Scan(&p.UserID, &p.DisplayName, &p.PhotoURL, &p.PhotoThumbURL, &p.Phone, &p.Institution, &p.Career, &p.Description, &p.Visibility, &p.UpdatedAt, &p.PublicID)
 	if err != nil {
 		if err == pgx.ErrNoRows {
 			return nil, nil
@@ -81,6 +81,7 @@ type ProfileUpdateRequest struct {
 	PhotoThumbURL *string
 	Phone         *string
 	Institution   *string
+	Career        *string
 	Description   *string
 	Visibility    *string
 }
@@ -141,6 +142,14 @@ func (r *ProfileRepository) Update(ctx context.Context, userID string, req Profi
 			add("institution", v)
 		}
 	}
+	if req.Career != nil {
+		v := strings.TrimSpace(*req.Career)
+		if v == "" {
+			add("career", nil)
+		} else {
+			add("career", v)
+		}
+	}
 	if req.Description != nil {
 		v := strings.TrimSpace(*req.Description)
 		if v == "" {
@@ -167,12 +176,12 @@ func (r *ProfileRepository) Update(ctx context.Context, userID string, req Profi
 		FROM identity.users u
 		WHERE p.user_id = $%d AND u.id = p.user_id
 		RETURNING p.user_id, p.display_name, p.photo_url, p.photo_thumb_url, p.phone,
-		          p.institution, p.description, p.visibility, p.updated_at, u.public_id
+		          p.institution, p.career, p.description, p.visibility, p.updated_at, u.public_id
 	`, strings.Join(setClauses, ", "), argIdx)
 	args = append(args, userID)
 
 	var p model.Profile
-	err := r.pool.QueryRow(ctx, query, args...).Scan(&p.UserID, &p.DisplayName, &p.PhotoURL, &p.PhotoThumbURL, &p.Phone, &p.Institution, &p.Description, &p.Visibility, &p.UpdatedAt, &p.PublicID)
+	err := r.pool.QueryRow(ctx, query, args...).Scan(&p.UserID, &p.DisplayName, &p.PhotoURL, &p.PhotoThumbURL, &p.Phone, &p.Institution, &p.Career, &p.Description, &p.Visibility, &p.UpdatedAt, &p.PublicID)
 	if err != nil {
 		if err == pgx.ErrNoRows {
 			return nil, nil

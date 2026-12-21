@@ -161,6 +161,7 @@ CREATE TABLE identity.profiles (
     photo_thumb_url text, -- Miniatura 96x96 generada por el cliente para listados
     phone varchar(30),
     institution varchar(200),
+    career varchar(200), -- Carrera del usuario (migración auth 011)
     description text,
     visibility varchar(20) NOT NULL DEFAULT 'public' CHECK (visibility IN ('public', 'private')),
     updated_at timestamptz NOT NULL DEFAULT now()

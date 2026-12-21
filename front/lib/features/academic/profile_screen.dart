@@ -23,6 +23,7 @@ import '../../core/services/session_manager.dart';
 import '../notes/drive_sync_signal.dart';
 import '../../core/theme/app_theme.dart';
 import '../../core/widgets/app_error_dialog.dart';
+import '../../core/widgets/career_combobox.dart';
 import '../../core/widgets/neobrutalism.dart';
 import '../../core/widgets/university_combobox.dart';
 import '../auth/account_deletion_dialog.dart';
@@ -136,6 +137,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
   final _nameController = TextEditingController();
   final _phoneController = TextEditingController();
   final _institutionController = TextEditingController();
+  final _careerController = TextEditingController();
   final _descriptionController = TextEditingController();
   // Correo de Google declarado por el usuario para conectar Drive.
   // Viaja como login_hint en OAuth y como expected_email al backend,
@@ -202,6 +204,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
     _nameController.dispose();
     _phoneController.dispose();
     _institutionController.dispose();
+    _careerController.dispose();
     _descriptionController.dispose();
     _googleEmailController.dispose();
     if (widget._serviceOverride == null) _service.dispose();
@@ -277,6 +280,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
     _nameController.text = p.displayName;
     _phoneController.text = p.phone ?? '';
     _institutionController.text = p.institution ?? '';
+    _careerController.text = p.career ?? '';
     _descriptionController.text = p.description ?? '';
 
     setState(() {
@@ -401,6 +405,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
         'display_name': _nameController.text.trim(),
         'phone': _phoneController.text.trim(),
         'institution': _institutionController.text.trim(),
+        'career': _careerController.text.trim(),
         'description': _descriptionController.text.trim(),
         'visibility': _draftVisibility,
         if (_draftPhotoUrl != null) 'photo_url': _draftPhotoUrl,
@@ -1562,6 +1567,9 @@ class _ProfileScreenState extends State<ProfileScreen> {
     final institution = (p.institution == null || p.institution!.trim().isEmpty)
         ? 'No informada'
         : p.institution!.trim();
+    final career = (p.career == null || p.career!.trim().isEmpty)
+        ? 'No informada'
+        : p.career!.trim();
     final phone = (p.phone == null || p.phone!.trim().isEmpty)
         ? 'No informado'
         : p.phone!.trim();
@@ -1583,6 +1591,12 @@ class _ProfileScreenState extends State<ProfileScreen> {
             icon: Icons.apartment_rounded,
             label: 'INSTITUCIÓN',
             value: institution,
+          ),
+          const SizedBox(height: AppDimens.spaceMd),
+          _SummaryRow(
+            icon: Icons.school_rounded,
+            label: 'CARRERA',
+            value: career,
           ),
           const SizedBox(height: AppDimens.spaceMd),
           _SummaryRow(
@@ -1810,6 +1824,15 @@ class _ProfileScreenState extends State<ProfileScreen> {
             UniversityCombobox(
               controller: _institutionController,
               elevated: true,
+            ),
+            const SizedBox(height: AppDimens.spaceLg),
+            const AppFieldLabel('CARRERA'),
+            const SizedBox(height: AppDimens.spaceSm),
+            CareerCombobox(
+              controller: _careerController,
+              elevated: true,
+              inputKey: const ValueKey('profile-career-input'),
+              suggestionsKey: const ValueKey('profile-career-suggestions'),
             ),
             const SizedBox(height: AppDimens.spaceLg),
             _ProfileTextField(

@@ -27,7 +27,7 @@ func NewUserRepository(pool *pgxpool.Pool) *UserRepository {
 // display_name es obligatorio para identity.profiles (NOT NULL) — si Register no lo recibe, se deriva del email en Service.
 // visibility default private. Campos opcionales nulables se persisten NULL si nil.
 // Rollback atómico si falla alguna.
-func (r *UserRepository) CreateUser(ctx context.Context, email, passwordHash, displayName string, photoURL, phone, institution, description, visibility *string) (*model.User, error) {
+func (r *UserRepository) CreateUser(ctx context.Context, email, passwordHash, displayName string, photoURL, phone, institution, description, visibility, career *string) (*model.User, error) {
 	email = strings.ToLower(strings.TrimSpace(email))
 	displayName = strings.TrimSpace(displayName)
 	if displayName == "" {
@@ -62,6 +62,14 @@ func (r *UserRepository) CreateUser(ctx context.Context, email, passwordHash, di
 			*institution = v
 		}
 	}
+	if career != nil {
+		v := strings.TrimSpace(*career)
+		if v == "" {
+			career = nil
+		} else {
+			*career = v
+		}
+	}
 	if description != nil {
 		v := strings.TrimSpace(*description)
 		if v == "" {
@@ -86,7 +94,7 @@ func (r *UserRepository) CreateUser(ctx context.Context, email, passwordHash, di
 	const maxPublicIDAttempts = 5
 	var lastErr error
 	for attempt := 0; attempt < maxPublicIDAttempts; attempt++ {
-		u, err := r.createUserOnce(ctx, email, passwordHash, displayName, photoURL, phone, institution, description, visibilityVal)
+		u, err := r.createUserOnce(ctx, email, passwordHash, displayName, photoURL, phone, institution, career, description, visibilityVal)
 		if err == nil {
 			return u, nil
 		}
@@ -102,7 +110,7 @@ func (r *UserRepository) CreateUser(ctx context.Context, email, passwordHash, di
 // transacción debe repetirse con un identificador nuevo.
 var errPublicIDCollision = errors.New("public_id collision")
 
-func (r *UserRepository) createUserOnce(ctx context.Context, email, passwordHash, displayName string, photoURL, phone, institution, description *string, visibilityVal string) (*model.User, error) {
+func (r *UserRepository) createUserOnce(ctx context.Context, email, passwordHash, displayName string, photoURL, phone, institution, career, description *string, visibilityVal string) (*model.User, error) {
 	tx, err := r.pool.Begin(ctx)
 	if err != nil {
 		return nil, fmt.Errorf("begin tx: %w", err)
@@ -137,9 +145,9 @@ func (r *UserRepository) createUserOnce(ctx context.Context, email, passwordHash
 	}
 
 	_, err = tx.Exec(ctx, `
-		INSERT INTO identity.profiles (user_id, display_name, photo_url, phone, institution, description, visibility)
-		VALUES ($1, $2, $3, $4, $5, $6, $7)
-	`, u.ID, displayName, photoURL, phone, institution, description, visibilityVal)
+		INSERT INTO identity.profiles (user_id, display_name, photo_url, phone, institution, career, description, visibility)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
+	`, u.ID, displayName, photoURL, phone, institution, career, description, visibilityVal)
 	if err != nil {
 		log.Printf("create profile failed for user %s (%s): %v", u.ID, displayName, err)
 		return nil, fmt.Errorf("create profile: %w", err)

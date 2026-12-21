@@ -152,7 +152,7 @@ func TestAuthIntegration_RegisterLoginRefreshLogout(t *testing.T) {
 	ctx := context.Background()
 	svc := newIntegrationAuthService(pool)
 
-	user, err := svc.Register(ctx, "integ@test.invalid", "Pass1234", nil, nil, nil, nil, nil, nil)
+	user, err := svc.Register(ctx, "integ@test.invalid", "Pass1234", nil, nil, nil, nil, nil, nil, nil)
 	if err != nil {
 		t.Fatalf("register: %v", err)
 	}
@@ -166,7 +166,7 @@ func TestAuthIntegration_RegisterLoginRefreshLogout(t *testing.T) {
 	}
 
 	// Duplicado -> email_taken (409 a nivel HTTP).
-	if _, err := svc.Register(ctx, "integ@test.invalid", "Pass1234", nil, nil, nil, nil, nil, nil); err == nil {
+	if _, err := svc.Register(ctx, "integ@test.invalid", "Pass1234", nil, nil, nil, nil, nil, nil, nil); err == nil {
 		t.Fatal("duplicado debe fallar")
 	} else if se, ok := err.(*ServiceError); !ok || se.Code != "email_taken" {
 		t.Fatalf("duplicado debe ser email_taken, got %v", err)
@@ -251,7 +251,7 @@ func TestAuthIntegration_LegacyRefreshAndExpiration(t *testing.T) {
 	pool := setupIntegrationPool(t)
 	ctx := context.Background()
 	svc := newIntegrationAuthService(pool)
-	user, err := svc.Register(ctx, "legacy@test.invalid", "Pass1234", nil, nil, nil, nil, nil, nil)
+	user, err := svc.Register(ctx, "legacy@test.invalid", "Pass1234", nil, nil, nil, nil, nil, nil, nil)
 	if err != nil {
 		t.Fatalf("register: %v", err)
 	}
@@ -319,7 +319,7 @@ func TestAuthIntegration_ConcurrentRefreshSameTokenRotatesOnce(t *testing.T) {
 		release:                release,
 	}
 	svc := newIntegrationAuthServiceWithRefreshRepo(pool, refreshRepo)
-	if _, err := svc.Register(ctx, "concurrent@test.invalid", "Pass1234", nil, nil, nil, nil, nil, nil); err != nil {
+	if _, err := svc.Register(ctx, "concurrent@test.invalid", "Pass1234", nil, nil, nil, nil, nil, nil, nil); err != nil {
 		t.Fatalf("register: %v", err)
 	}
 	login, err := svc.Login(ctx, "concurrent@test.invalid", "Pass1234")
@@ -397,7 +397,7 @@ func TestAuthIntegration_FingerprintLookupUsesIndexWithLegacyRows(t *testing.T) 
 	pool := setupIntegrationPool(t)
 	ctx := context.Background()
 	svc := newIntegrationAuthService(pool)
-	if _, err := svc.Register(ctx, "index@test.invalid", "Pass1234", nil, nil, nil, nil, nil, nil); err != nil {
+	if _, err := svc.Register(ctx, "index@test.invalid", "Pass1234", nil, nil, nil, nil, nil, nil, nil); err != nil {
 		t.Fatalf("register: %v", err)
 	}
 	login, err := svc.Login(ctx, "index@test.invalid", "Pass1234")

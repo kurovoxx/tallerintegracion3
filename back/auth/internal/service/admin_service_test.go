@@ -37,7 +37,7 @@ func newPlatformAuth(t *testing.T) (*AuthService, *fakePlatformAccess, *JWTServi
 	repo := newMockUserRepo()
 	jwtSvc := newJWTForTest(t)
 	svc := NewAuthService(repo, newMockRefreshRepo(), jwtSvc, 900, 604800)
-	user, err := svc.Register(context.Background(), "admin@example.invalid", "Pass1234", nil, nil, nil, nil, nil, nil)
+	user, err := svc.Register(context.Background(), "admin@example.invalid", "Pass1234", nil, nil, nil, nil, nil, nil, nil)
 	if err != nil {
 		t.Fatal(err)
 	}

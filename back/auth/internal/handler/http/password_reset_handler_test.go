@@ -24,7 +24,7 @@ func (resetHandlerMailer) SendResetCode(context.Context, string, string) error {
 
 func TestPasswordRecoveryHTTP(t *testing.T) {
 	users := newMockUserRepoH()
-	_, _ = users.CreateUser(context.Background(), "user@example.com", "hash", "User", nil, nil, nil, nil, nil)
+	_, _ = users.CreateUser(context.Background(), "user@example.com", "hash", "User", nil, nil, nil, nil, nil, nil)
 	h := NewPasswordResetHandler(service.NewPasswordResetService(users, resetHandlerStore{}, resetHandlerMailer{}))
 	r := gin.New()
 	r.POST("/auth/forgot-password", h.Forgot)

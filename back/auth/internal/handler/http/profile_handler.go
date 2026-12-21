@@ -30,6 +30,7 @@ type profileResponse struct {
 	PhotoThumbURL *string `json:"photo_thumb_url"`
 	Phone         *string `json:"phone"`
 	Institution   *string `json:"institution"`
+	Career        *string `json:"career"`
 	Description   *string `json:"description"`
 	Visibility    string  `json:"visibility"`
 	// Email (identity.users) agregado de forma backward-compatible:
@@ -61,6 +62,7 @@ type patchProfileRequest struct {
 	PhotoThumbURL *string `json:"photo_thumb_url"`
 	Phone         *string `json:"phone"`
 	Institution   *string `json:"institution"`
+	Career        *string `json:"career"`
 	Description   *string `json:"description"`
 	Visibility    *string `json:"visibility"`
 	// Campos prohibidos: si el cliente intenta enviar user_id, lo ignoramos explícitamente
@@ -81,6 +83,7 @@ func profileFieldsDetail(req patchProfileRequest) string {
 		" has_photo_thumb_url=" + present(req.PhotoThumbURL) +
 		" has_phone=" + present(req.Phone) +
 		" has_institution=" + present(req.Institution) +
+		" has_career=" + present(req.Career) +
 		" has_description=" + present(req.Description) +
 		" has_visibility=" + present(req.Visibility)
 }
@@ -122,6 +125,7 @@ func (h *ProfileHandler) GetProfile(c *gin.Context) {
 		PhotoThumbURL: profile.PhotoThumbURL,
 		Phone:         profile.Phone,
 		Institution:   profile.Institution,
+		Career:        profile.Career,
 		Description:   profile.Description,
 		Visibility:    profile.Visibility,
 		Email:         profile.Email,
@@ -198,7 +202,7 @@ func (h *ProfileHandler) PatchProfile(c *gin.Context) {
 	}
 
 	// Detectar body vacío (todos nil) → 400
-	if req.DisplayName == nil && req.PhotoURL == nil && req.PhotoThumbURL == nil && req.Phone == nil && req.Institution == nil && req.Description == nil && req.Visibility == nil {
+	if req.DisplayName == nil && req.PhotoURL == nil && req.PhotoThumbURL == nil && req.Phone == nil && req.Institution == nil && req.Career == nil && req.Description == nil && req.Visibility == nil {
 		utils.RespondError(c, http.StatusBadRequest, "bad_request", "No hay campos para actualizar")
 		logAuthOp(c, "PatchProfile", http.StatusBadRequest, userID, started, "code=bad_request")
 		return
@@ -210,6 +214,7 @@ func (h *ProfileHandler) PatchProfile(c *gin.Context) {
 		PhotoThumbURL: req.PhotoThumbURL,
 		Phone:         req.Phone,
 		Institution:   req.Institution,
+		Career:        req.Career,
 		Description:   req.Description,
 		Visibility:    req.Visibility,
 	}
@@ -222,7 +227,7 @@ func (h *ProfileHandler) PatchProfile(c *gin.Context) {
 			// Mapear códigos específicos (404 vs 400)
 			if se.Code == "profile_not_found" {
 				status = http.StatusNotFound
-			} else if se.Code == "bad_request" || se.Code == utils.ErrInvalidVisibility || se.Code == utils.ErrInvalidDisplayName || se.Code == "invalid_photo_url" || se.Code == "invalid_photo_thumb_url" || se.Code == "invalid_phone" || se.Code == "invalid_institution" || se.Code == "invalid_description" {
+			} else if se.Code == "bad_request" || se.Code == utils.ErrInvalidVisibility || se.Code == utils.ErrInvalidDisplayName || se.Code == utils.ErrInvalidCareer || se.Code == "invalid_photo_url" || se.Code == "invalid_photo_thumb_url" || se.Code == "invalid_phone" || se.Code == "invalid_institution" || se.Code == "invalid_career" || se.Code == "invalid_description" {
 				status = http.StatusBadRequest
 			} else if se.Code == utils.ErrUnauthorized {
 				status = http.StatusUnauthorized
@@ -249,6 +254,7 @@ func (h *ProfileHandler) PatchProfile(c *gin.Context) {
 		PhotoThumbURL: updated.PhotoThumbURL,
 		Phone:         updated.Phone,
 		Institution:   updated.Institution,
+		Career:        updated.Career,
 		Description:   updated.Description,
 		Visibility:    updated.Visibility,
 		Email:         updated.Email,
