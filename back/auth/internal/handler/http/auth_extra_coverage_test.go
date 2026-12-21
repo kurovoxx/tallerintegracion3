@@ -372,7 +372,7 @@ type concUserRepo struct {
 
 func newConcUserRepo() *concUserRepo { return &concUserRepo{users: map[string]*model.User{}} }
 
-func (m *concUserRepo) CreateUser(ctx context.Context, email, passwordHash, displayName string, photoURL, phone, institution, description, visibility *string) (*model.User, error) {
+func (m *concUserRepo) CreateUser(ctx context.Context, email, passwordHash, displayName string, photoURL, phone, institution, description, visibility, career *string) (*model.User, error) {
 	email = strings.ToLower(strings.TrimSpace(email))
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -410,7 +410,7 @@ func TestCoverage_RegistroConcurrente_NoDuplica(t *testing.T) {
 		wg.Add(1)
 		go func(i int) {
 			defer wg.Done()
-			_, err := svc.Register(context.Background(), "conc@test.invalid", "Pass1234", nil, nil, nil, nil, nil, nil)
+			_, err := svc.Register(context.Background(), "conc@test.invalid", "Pass1234", nil, nil, nil, nil, nil, nil, nil)
 			errs[i] = err
 		}(i)
 	}

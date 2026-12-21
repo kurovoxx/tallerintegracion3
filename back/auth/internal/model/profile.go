@@ -14,6 +14,7 @@ type Profile struct {
 	PhotoThumbURL *string   `json:"photo_thumb_url"`
 	Phone         *string   `json:"phone"`
 	Institution   *string   `json:"institution"`
+	Career        *string   `json:"career"`
 	Description   *string   `json:"description"`
 	Visibility    string    `json:"visibility"` // public | private
 	Email         *string   `json:"email,omitempty"`

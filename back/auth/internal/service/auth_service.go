@@ -37,7 +37,7 @@ func normalizeOptional(s *string) *string {
 }
 
 type UserRepository interface {
-	CreateUser(ctx context.Context, email, passwordHash, displayName string, photoURL, phone, institution, description, visibility *string) (*model.User, error)
+	CreateUser(ctx context.Context, email, passwordHash, displayName string, photoURL, phone, institution, description, visibility, career *string) (*model.User, error)
 	GetByEmail(ctx context.Context, email string) (*model.User, error)
 	ExistsByEmail(ctx context.Context, email string) (bool, error)
 }
@@ -195,7 +195,7 @@ func NewAuthServiceLegacy(users UserRepository) *AuthService {
 //     local-part del email, trim, fallback "Usuario", truncado a 100. Si el cliente lo envía (compatibilidad), se valida 1..100.
 //   - Hashea con bcrypt antes de persistir.
 //   - Inserta en identity.users + identity.profiles (visibility private por defecto, opcionales null).
-func (s *AuthService) Register(ctx context.Context, email, password string, displayName *string, photoURL, phone, institution, description, visibility *string) (*model.User, error) {
+func (s *AuthService) Register(ctx context.Context, email, password string, displayName *string, photoURL, phone, institution, description, visibility, career *string) (*model.User, error) {
 	email = strings.TrimSpace(email)
 	// Validar email
 	if !utils.ValidateEmail(email) {
@@ -239,10 +239,18 @@ func (s *AuthService) Register(ctx context.Context, email, password string, disp
 		}
 		*visibility = v
 	}
+	// Validar longitud de career (varchar(200)) sin truncar.
+	if career != nil {
+		v := strings.TrimSpace(*career)
+		if len(v) > 200 {
+			return nil, NewServiceError(utils.ErrInvalidCareer)
+		}
+	}
 	// Normalizar opcionales: trim, si vacío → nil (se persiste NULL)
 	photoURL = normalizeOptional(photoURL)
 	phone = normalizeOptional(phone)
 	institution = normalizeOptional(institution)
+	career = normalizeOptional(career)
 	description = normalizeOptional(description)
 
 	// Hash bcrypt (cost default 10)
@@ -252,7 +260,7 @@ func (s *AuthService) Register(ctx context.Context, email, password string, disp
 	}
 
 	// Persistir (Repository es única capa que toca SQL, tx atómica user+profile)
-	user, err := s.users.CreateUser(ctx, email, string(hash), displayNameVal, photoURL, phone, institution, description, visibility)
+	user, err := s.users.CreateUser(ctx, email, string(hash), displayNameVal, photoURL, phone, institution, description, visibility, career)
 	if err != nil {
 		if strings.Contains(err.Error(), "email_taken") {
 			return nil, NewServiceError(utils.ErrEmailTaken)

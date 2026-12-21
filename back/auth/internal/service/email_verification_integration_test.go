@@ -38,7 +38,7 @@ func newIntegrationVerificationEnv(t *testing.T) *integrationVerificationEnv {
 
 func (e *integrationVerificationEnv) register(t *testing.T, email string) *model.User {
 	t.Helper()
-	u, err := e.auth.Register(context.Background(), email, "Pass1234", nil, nil, nil, nil, nil, nil)
+	u, err := e.auth.Register(context.Background(), email, "Pass1234", nil, nil, nil, nil, nil, nil, nil)
 	if err != nil {
 		t.Fatalf("register %s: %v", email, err)
 	}

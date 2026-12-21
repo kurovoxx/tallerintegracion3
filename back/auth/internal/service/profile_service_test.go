@@ -104,6 +104,14 @@ func (m *mockProfileRepo) Update(ctx context.Context, userID string, req reposit
 			p.Institution = &v
 		}
 	}
+	if req.Career != nil {
+		if *req.Career == "" {
+			p.Career = nil
+		} else {
+			v := *req.Career
+			p.Career = &v
+		}
+	}
 	if req.Description != nil {
 		if *req.Description == "" {
 			p.Description = nil
@@ -464,6 +472,49 @@ func TestProfileService_UpdateProfile_InstitutionLargo_400(t *testing.T) {
 	}
 	if *repo.store[uid].Institution != "UCT" {
 		t.Fatal("institution no debe modificarse en PATCH inválido")
+	}
+}
+
+func TestProfileService_UpdateProfile_Career(t *testing.T) {
+	repo := newMockRepo()
+	uid := "550e8400-e29b-41d4-a716-446655440001"
+	repo.store[uid] = &model.Profile{UserID: uid, DisplayName: "A", Visibility: "public"}
+	svc := NewProfileService(repo)
+	career := "  Ingeniería Civil Informática  "
+	updated, err := svc.UpdateProfile(context.Background(), uid, repository.ProfileUpdateRequest{Career: &career})
+	if err != nil {
+		t.Fatalf("career válida no debe fallar, got %v", err)
+	}
+	if updated.Career == nil || *updated.Career != "Ingeniería Civil Informática" {
+		t.Fatalf("career esperada, got %v", updated.Career)
+	}
+	// career vacía/espacios se persiste NULL (borrar)
+	empty := "   "
+	updated, err = svc.UpdateProfile(context.Background(), uid, repository.ProfileUpdateRequest{Career: &empty})
+	if err != nil {
+		t.Fatalf("career vacía no debe fallar, got %v", err)
+	}
+	if updated.Career != nil {
+		t.Fatalf("career vacía debe ser NULL, got %q", *updated.Career)
+	}
+}
+
+func TestProfileService_UpdateProfile_CareerLargo_400(t *testing.T) {
+	repo := newMockRepo()
+	uid := "550e8400-e29b-41d4-a716-446655440001"
+	repo.store[uid] = &model.Profile{UserID: uid, DisplayName: "A", Visibility: "public", Career: strPtr("Ingeniería Civil Informática")}
+	svc := NewProfileService(repo)
+	largo := strings.Repeat("a", 201)
+	_, err := svc.UpdateProfile(context.Background(), uid, repository.ProfileUpdateRequest{Career: &largo})
+	if err == nil {
+		t.Fatal("esperado invalid_career por >200")
+	}
+	se, ok := err.(*ServiceError)
+	if !ok || se.Code != "invalid_career" {
+		t.Fatalf("esperado invalid_career, got %v", err)
+	}
+	if repo.store[uid].Career == nil || *repo.store[uid].Career != "Ingeniería Civil Informática" {
+		t.Fatal("career no debe modificarse en PATCH inválido")
 	}
 }
 

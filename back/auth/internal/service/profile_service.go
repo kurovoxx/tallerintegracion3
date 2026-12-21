@@ -186,6 +186,7 @@ func publicPhotoURL(photo *string) *string {
 //     se borra para no mostrar un recorte viejo.
 //   - phone si se envía debe ser 0..30 (vacío→NULL), sino 400 invalid_phone.
 //   - institution si se envía debe ser 0..200 (vacío→NULL), sino 400 invalid_institution.
+//   - career si se envía debe ser 0..200 (vacío→NULL), sino 400 invalid_career.
 //   - description es text sin límite (agentSql.md:46) → no se valida longitud, vacío→NULL.
 //   - visibility si se envía debe ser public/private, sino 400 invalid_visibility.
 //   - Body vacío (ningún campo) → 400 bad_request.
@@ -199,7 +200,7 @@ func (s *ProfileService) UpdateProfile(ctx context.Context, userID string, req r
 	}
 
 	// Detectar body vacío
-	if req.DisplayName == nil && req.PhotoURL == nil && req.PhotoThumbURL == nil && req.Phone == nil && req.Institution == nil && req.Description == nil && req.Visibility == nil {
+	if req.DisplayName == nil && req.PhotoURL == nil && req.PhotoThumbURL == nil && req.Phone == nil && req.Institution == nil && req.Career == nil && req.Description == nil && req.Visibility == nil {
 		return nil, &ServiceError{Code: "bad_request", Message: "No hay campos para actualizar"}
 	}
 
@@ -255,6 +256,13 @@ func (s *ProfileService) UpdateProfile(ctx context.Context, userID string, req r
 			return nil, &ServiceError{Code: "invalid_institution", Message: "institution excede 200 caracteres"}
 		}
 		req.Institution = &v
+	}
+	if req.Career != nil {
+		v := strings.TrimSpace(*req.Career)
+		if len(v) > 200 {
+			return nil, &ServiceError{Code: "invalid_career", Message: "career excede 200 caracteres"}
+		}
+		req.Career = &v
 	}
 	// description: text sin límite → no validar longitud, solo trim para coherencia
 	if req.Description != nil {

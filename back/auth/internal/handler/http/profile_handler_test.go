@@ -97,6 +97,14 @@ func (m *mockProfileRepoHandler) Update(ctx context.Context, userID string, req 
 			p.Institution = &v
 		}
 	}
+	if req.Career != nil {
+		if *req.Career == "" {
+			p.Career = nil
+		} else {
+			v := *req.Career
+			p.Career = &v
+		}
+	}
 	if req.Description != nil {
 		if *req.Description == "" {
 			p.Description = nil
@@ -812,5 +820,66 @@ func TestProfileHandler_GetProfile_200_IncluyePublicID(t *testing.T) {
 	}
 	if resp["public_id"] != "a8kp92mqwx7r" {
 		t.Fatalf("public_id ausente o incorrecto: %v", resp)
+	}
+}
+
+func TestProfileHandler_PatchProfile_CareerYGet(t *testing.T) {
+	repo := newMockRepoHandler()
+	uid := "550e8400-e29b-41d4-a716-446655440001"
+	repo.store[uid] = &model.Profile{UserID: uid, DisplayName: "A", Visibility: "public"}
+	h, _ := setupProfileHandler(repo)
+
+	body, _ := json.Marshal(map[string]string{"career": "  Ingeniería Civil Informática  "})
+	c, w := newContextWithAuth("PATCH", "/profile/me", body, uid)
+	h.PatchProfile(c)
+	if w.Code != http.StatusOK {
+		t.Fatalf("esperado 200, got %d %s", w.Code, w.Body.String())
+	}
+	var patchResp map[string]interface{}
+	if err := json.Unmarshal(w.Body.Bytes(), &patchResp); err != nil {
+		t.Fatalf("json inválido: %v", err)
+	}
+	if patchResp["career"] != "Ingeniería Civil Informática" {
+		t.Fatalf("career esperada en respuesta, got %v", patchResp["career"])
+	}
+
+	// GET debe incluir career persistida.
+	c2, w2 := newContextWithAuth("GET", "/profile/me", nil, uid)
+	h.GetProfile(c2)
+	var getResp map[string]interface{}
+	json.Unmarshal(w2.Body.Bytes(), &getResp)
+	if getResp["career"] != "Ingeniería Civil Informática" {
+		t.Fatalf("career esperada en GET, got %v", getResp["career"])
+	}
+
+	// career vacía → NULL (borrar), sin afectar el resto.
+	body2, _ := json.Marshal(map[string]string{"career": "   "})
+	c3, w3 := newContextWithAuth("PATCH", "/profile/me", body2, uid)
+	h.PatchProfile(c3)
+	if w3.Code != http.StatusOK {
+		t.Fatalf("esperado 200 al borrar career, got %d %s", w3.Code, w3.Body.String())
+	}
+	if repo.store[uid].Career != nil {
+		t.Fatalf("career vacía debe ser NULL, got %q", *repo.store[uid].Career)
+	}
+	if repo.store[uid].DisplayName != "A" {
+		t.Fatal("display_name omitido no debe cambiar")
+	}
+}
+
+func TestProfileHandler_PatchProfile_CareerLargo_400(t *testing.T) {
+	repo := newMockRepoHandler()
+	uid := "550e8400-e29b-41d4-a716-446655440001"
+	repo.store[uid] = &model.Profile{UserID: uid, DisplayName: "A", Visibility: "public", Career: strPtrH("Ingeniería Civil Informática")}
+	h, _ := setupProfileHandler(repo)
+	largo := strings.Repeat("a", 201)
+	body, _ := json.Marshal(map[string]string{"career": largo})
+	c, w := newContextWithAuth("PATCH", "/profile/me", body, uid)
+	h.PatchProfile(c)
+	if w.Code != http.StatusBadRequest {
+		t.Fatalf("esperado 400 career larga, got %d %s", w.Code, w.Body.String())
+	}
+	if repo.store[uid].Career == nil || *repo.store[uid].Career != "Ingeniería Civil Informática" {
+		t.Fatal("career no debe modificarse en PATCH inválido")
 	}
 }

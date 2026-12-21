@@ -23,7 +23,7 @@ parte de este sprint. Si siguen vigentes para otro momento, avisa y se documenta
 |---|---|---|---|---|
 | POST | `/auth/refresh` | `{refresh_token}` | `200 {access_token, expires_in}` | `401` revocado/expirado/inexistente |
 | POST | `/auth/logout` | `{refresh_token}` | `204` | — (idempotente si ya estaba revocado) |
-| GET | `/profile/me` | — | `200 {display_name, photo_url, phone, institution, description, visibility}` | — |
+| GET | `/profile/me` | — | `200 {display_name, photo_url, phone, institution, career, description, visibility}` | — |
 | PATCH | `/profile/me` | campos parciales del perfil | `200` perfil actualizado | `400` `visibility` inválida |
 | POST | `/auth/google-drive/connect` | `{oauth_code}` (código de redirect de Google) | `200 {connected: true}` | `400` código inválido/expirado |
 | POST | `/auth/google-calendar/connect` *(añadido para completar el contrato)* | `{oauth_code}` | `200 {connected: true}` | `400` código inválido/expirado |

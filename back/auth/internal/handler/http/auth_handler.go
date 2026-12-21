@@ -26,6 +26,7 @@ type registerRequest struct {
 	PhotoURL    *string `json:"photo_url"`
 	Phone       *string `json:"phone"`
 	Institution *string `json:"institution"`
+	Career      *string `json:"career"`
 	Description *string `json:"description"`
 	Visibility  *string `json:"visibility"`
 }
@@ -179,7 +180,7 @@ func (h *AuthHandler) Register(c *gin.Context) {
 		return
 	}
 
-	user, err := h.svc.Register(c.Request.Context(), req.Email, req.Password, req.DisplayName, req.PhotoURL, req.Phone, req.Institution, req.Description, req.Visibility)
+	user, err := h.svc.Register(c.Request.Context(), req.Email, req.Password, req.DisplayName, req.PhotoURL, req.Phone, req.Institution, req.Description, req.Visibility, req.Career)
 	if err != nil {
 		if se, ok := err.(*service.ServiceError); ok {
 			status := utils.StatusForCode(se.Code)

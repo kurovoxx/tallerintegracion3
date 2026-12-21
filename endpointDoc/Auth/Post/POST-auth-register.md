@@ -10,13 +10,16 @@ Registra un nuevo usuario en la plataforma (`identity.users`) e inicializa su pe
   {
     "email": "usuario@estudiantes.uct.cl",
     "password": "PasswordSegura123",
-    "display_name": "Nombre Opcional"
+    "display_name": "Nombre Opcional",
+    "institution": "Universidad Católica de Temuco",
+    "career": "Ingeniería Civil Informática"
   }
   ```
 - **Validaciones de Entrada (`internal/utils/validator.go`):**
   - `email`: Obligatorio, validado con `mail.ParseAddress` y regex institucional/estándar (`ValidateEmail`).
   - `password`: Obligatorio, entre 8 y 72 caracteres (tope por limitación de bcrypt), al menos 1 letra y 1 número, sin espacios en blanco (`ValidatePassword`).
   - `display_name`: Opcional (1-100 caracteres; si no se provee, se deriva del local-part del email o fallback a "Usuario").
+  - `institution` y `career`: Opcionales, texto libre. `career` admite hasta 200 caracteres (`400 invalid_career` si excede). Ambos se guardan en `identity.profiles` como `NULL` si vienen vacíos o solo con espacios.
 
 ## 2. Res (Respuestas y Códigos HTTP)
 - **`201 Created`:** Retorna los datos básicos del usuario creado.

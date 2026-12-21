@@ -9,6 +9,7 @@ import '../../core/services/auth_service.dart';
 import '../../core/services/session_manager.dart';
 import '../../core/theme/app_theme.dart';
 import '../../core/widgets/app_error_dialog.dart';
+import '../../core/widgets/career_combobox.dart';
 import '../../core/widgets/main_shell.dart';
 import '../../core/widgets/university_combobox.dart';
 import 'email_not_verified_dialog.dart';
@@ -49,9 +50,11 @@ class _LoginScreenState extends State<LoginScreen> {
   final _regFormKey = GlobalKey<FormState>();
   final TextEditingController _regNameController = TextEditingController();
   final TextEditingController _regEmailController = TextEditingController();
-  // Mapea directo a identity.profiles.institution (no existe columna "career").
+  // Mapea directo a identity.profiles.institution.
   final TextEditingController _regInstitutionController =
       TextEditingController();
+  // Mapea a identity.profiles.career (opcional, texto libre con sugerencias).
+  final TextEditingController _regCareerController = TextEditingController();
   final TextEditingController _regPasswordController = TextEditingController();
   bool _obscureRegPassword = true;
   bool _isSubmittingRegister = false;
@@ -93,6 +96,7 @@ class _LoginScreenState extends State<LoginScreen> {
     _regNameController.dispose();
     _regEmailController.dispose();
     _regInstitutionController.dispose();
+    _regCareerController.dispose();
     _regPasswordController.dispose();
     if (widget.authService == null) _authService.dispose();
     super.dispose();
@@ -229,6 +233,7 @@ class _LoginScreenState extends State<LoginScreen> {
         password: _regPasswordController.text,
         displayName: _regNameController.text.trim(),
         institution: _regInstitutionController.text.trim(),
+        career: _regCareerController.text.trim(),
         role: _selectedRole, // RF-01: cuenta de estudiante, inmutable
       );
 
@@ -762,14 +767,23 @@ class _LoginScreenState extends State<LoginScreen> {
           ),
           const SizedBox(height: 16),
 
-          // Mapea a identity.profiles.institution (no existe columna "career"
-          // en el MER). El combobox guarda el nombre oficial o el texto libre
-          // de "Otra" en el mismo controller, así el envío no cambia.
+          // identity.profiles.institution: el combobox guarda el nombre
+          // oficial o el texto libre de "Otra" en el mismo controller, así
+          // el envío no cambia.
           const AppFieldLabel('INSTITUCIÓN / CASA DE ESTUDIOS'),
           const SizedBox(height: 6),
           UniversityCombobox(
             controller: _regInstitutionController,
             isRequired: true,
+          ),
+          const SizedBox(height: 16),
+
+          const AppFieldLabel('CARRERA'),
+          const SizedBox(height: 6),
+          CareerCombobox(
+            controller: _regCareerController,
+            inputKey: const ValueKey('register-career-input'),
+            suggestionsKey: const ValueKey('register-career-suggestions'),
           ),
           const SizedBox(height: 16),
 

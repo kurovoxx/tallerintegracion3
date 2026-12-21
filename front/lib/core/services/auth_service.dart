@@ -233,6 +233,7 @@ class AuthService {
     required String displayName,
     String role = 'student',
     String? institution,
+    String? career,
     String? photoUrl,
     String? phone,
     String? description,
@@ -245,6 +246,7 @@ class AuthService {
       'display_name': displayName.trim(),
       if (institution != null && institution.trim().isNotEmpty)
         'institution': institution.trim(),
+      if (career != null && career.trim().isNotEmpty) 'career': career.trim(),
       if (photoUrl != null && photoUrl.trim().isNotEmpty)
         'photo_url': photoUrl.trim(),
       if (phone != null && phone.trim().isNotEmpty) 'phone': phone.trim(),

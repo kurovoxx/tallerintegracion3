@@ -86,6 +86,7 @@ class UserProfile {
     this.photoThumbUrl,
     this.phone,
     this.institution,
+    this.career,
     this.description,
     required this.visibility,
     this.email,
@@ -101,6 +102,9 @@ class UserProfile {
   final String? photoThumbUrl;
   final String? phone;
   final String? institution;
+
+  /// Carrera del usuario (`identity.profiles.career`), texto libre.
+  final String? career;
   final String? description;
   final String visibility;
   final String? email;
@@ -115,6 +119,7 @@ class UserProfile {
       photoThumbUrl: j['photo_thumb_url'] as String?,
       phone: j['phone'] as String?,
       institution: j['institution'] as String?,
+      career: j['career'] as String?,
       description: j['description'] as String?,
       visibility: (j['visibility'] as String?) ?? 'public',
       email: mail,
@@ -127,6 +132,7 @@ class UserProfile {
     if (photoThumbUrl != null) 'photo_thumb_url': photoThumbUrl,
     if (phone != null) 'phone': phone,
     if (institution != null) 'institution': institution,
+    if (career != null) 'career': career,
     if (description != null) 'description': description,
     'visibility': visibility,
   };

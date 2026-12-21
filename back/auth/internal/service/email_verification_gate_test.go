@@ -48,7 +48,7 @@ func serviceCode(err error) string {
 func TestEmailGate_LoginBlocksUnverifiedAndAllowsVerified(t *testing.T) {
 	svc, _, refresh, gate := newGatedAuthService(t)
 	ctx := context.Background()
-	user, err := svc.Register(ctx, "gate@example.invalid", "Pass1234", nil, nil, nil, nil, nil, nil)
+	user, err := svc.Register(ctx, "gate@example.invalid", "Pass1234", nil, nil, nil, nil, nil, nil, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -71,7 +71,7 @@ func TestEmailGate_LoginBlocksUnverifiedAndAllowsVerified(t *testing.T) {
 func TestEmailGate_CredentialErrorsTakePrecedence(t *testing.T) {
 	svc, _, _, gate := newGatedAuthService(t)
 	ctx := context.Background()
-	if _, err := svc.Register(ctx, "prec@example.invalid", "Pass1234", nil, nil, nil, nil, nil, nil); err != nil {
+	if _, err := svc.Register(ctx, "prec@example.invalid", "Pass1234", nil, nil, nil, nil, nil, nil, nil); err != nil {
 		t.Fatal(err)
 	}
 	for _, tc := range []struct{ email, password string }{
@@ -96,7 +96,7 @@ func TestEmailGate_CredentialErrorsTakePrecedence(t *testing.T) {
 func TestEmailGate_LoginGateErrorIsInternal(t *testing.T) {
 	svc, _, refresh, gate := newGatedAuthService(t)
 	ctx := context.Background()
-	if _, err := svc.Register(ctx, "gerr@example.invalid", "Pass1234", nil, nil, nil, nil, nil, nil); err != nil {
+	if _, err := svc.Register(ctx, "gerr@example.invalid", "Pass1234", nil, nil, nil, nil, nil, nil, nil); err != nil {
 		t.Fatal(err)
 	}
 	gate.err = errors.New("connection refused")
@@ -111,7 +111,7 @@ func TestEmailGate_LoginGateErrorIsInternal(t *testing.T) {
 func TestEmailGate_DisabledByDefault(t *testing.T) {
 	svc := NewAuthService(newMockUserRepo(), newMockRefreshRepo(), newJWTForTest(t), 900, 604800)
 	ctx := context.Background()
-	if _, err := svc.Register(ctx, "off@example.invalid", "Pass1234", nil, nil, nil, nil, nil, nil); err != nil {
+	if _, err := svc.Register(ctx, "off@example.invalid", "Pass1234", nil, nil, nil, nil, nil, nil, nil); err != nil {
 		t.Fatal(err)
 	}
 	res, err := svc.Login(ctx, "off@example.invalid", "Pass1234")
@@ -129,7 +129,7 @@ func TestEmailGate_RefreshCannotExtendUnverifiedSession(t *testing.T) {
 	ctx := context.Background()
 	// Sesión obtenida antes de activar el gate.
 	before := NewAuthService(users, refresh, jwtSvc, 900, 604800)
-	user, err := before.Register(ctx, "old-session@example.invalid", "Pass1234", nil, nil, nil, nil, nil, nil)
+	user, err := before.Register(ctx, "old-session@example.invalid", "Pass1234", nil, nil, nil, nil, nil, nil, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
