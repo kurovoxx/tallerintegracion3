@@ -254,10 +254,8 @@ void main() {
       const Size(1280, 900),
     );
 
-    // Un solo punto de alta.
-    expect(find.byKey(const ValueKey('create-sprint-task')), findsOneWidget);
-    expect(find.text('AGREGAR TAREA'), findsNothing);
-    expect(find.text('Agregar tarea'), findsNothing);
+    // El botón de alta vive en la fila del integrante.
+    expect(find.text('Agregar tarea'), findsOneWidget);
     // Tarea real con responsable por nombre y horas usadas.
     expect(find.textContaining('Tarea Sprint A'), findsOneWidget);
     expect(find.text('Ana Administradora'), findsWidgets);

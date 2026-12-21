@@ -1907,37 +1907,19 @@ class _AddSubjectDialogState extends State<_AddSubjectDialog> {
               if (_pickExisting && widget.existing.isNotEmpty) ...[
                 const AppFieldLabel('MATERIA CREADA'),
                 const SizedBox(height: 6),
-                Container(
-                  padding: const EdgeInsets.symmetric(horizontal: 10),
-                  decoration: BoxDecoration(
-                    color: AppColors.bg,
-                    border: Border.all(color: AppColors.outline, width: 2),
-                    borderRadius: BorderRadius.circular(AppDimens.radius),
-                  ),
-                  child: DropdownButtonHideUnderline(
-                    child: DropdownButton<String>(
-                      value: _pickedId,
-                      isExpanded: true,
-                      style: TextStyle(
-                        fontWeight: FontWeight.w800,
-                        fontSize: 13,
-                        color: AppColors.text,
+                NeobrutalistSelectField<String>(
+                  value: _pickedId ?? '',
+                  hint: 'Elige una materia',
+                  dialogTitle: 'Materia creada',
+                  icon: Icons.menu_book_rounded,
+                  options: [
+                    for (final s in widget.existing)
+                      NeobrutalistSelectOption<String>(
+                        value: s.id,
+                        label: subjectOptionLabel(s.code, s.name),
                       ),
-                      items: [
-                        for (final s in widget.existing)
-                          DropdownMenuItem(
-                            value: s.id,
-                            child: Text(
-                              subjectOptionLabel(s.code, s.name),
-                              overflow: TextOverflow.ellipsis,
-                            ),
-                          ),
-                      ],
-                      onChanged: (v) {
-                        if (v != null) setState(() => _pickedId = v);
-                      },
-                    ),
-                  ),
+                  ],
+                  onChanged: (v) => setState(() => _pickedId = v),
                 ),
               ],
               if (!_pickExisting || widget.existing.isEmpty) ...[
@@ -2021,45 +2003,28 @@ class _AddSubjectDialogState extends State<_AddSubjectDialog> {
                 const SizedBox(height: 12),
                 const AppFieldLabel('ESTADO'),
                 const SizedBox(height: 6),
-                Container(
-                  padding: const EdgeInsets.symmetric(horizontal: 10),
-                  decoration: BoxDecoration(
-                    color: AppColors.bg,
-                    border: Border.all(color: AppColors.outline, width: 2),
-                    borderRadius: BorderRadius.circular(AppDimens.radius),
-                  ),
-                  child: DropdownButtonHideUnderline(
-                    child: DropdownButton<String>(
-                      value: _status,
-                      isExpanded: true,
-                      style: TextStyle(
-                        fontWeight: FontWeight.w800,
-                        fontSize: 13,
-                        color: AppColors.text,
-                      ),
-                      items: const [
-                        DropdownMenuItem(
-                          value: kSubjectApproved,
-                          child: Text('Aprobado'),
-                        ),
-                        DropdownMenuItem(
-                          value: kSubjectInProgress,
-                          child: Text('En Curso'),
-                        ),
-                        DropdownMenuItem(
-                          value: kSubjectPending,
-                          child: Text('Pendiente'),
-                        ),
-                        DropdownMenuItem(
-                          value: kSubjectFailed,
-                          child: Text('Reprobado'),
-                        ),
-                      ],
-                      onChanged: (v) {
-                        if (v != null) setState(() => _status = v);
-                      },
+                NeobrutalistSelectField<String>(
+                  value: _status,
+                  dialogTitle: 'Estado de la asignatura',
+                  options: const [
+                    NeobrutalistSelectOption<String>(
+                      value: kSubjectApproved,
+                      label: 'Aprobado',
                     ),
-                  ),
+                    NeobrutalistSelectOption<String>(
+                      value: kSubjectInProgress,
+                      label: 'En Curso',
+                    ),
+                    NeobrutalistSelectOption<String>(
+                      value: kSubjectPending,
+                      label: 'Pendiente',
+                    ),
+                    NeobrutalistSelectOption<String>(
+                      value: kSubjectFailed,
+                      label: 'Reprobado',
+                    ),
+                  ],
+                  onChanged: (v) => setState(() => _status = v),
                 ),
               ],
             ],

@@ -98,7 +98,10 @@ void main() {
       expect(find.text('Lun'), findsNWidgets(2));
       expect(find.text('2h'), findsOneWidget);
       expect(find.text('3h'), findsOneWidget);
-      await tester.tap(find.text('AGREGAR SPRINT'));
+      expect(find.text('AGREGAR SPRINT'), findsNothing);
+      await tester.tap(find.byKey(const ValueKey('real-sprint-selector')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const ValueKey('create-sprint-option')));
       await tester.pumpAndSettle();
       expect(find.text('Sprint 2'), findsOneWidget);
       await tester.tap(find.text('CREAR SPRINT'));
@@ -109,7 +112,10 @@ void main() {
       await tester.pumpAndSettle();
       await tester.tap(find.text('EDITAR SPRINT'));
       await tester.pumpAndSettle();
-      await tester.enterText(find.byType(TextField).last, 'Sprint renombrado');
+      await tester.enterText(
+        find.byKey(const Key('sprint-name-field')),
+        'Sprint renombrado',
+      );
       await tester.tap(find.text('GUARDAR CAMBIOS'));
       await tester.pumpAndSettle();
       expect(patched!['name'], 'Sprint renombrado');

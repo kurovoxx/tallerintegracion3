@@ -966,43 +966,36 @@ class _CoursesScreenState extends State<CoursesScreen> {
           ),
     );
 
-    final filter = Container(
-      padding: const EdgeInsets.symmetric(horizontal: AppDimens.spaceMd),
-      decoration: BoxDecoration(
-        color: AppColors.surface,
-        border: Border.all(
-          color: AppColors.outline,
-          width: AppDimens.borderWidth,
+    final filter = ConstrainedBox(
+      constraints: const BoxConstraints(minWidth: 190, maxWidth: 240),
+      child: NeobrutalistSelectField<String>(
+        value: _statusFilter,
+        dialogTitle: 'Filtrar por estado',
+        icon: Icons.filter_list_rounded,
+        backgroundColor: AppColors.surface,
+        padding: const EdgeInsets.symmetric(
+          horizontal: AppDimens.spaceMd,
+          vertical: 12,
         ),
-        borderRadius: BorderRadius.circular(AppDimens.radius),
-        boxShadow: AppShadows.badge,
-      ),
-      child: DropdownButtonHideUnderline(
-        child: DropdownButton<String>(
-          value: _statusFilter,
-          icon: Icon(
-            Icons.expand_more_rounded,
-            size: 20,
-            color: AppColors.text,
+        options: const [
+          NeobrutalistSelectOption<String>(
+            value: 'Todos los estados',
+            label: 'Todos los estados',
           ),
-          style: TextStyle(
-            fontWeight: FontWeight.w800,
-            fontSize: 13,
-            color: AppColors.text,
+          NeobrutalistSelectOption<String>(
+            value: 'Cursando',
+            label: 'Cursando',
           ),
-          items: const [
-            DropdownMenuItem(
-              value: 'Todos los estados',
-              child: Text('Todos los estados'),
-            ),
-            DropdownMenuItem(value: 'Cursando', child: Text('Cursando')),
-            DropdownMenuItem(value: 'Pendiente', child: Text('Pendiente')),
-            DropdownMenuItem(value: 'Finalizado', child: Text('Finalizado')),
-          ],
-          onChanged: (v) {
-            if (v != null) setState(() => _statusFilter = v);
-          },
-        ),
+          NeobrutalistSelectOption<String>(
+            value: 'Pendiente',
+            label: 'Pendiente',
+          ),
+          NeobrutalistSelectOption<String>(
+            value: 'Finalizado',
+            label: 'Finalizado',
+          ),
+        ],
+        onChanged: (v) => setState(() => _statusFilter = v),
       ),
     );
 
@@ -3021,45 +3014,28 @@ class _CourseDialogState extends State<_CourseDialog> {
                 const SizedBox(height: 12),
                 const AppFieldLabel('ESTADO'),
                 const SizedBox(height: 6),
-                Container(
-                  padding: const EdgeInsets.symmetric(horizontal: 10),
-                  decoration: BoxDecoration(
-                    color: AppColors.bg,
-                    border: Border.all(color: AppColors.outline, width: 2),
-                    borderRadius: BorderRadius.circular(AppDimens.radius),
-                  ),
-                  child: DropdownButtonHideUnderline(
-                    child: DropdownButton<String>(
-                      value: _status,
-                      isExpanded: true,
-                      style: TextStyle(
-                        fontWeight: FontWeight.w800,
-                        fontSize: 13,
-                        color: AppColors.text,
-                      ),
-                      items: const [
-                        DropdownMenuItem(
-                          value: kSubjectInProgress,
-                          child: Text('Cursando'),
-                        ),
-                        DropdownMenuItem(
-                          value: kSubjectPending,
-                          child: Text('Pendiente'),
-                        ),
-                        DropdownMenuItem(
-                          value: kSubjectApproved,
-                          child: Text('Finalizado · Aprobado'),
-                        ),
-                        DropdownMenuItem(
-                          value: kSubjectFailed,
-                          child: Text('Finalizado · Reprobado'),
-                        ),
-                      ],
-                      onChanged: (v) {
-                        if (v != null) setState(() => _status = v);
-                      },
+                NeobrutalistSelectField<String>(
+                  value: _status,
+                  dialogTitle: 'Estado de la asignatura',
+                  options: const [
+                    NeobrutalistSelectOption<String>(
+                      value: kSubjectInProgress,
+                      label: 'Cursando',
                     ),
-                  ),
+                    NeobrutalistSelectOption<String>(
+                      value: kSubjectPending,
+                      label: 'Pendiente',
+                    ),
+                    NeobrutalistSelectOption<String>(
+                      value: kSubjectApproved,
+                      label: 'Finalizado · Aprobado',
+                    ),
+                    NeobrutalistSelectOption<String>(
+                      value: kSubjectFailed,
+                      label: 'Finalizado · Reprobado',
+                    ),
+                  ],
+                  onChanged: (v) => setState(() => _status = v),
                 ),
               ],
             ),
