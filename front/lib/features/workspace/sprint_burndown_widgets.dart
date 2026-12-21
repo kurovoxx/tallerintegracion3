@@ -279,19 +279,26 @@ class _BurndownStatusBanner extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final (IconData icon, Color bg) = switch (status.pace) {
+    final (IconData icon, Color bg, Color fg) = switch (status.pace) {
       BurndownPace.noData => (
         Icons.hourglass_empty_rounded,
         AppColors.surfaceLow,
+        AppColors.text,
       ),
-      BurndownPace.ahead => (Icons.trending_down_rounded, AppColors.success),
+      BurndownPace.ahead => (
+        Icons.trending_down_rounded,
+        AppColors.success,
+        AppColors.onAccent,
+      ),
       BurndownPace.onTrack => (
         Icons.check_circle_outline_rounded,
         AppColors.infoTint,
+        AppColors.text,
       ),
       BurndownPace.behind => (
         Icons.warning_amber_rounded,
         AppColors.subjectPeach,
+        AppColors.text,
       ),
     };
     return Container(
@@ -302,7 +309,7 @@ class _BurndownStatusBanner extends StatelessWidget {
       ),
       child: Row(
         children: [
-          Icon(icon, size: 18, color: AppColors.text),
+          Icon(icon, size: 18, color: fg),
           const SizedBox(width: 8),
           Expanded(
             child: Text(
@@ -310,7 +317,7 @@ class _BurndownStatusBanner extends StatelessWidget {
               style: TextStyle(
                 fontSize: 11.5,
                 fontWeight: FontWeight.w800,
-                color: AppColors.text,
+                color: fg,
               ),
             ),
           ),
@@ -531,6 +538,9 @@ class _HoursSectionState extends State<_HoursSection> {
               separatorBuilder: (_, _) => const SizedBox(height: 6),
               itemBuilder: (context, i) {
                 final row = widget.rows[i];
+                final rowFg = widget.color == AppColors.accentYellow
+                    ? AppColors.onAccent
+                    : AppColors.text;
                 return Container(
                   padding: const EdgeInsets.symmetric(
                     horizontal: 10,
@@ -550,7 +560,7 @@ class _HoursSectionState extends State<_HoursSection> {
                         style: TextStyle(
                           fontSize: 11.5,
                           fontWeight: FontWeight.w900,
-                          color: AppColors.text,
+                          color: rowFg,
                         ),
                       ),
                       Text(
@@ -560,7 +570,7 @@ class _HoursSectionState extends State<_HoursSection> {
                         style: TextStyle(
                           fontSize: 10.5,
                           fontWeight: FontWeight.w700,
-                          color: AppColors.text,
+                          color: rowFg,
                         ),
                       ),
                     ],
@@ -665,6 +675,9 @@ class SprintMetricTile extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final isAccentBg = bg == AppColors.accentYellow;
+    final labelColor = isAccentBg ? AppColors.onAccent : AppColors.mutedStrong;
+    final valueColor = isAccentBg ? AppColors.onAccent : AppColors.text;
     return Container(
       width: 150,
       padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 10),
@@ -683,7 +696,7 @@ class SprintMetricTile extends StatelessWidget {
             style: TextStyle(
               fontSize: 9,
               fontWeight: FontWeight.w900,
-              color: AppColors.muted,
+              color: labelColor,
               letterSpacing: 0.4,
             ),
           ),
@@ -695,7 +708,8 @@ class SprintMetricTile extends StatelessWidget {
             style: TextStyle(
               fontSize: 15,
               fontWeight: FontWeight.w900,
-              color: AppColors.text,
+              color: valueColor,
+              fontFeatures: const <FontFeature>[FontFeature.tabularFigures()],
             ),
           ),
           if (caption != null) ...[
@@ -705,7 +719,7 @@ class SprintMetricTile extends StatelessWidget {
               style: TextStyle(
                 fontSize: 9,
                 fontWeight: FontWeight.w700,
-                color: AppColors.muted,
+                color: labelColor,
               ),
             ),
           ],

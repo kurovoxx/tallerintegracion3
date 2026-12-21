@@ -333,6 +333,7 @@ class SprintTask {
     required this.priority,
     required this.status,
     required this.estimatedHours,
+    this.description,
     this.createdAt,
     this.updatedAt,
   });
@@ -346,6 +347,7 @@ class SprintTask {
   final String priority;
   final String status;
   final double estimatedHours;
+  final String? description;
   final String? createdAt;
   final String? updatedAt;
 
@@ -363,6 +365,7 @@ class SprintTask {
       priority: _str(j, 'priority', 'media'),
       status: _str(j, 'status', 'sin_empezar'),
       estimatedHours: hours,
+      description: j['description'] as String?,
       createdAt: j['created_at'] as String?,
       updatedAt: j['updated_at'] as String?,
     );

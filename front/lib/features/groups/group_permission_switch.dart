@@ -260,8 +260,12 @@ class _PermissionsPanelState extends State<_PermissionsPanel> {
         future: _defaults,
         builder: (context, snapshot) {
           if (snapshot.hasError) {
-            return const Text(
+            return Text(
               'No se pudieron cargar los permisos. Vuelve a abrir el menú.',
+              style: TextStyle(
+                color: AppColors.errorDeep,
+                fontWeight: FontWeight.w700,
+              ),
             );
           }
           if (!snapshot.hasData) return const LinearProgressIndicator();
@@ -269,9 +273,12 @@ class _PermissionsPanelState extends State<_PermissionsPanel> {
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              const Text(
+              Text(
                 'Todos los integrantes pueden',
-                style: TextStyle(fontWeight: FontWeight.w900),
+                style: TextStyle(
+                  fontWeight: FontWeight.w900,
+                  color: AppColors.text,
+                ),
               ),
               for (final (permission, label) in const [
                 (

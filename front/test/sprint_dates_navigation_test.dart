@@ -199,18 +199,24 @@ void main() {
 
     expect(find.text('SIN SPRINTS CONFIGURADOS'), findsOneWidget);
     expect(find.text('Aún no hay sprints configurados.'), findsOneWidget);
-    expect(find.byKey(const ValueKey('manage-sprint-actions')), findsOneWidget);
+    expect(find.byKey(const ValueKey('real-sprint-selector')), findsOneWidget);
     expect(find.byKey(const ValueKey('create-sprint-task')), findsOneWidget);
-    // Importar/descargar Excel viven en el menú de 3 puntos.
-    await t.tap(find.byKey(const ValueKey('manage-sprint-actions')));
+    // Crear sprint vive dentro del combobox de sprint (no como botón suelto).
+    expect(find.text('AGREGAR SPRINT'), findsNothing);
+    // Sin botón de recargar en la Hoja de Sprint.
+    expect(find.byIcon(Icons.refresh_rounded), findsNothing);
+    // Importar/descargar Excel viven en el pop-up de Excel.
+    await t.tap(find.byKey(const ValueKey('sprint-excel-button')));
     await t.pumpAndSettle();
+    expect(find.text('EXCEL'), findsWidgets);
     expect(find.byKey(const ValueKey('import-sprint-tasks')), findsOneWidget);
     expect(
       find.byKey(const ValueKey('download-sprint-template')),
       findsOneWidget,
     );
-    await t.tapAt(const Offset(600, 950));
+    await t.tap(find.text('CERRAR'));
     await t.pumpAndSettle();
+    // 2 NeobrutalistButton: VER GRÁFICO BURNDOWN y EXCEL.
     expect(find.byType(NeobrutalistButton), findsNWidgets(2));
     expect(find.byIcon(Icons.chevron_left_rounded), findsNothing);
     expect(find.byIcon(Icons.chevron_right_rounded), findsNothing);

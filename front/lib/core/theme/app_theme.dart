@@ -448,11 +448,114 @@ class AppMotion {
 class AppTheme {
   AppTheme._();
 
-  static ThemeData get light => ThemeData(
-    scaffoldBackgroundColor: AppColors.bg,
-    fontFamily: 'sans-serif',
-    // Sin ripple Material: el feedback lo da el hundimiento neobrutalista.
-    splashFactory: NoSplash.splashFactory,
-    highlightColor: Colors.transparent,
-  );
+  static ThemeData get light {
+    final menuShape = RoundedRectangleBorder(
+      borderRadius: BorderRadius.circular(AppDimens.radius),
+      side: BorderSide(
+        color: AppColors.outline,
+        width: AppDimens.borderWidth,
+      ),
+    );
+    final menuStyle = MenuStyle(
+      backgroundColor: WidgetStatePropertyAll<Color>(AppColors.surface),
+      surfaceTintColor: const WidgetStatePropertyAll<Color>(Colors.transparent),
+      elevation: const WidgetStatePropertyAll<double>(0),
+      padding: const WidgetStatePropertyAll<EdgeInsetsGeometry>(EdgeInsets.zero),
+      shape: WidgetStatePropertyAll<OutlinedBorder>(menuShape),
+    );
+
+    return ThemeData(
+      scaffoldBackgroundColor: AppColors.bg,
+      fontFamily: 'sans-serif',
+      // Sin ripple Material: el feedback lo da el hundimiento neobrutalista.
+      splashFactory: NoSplash.splashFactory,
+      highlightColor: Colors.transparent,
+      hoverColor: AppColors.surfaceLow,
+      focusColor: AppColors.infoTint,
+      colorScheme: ColorScheme(
+        brightness: Brightness.light,
+        primary: AppColors.primary,
+        onPrimary: AppColors.onPrimary,
+        secondary: AppColors.accentYellow,
+        onSecondary: AppColors.onAccent,
+        error: AppColors.error,
+        onError: AppColors.onPrimary,
+        surface: AppColors.surface,
+        onSurface: AppColors.text,
+        surfaceContainerHighest: AppColors.surfaceLow,
+        onSurfaceVariant: AppColors.mutedStrong,
+        outline: AppColors.outline,
+        surfaceTint: Colors.transparent,
+      ),
+      popupMenuTheme: PopupMenuThemeData(
+        color: AppColors.surface,
+        surfaceTintColor: Colors.transparent,
+        elevation: 0,
+        menuPadding: EdgeInsets.zero,
+        shape: menuShape,
+        labelTextStyle: WidgetStatePropertyAll<TextStyle>(
+          TextStyle(
+            fontSize: 13,
+            fontWeight: FontWeight.w800,
+            color: AppColors.text,
+          ),
+        ),
+        textStyle: TextStyle(
+          fontSize: 13,
+          fontWeight: FontWeight.w800,
+          color: AppColors.text,
+        ),
+      ),
+      menuTheme: MenuThemeData(style: menuStyle),
+      menuButtonTheme: MenuButtonThemeData(
+        style: ButtonStyle(
+          foregroundColor: WidgetStatePropertyAll<Color>(AppColors.text),
+          iconColor: WidgetStatePropertyAll<Color>(AppColors.text),
+          shape: const WidgetStatePropertyAll<OutlinedBorder>(
+            RoundedRectangleBorder(),
+          ),
+          overlayColor: WidgetStateProperty.resolveWith<Color?>((states) {
+            if (states.contains(WidgetState.focused)) {
+              return AppColors.infoTint;
+            }
+            if (states.contains(WidgetState.hovered) ||
+                states.contains(WidgetState.pressed)) {
+              return AppColors.surfaceLow;
+            }
+            return null;
+          }),
+        ),
+      ),
+      dropdownMenuTheme: DropdownMenuThemeData(
+        textStyle: TextStyle(
+          fontSize: 13,
+          fontWeight: FontWeight.w800,
+          color: AppColors.text,
+        ),
+        menuStyle: menuStyle,
+        inputDecorationTheme: InputDecorationTheme(
+          filled: true,
+          fillColor: AppColors.bg,
+          contentPadding: const EdgeInsets.symmetric(
+            horizontal: 14,
+            vertical: 14,
+          ),
+          enabledBorder: OutlineInputBorder(
+            borderRadius: BorderRadius.circular(AppDimens.radius),
+            borderSide: BorderSide(
+              color: AppColors.outline,
+              width: AppDimens.borderWidth,
+            ),
+          ),
+          focusedBorder: OutlineInputBorder(
+            borderRadius: BorderRadius.circular(AppDimens.radius),
+            borderSide: BorderSide(
+              color: AppColors.border,
+              width: AppDimens.borderWidthThick,
+            ),
+          ),
+        ),
+      ),
+    );
+  }
 }

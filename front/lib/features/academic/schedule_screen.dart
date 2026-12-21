@@ -4215,20 +4215,33 @@ class _CalendarEventEditorState extends State<_CalendarEventEditor> {
           const SizedBox(height: AppDimens.spaceMd),
           const AppFieldLabel('Tipo de evento'),
           const SizedBox(height: AppDimens.spaceSm),
-          DropdownButtonFormField<String>(
-            initialValue: _type,
-            decoration: appInputDecoration('Seleccionar tipo'),
-            items: const [
-              DropdownMenuItem(value: 'delivery', child: Text('Entrega')),
-              DropdownMenuItem(value: 'exam', child: Text('Evaluación')),
-              DropdownMenuItem(value: 'reminder', child: Text('Recordatorio')),
-              DropdownMenuItem(value: 'other', child: Text('Otro')),
+          NeobrutalistSelectField<String>(
+            value: _type,
+            hint: 'Seleccionar tipo',
+            dialogTitle: 'Tipo de evento',
+            options: const [
+              NeobrutalistSelectOption<String>(
+                value: 'delivery',
+                label: 'Entrega',
+                icon: Icons.assignment_turned_in_outlined,
+              ),
+              NeobrutalistSelectOption<String>(
+                value: 'exam',
+                label: 'Evaluación',
+                icon: Icons.fact_check_outlined,
+              ),
+              NeobrutalistSelectOption<String>(
+                value: 'reminder',
+                label: 'Recordatorio',
+                icon: Icons.notifications_active_outlined,
+              ),
+              NeobrutalistSelectOption<String>(
+                value: 'other',
+                label: 'Otro',
+                icon: Icons.event_note_outlined,
+              ),
             ],
-            onChanged: _saving
-                ? null
-                : (value) {
-                    if (value != null) setState(() => _type = value);
-                  },
+            onChanged: _saving ? null : (value) => setState(() => _type = value),
           ),
           const SizedBox(height: AppDimens.spaceMd),
           const AppFieldLabel('Fecha'),

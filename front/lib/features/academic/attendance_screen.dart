@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import '../../core/common_widgets.dart';
 import '../../core/theme/app_theme.dart';
 import '../../core/widgets/app_error_dialog.dart';
+import '../../core/widgets/neobrutalism.dart';
 import 'academic_api.dart';
 import 'academic_mappers.dart';
 import 'academic_models.dart';
@@ -1527,25 +1528,23 @@ class _DropdownField extends StatelessWidget {
   final String value;
   final List<String> items;
   final ValueChanged<String> onChanged;
-  const _DropdownField({required this.value, required this.items, required this.onChanged});
+  const _DropdownField({
+    required this.value,
+    required this.items,
+    required this.onChanged,
+  });
 
   @override
   Widget build(BuildContext context) {
-    return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 12),
-      decoration: BoxDecoration(color: AppColors.bg, border: Border.all(color: AppColors.outline, width: 2), borderRadius: BorderRadius.circular(AppDimens.radius), boxShadow: [AppShadows.hard2]),
-      child: DropdownButtonHideUnderline(
-        child: DropdownButton<String>(
-          value: value,
-          isExpanded: true,
-          icon: Icon(Icons.expand_more_rounded, size: 20, color: AppColors.text),
-          style: TextStyle(fontWeight: FontWeight.w800, fontSize: 12.5, color: AppColors.text),
-          items: items.map((e) => DropdownMenuItem(value: e, child: Text(e, style: TextStyle(fontWeight: FontWeight.w800, fontSize: 12.5, color: AppColors.text)))).toList(),
-          onChanged: (v) {
-            if (v != null) onChanged(v);
-          },
-        ),
-      ),
+    return NeobrutalistSelectField<String>(
+      value: value,
+      dialogTitle: 'Seleccionar opción',
+      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+      options: [
+        for (final item in items)
+          NeobrutalistSelectOption<String>(value: item, label: item),
+      ],
+      onChanged: onChanged,
     );
   }
 }

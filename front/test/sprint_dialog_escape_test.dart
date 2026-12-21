@@ -76,14 +76,11 @@ void main() {
     );
     await tester.pumpAndSettle();
 
-    await tester.tap(find.byKey(const ValueKey('create-sprint-task')));
+    await tester.tap(find.text('Agregar tarea').first);
     await tester.pumpAndSettle();
 
-    // Abrir el selector de responsable y elegir miembro.
-    await tester.tap(find.byType(NeobrutalistSelectField<String?>));
-    await tester.pumpAndSettle();
-    await tester.tap(find.textContaining('admin').last);
-    await tester.pumpAndSettle();
+    // El integrante viene preseleccionado desde su fila; validar diálogo y Escape.
+    expect(find.byType(NeobrutalistSelectField<String?>), findsOneWidget);
 
     // Escape con el diálogo abierto no debe romper (bug framework
     // '_dependents.isEmpty' visto en Windows).

@@ -109,6 +109,7 @@ class NeobrutalistButton extends StatefulWidget {
     required this.label,
     this.onPressed,
     this.icon,
+    this.leading,
     this.trailing,
     this.variant = NeobrutalistButtonVariant.primary,
     this.expand = false,
@@ -124,6 +125,7 @@ class NeobrutalistButton extends StatefulWidget {
   final String label;
   final VoidCallback? onPressed;
   final IconData? icon;
+  final Widget? leading;
   final Widget? trailing;
   final NeobrutalistButtonVariant variant;
   final bool expand;
@@ -214,7 +216,13 @@ class _NeobrutalistButtonState extends State<NeobrutalistButton> {
         mainAxisSize: widget.expand ? MainAxisSize.max : MainAxisSize.min,
         mainAxisAlignment: MainAxisAlignment.center,
         children: <Widget>[
-          if (widget.icon != null) ...<Widget>[
+          if (widget.leading != null) ...<Widget>[
+            IconTheme(
+              data: IconThemeData(size: 16, color: foreground),
+              child: widget.leading!,
+            ),
+            const SizedBox(width: AppDimens.spaceSm),
+          ] else if (widget.icon != null) ...<Widget>[
             Icon(widget.icon, size: 16, color: foreground),
             const SizedBox(width: AppDimens.spaceSm),
           ],
@@ -873,9 +881,10 @@ class NeobrutalistCard extends StatelessWidget {
 // ---------------------------------------------------------------------------
 
 /// Caja de campo pulsable con la misma silueta que los inputs
-/// (`appInputDecoration`): fondo pergamino, borde de tinta de 2 px, radio 0 y
-/// sombra dura `Offset(2,2)` que se hunde al presionar. Sirve para selectores
-/// y fechas: muestra el valor actual y abre un diálogo propio al tocarla.
+/// (`appInputDecoration`): fondo pergamino (o [backgroundColor]), borde de
+/// tinta de 2 px, radio 0 y sombra dura `Offset(2,2)` que se hunde al
+/// presionar. Sirve para selectores y fechas: muestra el valor actual y abre
+/// un diálogo propio al tocarla.
 class NeobrutalistFieldBox extends StatefulWidget {
   const NeobrutalistFieldBox({
     super.key,
@@ -885,6 +894,9 @@ class NeobrutalistFieldBox extends StatefulWidget {
     this.trailingIcon = Icons.expand_more_rounded,
     this.isPlaceholder = false,
     this.semanticLabel,
+    this.expand = true,
+    this.backgroundColor,
+    this.padding = const EdgeInsets.symmetric(horizontal: 14, vertical: 13),
   });
 
   /// Valor visible (o el texto de ayuda si [isPlaceholder]).
@@ -897,6 +909,13 @@ class NeobrutalistFieldBox extends StatefulWidget {
   final bool isPlaceholder;
   final String? semanticLabel;
 
+  /// false = se ajusta al contenido (útil dentro de un `Row`/`Wrap`).
+  final bool expand;
+
+  /// Relleno cuando está habilitado; por defecto [AppColors.bg].
+  final Color? backgroundColor;
+  final EdgeInsetsGeometry padding;
+
   @override
   State<NeobrutalistFieldBox> createState() => _NeobrutalistFieldBoxState();
 }
@@ -904,6 +923,7 @@ class NeobrutalistFieldBox extends StatefulWidget {
 class _NeobrutalistFieldBoxState extends State<NeobrutalistFieldBox> {
   bool _pressed = false;
   bool _focused = false;
+  bool _hovered = false;
 
   bool get _enabled => widget.onTap != null;
 
@@ -918,6 +938,23 @@ class _NeobrutalistFieldBoxState extends State<NeobrutalistFieldBox> {
     final foreground = widget.isPlaceholder
         ? AppColors.mutedStrong
         : AppColors.text;
+    final baseFill = widget.backgroundColor ?? AppColors.bg;
+    final fill = !_enabled
+        ? AppColors.surfaceLow
+        : (_hovered ? AppColors.surfaceLow : baseFill);
+    final borderColor = !_enabled
+        ? AppColors.muted
+        : (_focused ? AppColors.border : AppColors.outline);
+    final label = Text(
+      widget.text,
+      maxLines: 1,
+      overflow: TextOverflow.ellipsis,
+      style: TextStyle(
+        fontSize: 14,
+        fontWeight: widget.isPlaceholder ? FontWeight.w600 : FontWeight.w800,
+        color: foreground,
+      ),
+    );
     final box = AnimatedContainer(
       duration: AppMotion.press,
       curve: AppMotion.standard,
@@ -926,12 +963,12 @@ class _NeobrutalistFieldBoxState extends State<NeobrutalistFieldBox> {
         pressed ? AppShadows.offsetBadge.dy : 0,
         0,
       ),
-      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 13),
+      padding: widget.padding,
       decoration: BoxDecoration(
-        color: _enabled ? AppColors.bg : AppColors.surfaceLow,
+        color: fill,
         border: Border.all(
-          color: _enabled ? AppColors.border : AppColors.muted,
-          // Foco por teclado: borde doble en vez del halo Material.
+          color: borderColor,
+          // Foco por teclado: borde grueso en vez del halo Material.
           width: _focused ? AppDimens.borderWidthThick : AppDimens.borderWidth,
         ),
         borderRadius: BorderRadius.circular(AppDimens.radius),
@@ -940,25 +977,13 @@ class _NeobrutalistFieldBoxState extends State<NeobrutalistFieldBox> {
             : AppShadows.badge,
       ),
       child: Row(
+        mainAxisSize: widget.expand ? MainAxisSize.max : MainAxisSize.min,
         children: <Widget>[
           if (widget.icon != null) ...<Widget>[
             Icon(widget.icon, size: 18, color: AppColors.text),
             const SizedBox(width: AppDimens.spaceSm),
           ],
-          Expanded(
-            child: Text(
-              widget.text,
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-              style: TextStyle(
-                fontSize: 14,
-                fontWeight: widget.isPlaceholder
-                    ? FontWeight.w600
-                    : FontWeight.w800,
-                color: foreground,
-              ),
-            ),
-          ),
+          if (widget.expand) Expanded(child: label) else Flexible(child: label),
           const SizedBox(width: AppDimens.spaceSm),
           Icon(widget.trailingIcon, size: 20, color: AppColors.text),
         ],
@@ -973,6 +998,8 @@ class _NeobrutalistFieldBoxState extends State<NeobrutalistFieldBox> {
         cursor: _enabled
             ? SystemMouseCursors.click
             : SystemMouseCursors.forbidden,
+        onEnter: _enabled ? (_) => setState(() => _hovered = true) : null,
+        onExit: _enabled ? (_) => setState(() => _hovered = false) : null,
         child: Focus(
           onFocusChange: (bool value) => setState(() => _focused = value),
           onKeyEvent: (_, KeyEvent event) {
@@ -1007,11 +1034,13 @@ class NeobrutalistSelectOption<T> {
   const NeobrutalistSelectOption({
     required this.value,
     required this.label,
+    this.subtitle,
     this.icon,
   });
 
   final T value;
   final String label;
+  final String? subtitle;
   final IconData? icon;
 }
 
@@ -1027,6 +1056,9 @@ class NeobrutalistSelectField<T> extends StatelessWidget {
     this.hint = 'Seleccionar',
     this.dialogTitle,
     this.icon,
+    this.expand = true,
+    this.backgroundColor,
+    this.padding = const EdgeInsets.symmetric(horizontal: 14, vertical: 13),
   });
 
   final T value;
@@ -1041,6 +1073,9 @@ class NeobrutalistSelectField<T> extends StatelessWidget {
   /// Título del diálogo; por defecto, [hint].
   final String? dialogTitle;
   final IconData? icon;
+  final bool expand;
+  final Color? backgroundColor;
+  final EdgeInsetsGeometry padding;
 
   NeobrutalistSelectOption<T>? get _current {
     for (final option in options) {
@@ -1069,6 +1104,7 @@ class NeobrutalistSelectField<T> extends StatelessWidget {
                   child: _SelectOptionTile(
                     key: Key('select-option-$i'),
                     label: options[i].label,
+                    subtitle: options[i].subtitle,
                     icon: options[i].icon,
                     selected: options[i].value == value,
                     onTap: () => Navigator.of(dialogContext).pop(options[i]),
@@ -1089,6 +1125,9 @@ class NeobrutalistSelectField<T> extends StatelessWidget {
       text: current?.label ?? hint,
       isPlaceholder: current == null,
       icon: current?.icon ?? icon,
+      expand: expand,
+      backgroundColor: backgroundColor,
+      padding: padding,
       onTap: onChanged == null ? null : () => _open(context),
     );
   }
@@ -1102,10 +1141,12 @@ class _SelectOptionTile extends StatefulWidget {
     required this.label,
     required this.selected,
     required this.onTap,
+    this.subtitle,
     this.icon,
   });
 
   final String label;
+  final String? subtitle;
   final bool selected;
   final VoidCallback onTap;
   final IconData? icon;
@@ -1116,16 +1157,23 @@ class _SelectOptionTile extends StatefulWidget {
 
 class _SelectOptionTileState extends State<_SelectOptionTile> {
   bool _pressed = false;
+  bool _hovered = false;
 
   @override
   Widget build(BuildContext context) {
     final sunk = _pressed || widget.selected;
+    final foreground = widget.selected ? AppColors.onAccent : AppColors.text;
+    final fill = widget.selected
+        ? AppColors.accentYellow
+        : (_hovered ? AppColors.surfaceLow : AppColors.surface);
     return Semantics(
       button: true,
       selected: widget.selected,
       label: widget.label,
       child: MouseRegion(
         cursor: SystemMouseCursors.click,
+        onEnter: (_) => setState(() => _hovered = true),
+        onExit: (_) => setState(() => _hovered = false),
         child: GestureDetector(
           behavior: HitTestBehavior.opaque,
           onTapDown: (_) => setState(() => _pressed = true),
@@ -1142,9 +1190,7 @@ class _SelectOptionTileState extends State<_SelectOptionTile> {
             ),
             padding: const EdgeInsets.all(AppDimens.spaceMd),
             decoration: BoxDecoration(
-              color: widget.selected
-                  ? AppColors.accentYellow
-                  : AppColors.surface,
+              color: fill,
               border: Border.all(
                 color: AppColors.outline,
                 width: AppDimens.borderWidth,
@@ -1160,31 +1206,149 @@ class _SelectOptionTileState extends State<_SelectOptionTile> {
                           ? Icons.radio_button_checked_rounded
                           : Icons.radio_button_unchecked_rounded),
                   size: 18,
-                  color: AppColors.text,
+                  color: foreground,
                 ),
                 const SizedBox(width: AppDimens.spaceSm),
                 Expanded(
-                  child: Text(
-                    widget.label,
-                    maxLines: 2,
-                    overflow: TextOverflow.ellipsis,
-                    style: TextStyle(
-                      fontSize: 13,
-                      fontWeight: FontWeight.w800,
-                      color: AppColors.text,
-                    ),
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: <Widget>[
+                      Text(
+                        widget.label,
+                        maxLines: 2,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                          fontSize: 13,
+                          fontWeight: FontWeight.w800,
+                          color: foreground,
+                        ),
+                      ),
+                      if (widget.subtitle != null &&
+                          widget.subtitle!.trim().isNotEmpty) ...<Widget>[
+                        const SizedBox(height: 2),
+                        Text(
+                          widget.subtitle!,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(
+                            fontSize: 11.5,
+                            fontWeight: FontWeight.w600,
+                            color: widget.selected
+                                ? AppColors.onAccent
+                                : AppColors.mutedStrong,
+                          ),
+                        ),
+                      ],
+                    ],
                   ),
                 ),
                 if (widget.selected)
-                  Icon(
-                    Icons.check_rounded,
-                    size: 18,
-                    color: AppColors.text,
-                  ),
+                  Icon(Icons.check_rounded, size: 18, color: foreground),
               ],
             ),
           ),
         ),
+      ),
+    );
+  }
+}
+
+/// Forma estándar de menús desplegables anclados (sin desenfoque ni bordes
+/// redondeados, respetando el trazo del tema activo).
+RoundedRectangleBorder neobrutalistPopupMenuShape() {
+  return RoundedRectangleBorder(
+    borderRadius: BorderRadius.circular(AppDimens.radius),
+    side: BorderSide(color: AppColors.outline, width: AppDimens.borderWidth),
+  );
+}
+
+/// Fila consistente para opciones dentro de un `PopupMenuButton` tematizado.
+/// Respeta ambos modos de color: en UCT resalta la opción activa con
+/// [AppColors.navSelectedBg]/[AppColors.navSelectedFg] y en neobrutalista con
+/// amarillo resaltador/[AppColors.onAccent].
+class NeobrutalistPopupRow extends StatelessWidget {
+  const NeobrutalistPopupRow({
+    super.key,
+    required this.label,
+    this.subtitle,
+    this.leading,
+    this.icon,
+    this.selected = false,
+    this.color,
+    this.showDivider = false,
+    this.uppercase = true,
+  });
+
+  final String label;
+  final String? subtitle;
+  final Widget? leading;
+  final IconData? icon;
+  final bool selected;
+  final Color? color;
+  final bool showDivider;
+  final bool uppercase;
+
+  @override
+  Widget build(BuildContext context) {
+    final foreground =
+        color ?? (selected ? AppColors.navSelectedFg : AppColors.text);
+    final secondaryColor = selected
+        ? AppColors.navSelectedFg.withValues(alpha: 0.85)
+        : AppColors.mutedStrong;
+
+    return Container(
+      constraints: const BoxConstraints(minHeight: 44),
+      padding: const EdgeInsets.symmetric(
+        horizontal: AppDimens.spaceMd + 2,
+        vertical: AppDimens.spaceSm + 2,
+      ),
+      decoration: BoxDecoration(
+        color: selected ? AppColors.navSelectedBg : Colors.transparent,
+        border: showDivider
+            ? Border(bottom: BorderSide(color: AppColors.outline, width: 1))
+            : null,
+      ),
+      child: Row(
+        mainAxisSize: MainAxisSize.max,
+        children: <Widget>[
+          if (leading != null) ...<Widget>[
+            leading!,
+            const SizedBox(width: AppDimens.spaceSm + 2),
+          ] else if (icon != null) ...<Widget>[
+            Icon(icon, size: 18, color: foreground),
+            const SizedBox(width: AppDimens.spaceSm + 2),
+          ],
+          Expanded(
+            child: Text(
+              uppercase ? label.toUpperCase() : label,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: TextStyle(
+                fontSize: 12.5,
+                fontWeight: selected ? FontWeight.w900 : FontWeight.w800,
+                letterSpacing: uppercase ? 0.3 : 0,
+                color: foreground,
+              ),
+            ),
+          ),
+          if (subtitle != null && subtitle!.trim().isNotEmpty) ...<Widget>[
+            const SizedBox(width: AppDimens.spaceSm),
+            Text(
+              subtitle!,
+              style: TextStyle(
+                fontSize: 11.5,
+                fontWeight: FontWeight.w600,
+                color: secondaryColor,
+                fontFeatures: const <FontFeature>[FontFeature.tabularFigures()],
+              ),
+            ),
+          ],
+          if (selected) ...<Widget>[
+            const SizedBox(width: AppDimens.spaceSm),
+            Icon(Icons.check_rounded, size: 16, color: foreground),
+          ],
+        ],
       ),
     );
   }
