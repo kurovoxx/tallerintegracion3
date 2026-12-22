@@ -225,6 +225,21 @@ func (s *NoteService) observedNotesUpdate(ctx context.Context, id string, title 
 	return result0, err
 }
 
+func (s *NoteService) observedNotesUpdateWithTags(ctx context.Context, id string, title *string, visibility *string, tags []string, expectedVersion int64) (*model.Note, error) {
+	started := time.Now()
+	store, ok := s.notes.(NoteUpdateWithTagsStore)
+	if !ok {
+		return nil, ErrInternalDatabase
+	}
+	result0, err := store.UpdateWithTags(ctx, id, title, visibility, tags, expectedVersion)
+	attrs := []any{"note_id", id, "expected_version", expectedVersion, "tags_count", len(tags)}
+	if result0 != nil {
+		attrs = append(attrs, "note_id", result0.ID)
+	}
+	logNotesResult(ctx, started, "DB notes.UpdateWithTags", "", err, attrs...)
+	return result0, err
+}
+
 func (s *NoteService) observedNotesUpdateExternalFileID(ctx context.Context, noteID, fileID string) error {
 	started := time.Now()
 	err := s.notes.UpdateExternalFileID(ctx, noteID, fileID)

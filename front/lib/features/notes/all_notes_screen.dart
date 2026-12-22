@@ -973,6 +973,7 @@ class AllNotesScreenState extends State<AllNotesScreen> {
       note,
       note.title,
       _withoutPendingAttachments(content),
+      tags: note.tagsJson == null ? null : _decodeStoredNoteTags(note.tagsJson),
     );
     if (!_sessionStillOwner()) return false;
     await _applyLocalUpsert(
@@ -1970,6 +1971,7 @@ class AllNotesScreenState extends State<AllNotesScreen> {
     String title,
     String content, {
     String? visibility,
+    List<String>? tags,
   }) async {
     final url = '$notesBaseUrl/notes/${note.id}';
     var version = _versions[note.id] ?? note.version;
@@ -1987,6 +1989,7 @@ class AllNotesScreenState extends State<AllNotesScreen> {
       'content': content,
       'version': version,
       'visibility': ?visibility,
+      'tags': ?tags,
     };
     final operationId =
         'note-${note.id}-${DateTime.now().microsecondsSinceEpoch}';
@@ -2233,12 +2236,15 @@ class AllNotesScreenState extends State<AllNotesScreen> {
     String title,
     String content,
     String visibility,
+    List<String>? tags,
   ) async {
     final remoteId = _remoteIds[note.id];
     if (remoteId != null) {
       note = _latestNotes[remoteId] ?? note.copyWith(id: remoteId);
     }
     final visibilityChanged = visibility != note.visibility;
+    final tagsChanged = tags != null;
+    final tagsJson = tags == null ? null : jsonEncode(tags);
     final localMode =
         !_isRemoteNote(note.id) ||
         note.needsSync ||
@@ -2249,6 +2255,7 @@ class AllNotesScreenState extends State<AllNotesScreen> {
           title: title,
           content: content,
           visibility: visibility,
+          tagsJson: tagsJson == null ? const Value.absent() : Value(tagsJson),
           updatedAt: DateTime.now(),
           needsSync: _isRemoteNote(note.id) || note.needsSync,
         ),
@@ -2261,11 +2268,16 @@ class AllNotesScreenState extends State<AllNotesScreen> {
       title,
       content,
       visibility: visibilityChanged ? visibility : null,
+      tags: tags,
     );
     if (remote.ok) {
       // Se guarda la visibilidad que confirma el servidor (fuente de verdad).
       final savedVisibility =
           remote.data?['visibility'] as String? ?? visibility;
+      final remoteTags = remote.data?['tags'];
+      final savedTagsJson = remoteTags is List
+          ? jsonEncode(remoteTags.whereType<String>().toList())
+          : (tagsChanged ? tagsJson : note.tagsJson);
       await _applyLocalUpsert(
         LocalNote(
           needsSync: false,
@@ -2275,7 +2287,7 @@ class AllNotesScreenState extends State<AllNotesScreen> {
           title: remote.data?['title'] as String? ?? title,
           content: content,
           visibility: savedVisibility,
-          tagsJson: note.tagsJson,
+          tagsJson: savedTagsJson,
           updatedAt: DateTime.now(),
         ),
       );
@@ -2297,6 +2309,7 @@ class AllNotesScreenState extends State<AllNotesScreen> {
           title: title,
           content: content,
           visibility: visibility,
+          tagsJson: tagsJson == null ? const Value.absent() : Value(tagsJson),
           updatedAt: DateTime.now(),
           needsSync: true,
         ),
@@ -3027,8 +3040,8 @@ class AllNotesScreenState extends State<AllNotesScreen> {
           onToggleSave: () => _toggleSave(opened),
           onShare: () => _shareNote(opened),
           onFetchRemote: () => _fetchHybridContent(opened),
-          onSaveEdit: (title, content, visibility) =>
-              _saveEditFlow(opened, title, content, visibility),
+          onSaveEdit: (title, content, visibility, tags) =>
+              _saveEditFlow(opened, title, content, visibility, tags),
           onDelete: () => _deleteFlow(opened),
           onClone: () => _cloneFlow(opened),
           pendingSyncOf: _pendingSyncFor,
@@ -4819,6 +4832,62 @@ List<String> _decodeStoredNoteTags(String? tagsJson) {
   return const <String>[];
 }
 
+String _normalizeNoteTagInput(String raw) => raw
+    .trim()
+    .replaceFirst(RegExp(r'^#'), '')
+    .replaceAll(RegExp(r'\s+'), ' ')
+    .toLowerCase();
+
+bool _isValidNoteTag(String tag) {
+  if (tag.runes.length > 100) return false;
+  final validSingleCharacter = RegExp(r'^[a-z0-9_áéíóúüñ]$').hasMatch(tag);
+  final validMultiCharacter = RegExp(
+    r'^[a-z0-9_áéíóúüñ][a-z0-9_ ,áéíóúüñ\-–]{0,98}[a-z0-9_áéíóúüñ]$',
+  ).hasMatch(tag);
+  return validSingleCharacter || validMultiCharacter;
+}
+
+bool _sameNoteTags(List<String> a, List<String> b) {
+  if (a.length != b.length) return false;
+  final set = a.toSet();
+  return b.every(set.contains);
+}
+
+String _foldNoteTagSearch(String value) => value
+    .toLowerCase()
+    .replaceAll('á', 'a')
+    .replaceAll('é', 'e')
+    .replaceAll('í', 'i')
+    .replaceAll('ó', 'o')
+    .replaceAll('ú', 'u')
+    .replaceAll('ü', 'u')
+    .replaceAll('ñ', 'n');
+
+List<String> _noteTagSuggestionsFor(String rawQuery, List<String> selected) {
+  final query = _foldNoteTagSearch(
+    rawQuery.trim().replaceFirst(RegExp(r'^#'), ''),
+  );
+  if (query.isEmpty) return const <String>[];
+  final selectedLower = selected.map((tag) => tag.toLowerCase()).toSet();
+  final matches = noteTagSuggestions
+      .toSet()
+      .where(
+        (suggestion) =>
+            _foldNoteTagSearch(suggestion).contains(query) &&
+            !selectedLower.contains(suggestion.toLowerCase()),
+      )
+      .toList();
+  matches.sort((a, b) {
+    final aStartsWithQuery = _foldNoteTagSearch(a).startsWith(query);
+    final bStartsWithQuery = _foldNoteTagSearch(b).startsWith(query);
+    if (aStartsWithQuery != bStartsWithQuery) {
+      return aStartsWithQuery ? -1 : 1;
+    }
+    return a.compareTo(b);
+  });
+  return matches.take(8).toList(growable: false);
+}
+
 /// Resultado de empujar una creación pendiente: UUID confirmado (o null),
 /// adjuntos vinculados y elementos con error.
 class _PendingCreateResult {
@@ -4849,6 +4918,7 @@ class _NoteDetailSheet extends StatefulWidget {
     String title,
     String content,
     String visibility,
+    List<String>? tags,
   )
   onSaveEdit;
   final Future<_RemoteResult> Function() onDelete;
@@ -4907,6 +4977,8 @@ class _NoteDetailSheetState extends State<_NoteDetailSheet> {
   // solo se confirma al GUARDAR con éxito, CANCELAR la descarta.
   late String _visibility;
   late String _editVisibility;
+  late List<String> _tags;
+  List<String> _editTags = [];
   late int _likes;
   late bool _liked;
   late bool _saved;
@@ -4923,6 +4995,8 @@ class _NoteDetailSheetState extends State<_NoteDetailSheet> {
   bool _attachNoticeOk = false;
   TextEditingController? _titleCtrl;
   TextEditingController? _contentCtrl;
+  TextEditingController? _tagCtrl;
+  String? _tagError;
 
   bool get _canManageNoteLocally =>
       widget.isMine ||
@@ -4938,6 +5012,7 @@ class _NoteDetailSheetState extends State<_NoteDetailSheet> {
     _content = widget.note.content;
     _visibility = widget.note.visibility;
     _editVisibility = _visibility;
+    _tags = List<String>.of(_decodeStoredNoteTags(widget.note.tagsJson));
     _likes = widget.likesCount;
     _liked = widget.isLiked;
     _saved = widget.isSaved;
@@ -5038,6 +5113,9 @@ class _NoteDetailSheetState extends State<_NoteDetailSheet> {
         _title = local.title;
         _content = local.content;
         _visibility = local.visibility;
+        if (!_editing) {
+          _tags = List<String>.of(_decodeStoredNoteTags(local.tagsJson));
+        }
       });
     }
     final cachedAttachments = await _cachedAttachmentResources();
@@ -5059,6 +5137,10 @@ class _NoteDetailSheetState extends State<_NoteDetailSheet> {
         if (rc is String) _content = rc;
         final rt = d['title'];
         if (rt is String && rt.isNotEmpty) _title = rt;
+        final remoteTags = d['tags'];
+        if (!_editing && remoteTags is List) {
+          _tags = remoteTags.whereType<String>().toList();
+        }
       } else if (res.status == -1) {
         // Offline: se mantiene el contenido y los adjuntos locales.
       } else {
@@ -5091,10 +5173,13 @@ class _NoteDetailSheetState extends State<_NoteDetailSheet> {
     _titleCtrl = TextEditingController(text: _title);
     _contentCtrl = TextEditingController(text: _content);
     _contentCtrl?.addListener(_onEditContentChanged);
+    _tagCtrl = TextEditingController();
     setState(() {
       _editing = true;
       _editError = null;
       _editVisibility = _visibility;
+      _editTags = List<String>.of(_tags);
+      _tagError = null;
       _pendingRemovedIds.clear();
       // Snapshot para que CANCELAR restaure el estado previo.
       _attachmentsBackup = List<Map<String, dynamic>>.from(_attachments);
@@ -5110,6 +5195,7 @@ class _NoteDetailSheetState extends State<_NoteDetailSheet> {
     setState(() {
       _editing = false;
       _editError = null;
+      _tagError = null;
       // Cancelar no borra nada: se restauran los marcados y los adjuntos.
       _pendingRemovedIds.clear();
       _attachments = List<Map<String, dynamic>>.from(_attachmentsBackup);
@@ -5132,6 +5218,43 @@ class _NoteDetailSheetState extends State<_NoteDetailSheet> {
     _titleCtrl = null;
     _contentCtrl?.dispose();
     _contentCtrl = null;
+    _tagCtrl?.dispose();
+    _tagCtrl = null;
+  }
+
+  List<String> get _editTagSuggestions =>
+      _noteTagSuggestionsFor(_tagCtrl?.text ?? '', _editTags);
+
+  void _addEditTag() {
+    _addEditTagValue(_tagCtrl?.text ?? '');
+  }
+
+  bool _addEditTagValue(String raw) {
+    final tag = _normalizeNoteTagInput(raw);
+    if (tag.isEmpty) return true;
+    if (!_isValidNoteTag(tag)) {
+      setState(
+        () => _tagError =
+            'Usa letras, números, espacios, comas, guiones o _ '
+            '(máx. 100 caracteres).',
+      );
+      return false;
+    }
+    if (_editTags.contains(tag)) {
+      _tagCtrl?.clear();
+      setState(() => _tagError = null);
+      return true;
+    }
+    if (_editTags.length >= 10) {
+      setState(() => _tagError = 'Puedes agregar hasta 10 etiquetas.');
+      return false;
+    }
+    setState(() {
+      _editTags.add(tag);
+      _tagCtrl?.clear();
+      _tagError = null;
+    });
+    return true;
   }
 
   Future<void> _confirmEdit() async {
@@ -5141,6 +5264,12 @@ class _NoteDetailSheetState extends State<_NoteDetailSheet> {
       setState(() => _editError = 'El título no puede estar vacío.');
       return;
     }
+    // Si el usuario escribió una etiqueta sin pulsar +, se incorpora antes de
+    // guardar (validando igual que el botón agregar).
+    if (!_addEditTagValue(_tagCtrl?.text ?? '')) return;
+    final tags = _sameNoteTags(_editTags, _tags)
+        ? null
+        : List<String>.unmodifiable(_editTags);
     // 1. Eliminar del contenido las refs inline de los marcados.
     // Borrar solo Markdown NO borra el attachment; QUITAR sí (paso 3).
     for (final id in _pendingRemovedIds) {
@@ -5158,7 +5287,7 @@ class _NoteDetailSheetState extends State<_NoteDetailSheet> {
       _editError = null;
     });
     // 2. PATCH contenido/versión.
-    final outcome = await widget.onSaveEdit(t, c, _editVisibility);
+    final outcome = await widget.onSaveEdit(t, c, _editVisibility, tags);
     if (!mounted) return;
     if (outcome != _EditSaveOutcome.synced) {
       setState(() => _saving = false);
@@ -5206,6 +5335,7 @@ class _NoteDetailSheetState extends State<_NoteDetailSheet> {
       _title = t;
       _content = c;
       _visibility = _editVisibility;
+      _tags = List<String>.of(_editTags);
       if (_contentCtrl != null) _contentCtrl!.text = _content;
       _editing = false;
       _releaseEditControllersAfterFrame();
@@ -5851,13 +5981,12 @@ class _NoteDetailSheetState extends State<_NoteDetailSheet> {
         ),
       ],
       const SizedBox(height: 16),
-      if (!_editing &&
-          _decodeStoredNoteTags(widget.note.tagsJson).isNotEmpty) ...[
+      if (!_editing && _tags.isNotEmpty) ...[
         Wrap(
           spacing: AppDimens.spaceSm,
           runSpacing: AppDimens.spaceSm,
           children: [
-            for (final tag in _decodeStoredNoteTags(widget.note.tagsJson))
+            for (final tag in _tags)
               NeobrutalistButton(
                 key: ValueKey('note-detail-tag-$tag'),
                 label: '#$tag',
@@ -5890,6 +6019,105 @@ class _NoteDetailSheetState extends State<_NoteDetailSheet> {
         if (_editVisibility != _visibility) ...[
           const SizedBox(height: 6),
           _VisibilityChangeNotice(toPublic: _editVisibility == 'public'),
+        ],
+        const SizedBox(height: 12),
+        const AppFieldLabel('ETIQUETAS'),
+        const SizedBox(height: 4),
+        Row(
+          children: [
+            Expanded(
+              child: TextField(
+                key: const Key('edit-note-tag-input'),
+                controller: _tagCtrl,
+                enabled: !_saving,
+                textInputAction: TextInputAction.done,
+                onSubmitted: (_) => _addEditTag(),
+                onChanged: (_) => setState(() => _tagError = null),
+                decoration: appInputDecoration(
+                  'Escribe una etiqueta, ej. #ola',
+                ).copyWith(errorText: _tagError),
+              ),
+            ),
+            const SizedBox(width: AppDimens.spaceSm),
+            NeobrutalistIconButton(
+              key: const Key('edit-note-add-tag'),
+              icon: Icons.add_rounded,
+              tooltip: 'Agregar etiqueta',
+              variant: NeobrutalistButtonVariant.accent,
+              onPressed: _saving ? null : _addEditTag,
+            ),
+          ],
+        ),
+        if (_editTagSuggestions.isNotEmpty) ...[
+          const SizedBox(height: AppDimens.spaceSm),
+          Container(
+            key: const Key('edit-note-tag-suggestions'),
+            padding: const EdgeInsets.all(AppDimens.spaceSm),
+            decoration: BoxDecoration(
+              color: AppColors.surface,
+              border: Border.all(
+                color: AppColors.outline,
+                width: AppDimens.borderWidth,
+              ),
+              boxShadow: AppShadows.badge,
+            ),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                const AppFieldLabel('CARRERAS, CURSOS Y FACULTADES'),
+                const SizedBox(height: AppDimens.spaceSm),
+                for (final suggestion in _editTagSuggestions) ...[
+                  NeobrutalistButton(
+                    key: ValueKey('edit-note-tag-suggestion-$suggestion'),
+                    label: suggestion,
+                    variant: NeobrutalistButtonVariant.secondary,
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: AppDimens.spaceSm,
+                      vertical: AppDimens.spaceSm,
+                    ),
+                    expand: true,
+                    onPressed: _saving
+                        ? null
+                        : () => _addEditTagValue(suggestion),
+                  ),
+                  if (suggestion != _editTagSuggestions.last)
+                    const SizedBox(height: AppDimens.spaceSm),
+                ],
+              ],
+            ),
+          ),
+        ],
+        if (_editTags.isNotEmpty) ...[
+          const SizedBox(height: AppDimens.spaceSm),
+          Wrap(
+            spacing: AppDimens.spaceSm,
+            runSpacing: AppDimens.spaceSm,
+            children: [
+              for (final tag in _editTags)
+                Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    NeobrutalistBadge(
+                      label: '#$tag',
+                      tone: NeobrutalistTone.accent,
+                      compact: true,
+                    ),
+                    NeobrutalistIconButton(
+                      key: ValueKey('edit-note-remove-tag-$tag'),
+                      icon: Icons.close_rounded,
+                      tooltip: 'Quitar #$tag',
+                      size: 32,
+                      onPressed: _saving
+                          ? null
+                          : () => setState(() {
+                              _editTags.remove(tag);
+                              _tagError = null;
+                            }),
+                    ),
+                  ],
+                ),
+            ],
+          ),
         ],
         const SizedBox(height: 12),
         const AppFieldLabel('CONTENIDO MARKDOWN / LATEX'),
@@ -6262,18 +6490,9 @@ class _CreateNoteDialogState extends State<_CreateNoteDialog> {
   }
 
   void _addTagValue(String raw) {
-    final tag = raw
-        .trim()
-        .replaceFirst(RegExp(r'^#'), '')
-        .replaceAll(RegExp(r'\s+'), ' ')
-        .toLowerCase();
+    final tag = _normalizeNoteTagInput(raw);
     if (tag.isEmpty) return;
-    final validSingleCharacter = RegExp(r'^[a-z0-9_áéíóúüñ]$').hasMatch(tag);
-    final validMultiCharacter = RegExp(
-      r'^[a-z0-9_áéíóúüñ][a-z0-9_ ,áéíóúüñ\-–]{0,98}[a-z0-9_áéíóúüñ]$',
-    ).hasMatch(tag);
-    if (tag.runes.length > 100 ||
-        (!validSingleCharacter && !validMultiCharacter)) {
+    if (!_isValidNoteTag(tag)) {
       setState(
         () => _tagError =
             'Usa letras, números, espacios, comas, guiones o _ '
@@ -6297,39 +6516,8 @@ class _CreateNoteDialogState extends State<_CreateNoteDialog> {
     });
   }
 
-  List<String> get _tagSuggestions {
-    final query = _foldTagSearch(
-      _tagCtrl.text.trim().replaceFirst(RegExp(r'^#'), ''),
-    );
-    if (query.isEmpty) return const <String>[];
-    final matches = noteTagSuggestions
-        .toSet()
-        .where(
-          (suggestion) =>
-              _foldTagSearch(suggestion).contains(query) &&
-              !_tags.contains(suggestion.toLowerCase()),
-        )
-        .toList();
-    matches.sort((a, b) {
-      final aStartsWithQuery = _foldTagSearch(a).startsWith(query);
-      final bStartsWithQuery = _foldTagSearch(b).startsWith(query);
-      if (aStartsWithQuery != bStartsWithQuery) {
-        return aStartsWithQuery ? -1 : 1;
-      }
-      return a.compareTo(b);
-    });
-    return matches.take(8).toList(growable: false);
-  }
-
-  String _foldTagSearch(String value) => value
-      .toLowerCase()
-      .replaceAll('á', 'a')
-      .replaceAll('é', 'e')
-      .replaceAll('í', 'i')
-      .replaceAll('ó', 'o')
-      .replaceAll('ú', 'u')
-      .replaceAll('ü', 'u')
-      .replaceAll('ñ', 'n');
+  List<String> get _tagSuggestions =>
+      _noteTagSuggestionsFor(_tagCtrl.text, _tags);
 
   void _onAttachmentUploaded(_DriveUploadResult result) {
     _pendingAttachments.add(result);

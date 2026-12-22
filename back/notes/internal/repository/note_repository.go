@@ -389,6 +389,52 @@ func (r *NoteRepository) Update(ctx context.Context, db DBTX, id string, title *
 	return &n, nil
 }
 
+// UpdateWithTags reemplaza metadata y etiquetas en una sola transacción. Una
+// versión distinta devuelve ErrConflict sin mutar ninguna de las dos tablas.
+func (r *NoteRepository) UpdateWithTags(ctx context.Context, db DBTX, id string, title *string, visibility *string, tags []string, expectedVersion int64) (*model.Note, error) {
+	if db != nil {
+		n, err := r.Update(ctx, db, id, title, visibility, expectedVersion)
+		if err != nil || n == nil {
+			return n, err
+		}
+		if _, err := db.Exec(ctx, `DELETE FROM notes.note_tags WHERE note_id = $1::uuid`, id); err != nil {
+			return nil, fmt.Errorf("delete note tags: %w", err)
+		}
+		for _, tag := range tags {
+			if _, err := db.Exec(ctx, `INSERT INTO notes.note_tags (note_id, tag) VALUES ($1::uuid, $2)`, id, tag); err != nil {
+				return nil, fmt.Errorf("insert note tag: %w", err)
+			}
+		}
+		n.Tags = append([]string(nil), tags...)
+		return n, nil
+	}
+	tx, err := r.pool.Begin(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("begin update note with tags: %w", err)
+	}
+	defer tx.Rollback(ctx)
+	n, err := r.Update(ctx, tx, id, title, visibility, expectedVersion)
+	if err != nil {
+		return nil, err
+	}
+	if n == nil {
+		return nil, nil
+	}
+	if _, err := tx.Exec(ctx, `DELETE FROM notes.note_tags WHERE note_id = $1::uuid`, id); err != nil {
+		return nil, fmt.Errorf("delete note tags: %w", err)
+	}
+	for _, tag := range tags {
+		if _, err := tx.Exec(ctx, `INSERT INTO notes.note_tags (note_id, tag) VALUES ($1::uuid, $2)`, id, tag); err != nil {
+			return nil, fmt.Errorf("insert note tag: %w", err)
+		}
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return nil, fmt.Errorf("commit update note with tags: %w", err)
+	}
+	n.Tags = append([]string(nil), tags...)
+	return n, nil
+}
+
 func (r *NoteRepository) Delete(ctx context.Context, db DBTX, id string) error {
 	if db == nil {
 		db = r.pool

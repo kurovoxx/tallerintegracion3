@@ -57,6 +57,13 @@ type NoteTagStore interface {
 	SetTags(ctx context.Context, noteID, userID string, tags []string) error
 }
 
+// NoteUpdateWithTagsStore aplica en una sola operación atómica el UPDATE
+// condicional de metadata y el reemplazo de etiquetas de la nota. Si la
+// versión no coincide no muta ninguna de las dos cosas.
+type NoteUpdateWithTagsStore interface {
+	UpdateWithTags(ctx context.Context, id string, title *string, visibility *string, tags []string, expectedVersion int64) (*model.Note, error)
+}
+
 func normalizeNoteTags(tags []string) ([]string, error) {
 	normalized := make([]string, 0, len(tags))
 	seen := make(map[string]struct{}, len(tags))
@@ -1363,14 +1370,33 @@ func (s *NoteService) Update(ctx context.Context, userID string, noteID string, 
 // operación (bajo el lock por nota), de modo que una escritura concurrente
 // tampoco se pisa silenciosamente.
 func (s *NoteService) UpdateWithExpectedVersion(ctx context.Context, userID string, noteID string, title *string, visibility *string, content *string, expectedVersion int64, idempotencyKey string) (*model.Note, error) {
+	return s.UpdateWithTagsAndExpectedVersion(ctx, userID, noteID, title, visibility, content, nil, expectedVersion, idempotencyKey)
+}
+
+// UpdateWithTagsAndExpectedVersion es UpdateWithExpectedVersion con reemplazo
+// opcional de etiquetas: tags == nil conserva las etiquetas actuales; un slice
+// no nil (incluido vacío) reemplaza el conjunto completo.
+func (s *NoteService) UpdateWithTagsAndExpectedVersion(ctx context.Context, userID string, noteID string, title *string, visibility *string, content *string, tags *[]string, expectedVersion int64, idempotencyKey string) (*model.Note, error) {
+	var normalizedTags *[]string
+	if tags != nil {
+		normalized, err := normalizeNoteTags(*tags)
+		if err != nil {
+			return nil, err
+		}
+		normalizedTags = &normalized
+	}
 	if content != nil && len(*content) > maxNoteContentLength {
 		return nil, newServiceError(utils.ErrFileTooLarge)
 	}
 	opKey := idemKey("update", idempotencyKey)
 	if opKey == "" {
-		return s.updateInner(ctx, userID, noteID, title, visibility, content, expectedVersion)
+		return s.updateInner(ctx, userID, noteID, title, visibility, content, normalizedTags, expectedVersion)
 	}
-	requestHash := idempotencyRequestHash("update", userID, noteID, derefOrEmpty(title), derefOrEmpty(visibility), derefOrEmpty(content), strconv.FormatInt(expectedVersion, 10))
+	tagsSegment := "<nil>"
+	if normalizedTags != nil {
+		tagsSegment = "<set>:" + strings.Join(*normalizedTags, "\x00")
+	}
+	requestHash := idempotencyRequestHash("update", userID, noteID, derefOrEmpty(title), derefOrEmpty(visibility), derefOrEmpty(content), strconv.FormatInt(expectedVersion, 10), tagsSegment)
 	// matchHash=true: la misma X-Idempotency-Key con un body distinto es un
 	// conflicto 409, no un replay silencioso del resultado anterior.
 	_, replay, claimed, idemErr := s.beginIdempotentOperation(ctx, userID, "update", opKey, requestHash, true, nil)
@@ -1383,7 +1409,7 @@ func (s *NoteService) UpdateWithExpectedVersion(ctx context.Context, userID stri
 	if !claimed {
 		return nil, ErrInternalDatabase
 	}
-	updated, err := s.updateInner(ctx, userID, noteID, title, visibility, content, expectedVersion)
+	updated, err := s.updateInner(ctx, userID, noteID, title, visibility, content, normalizedTags, expectedVersion)
 	if err != nil {
 		s.releaseIdempotentOperation(ctx, userID, "update", opKey)
 		return nil, err
@@ -1400,14 +1426,14 @@ func (s *NoteService) UpdateWithExpectedVersion(ctx context.Context, userID stri
 // Toda la operación se ejecuta bajo shared.WithNoteLock (lock distribuido por
 // nota), lo que serializa los cambios de ACL/metadata entre réplicas, y la
 // escritura final de metadata usa versionado optimista.
-func (s *NoteService) updateInner(ctx context.Context, userID string, noteID string, title *string, visibility *string, content *string, expectedVersion int64) (*model.Note, error) {
+func (s *NoteService) updateInner(ctx context.Context, userID string, noteID string, title *string, visibility *string, content *string, tags *[]string, expectedVersion int64) (*model.Note, error) {
 	if !utils.ValidateUUID(noteID) {
 		return nil, newServiceErrorMsg(utils.ErrNotFound, "nota no encontrada")
 	}
 	var updated *model.Note
 	lockErr := s.shared.WithNoteLock(ctx, noteID, func(lockCtx context.Context) error {
 		var opErr error
-		updated, opErr = s.updateInnerLocked(lockCtx, userID, noteID, title, visibility, content, expectedVersion)
+		updated, opErr = s.updateInnerLocked(lockCtx, userID, noteID, title, visibility, content, tags, expectedVersion)
 		return opErr
 	})
 	if lockErr != nil {
@@ -1416,7 +1442,7 @@ func (s *NoteService) updateInner(ctx context.Context, userID string, noteID str
 	return updated, nil
 }
 
-func (s *NoteService) updateInnerLocked(ctx context.Context, userID string, noteID string, title *string, visibility *string, content *string, expectedVersion int64) (*model.Note, error) {
+func (s *NoteService) updateInnerLocked(ctx context.Context, userID string, noteID string, title *string, visibility *string, content *string, tags *[]string, expectedVersion int64) (*model.Note, error) {
 	note, err := s.observedNotesGetByID(ctx, noteID)
 	if err != nil {
 		return nil, ErrInternalDatabase
@@ -1661,7 +1687,12 @@ func (s *NoteService) updateInnerLocked(ctx context.Context, userID string, note
 			expected = 1
 		}
 	}
-	updated, err := s.observedNotesUpdate(ctx, noteID, newTitle, visibility, expected)
+	var updated *model.Note
+	if tags != nil {
+		updated, err = s.observedNotesUpdateWithTags(ctx, noteID, newTitle, visibility, *tags, expected)
+	} else {
+		updated, err = s.observedNotesUpdate(ctx, noteID, newTitle, visibility, expected)
+	}
 	if err != nil {
 		if errors.Is(err, repository.ErrConflict) {
 			// Otro writer modificó la nota entre la lectura y la escritura:
@@ -1688,6 +1719,9 @@ func (s *NoteService) updateInnerLocked(ctx context.Context, userID string, note
 		// La fila desapareció entre la lectura y la escritura (borrado
 		// concurrente): el resultado canónico es not_found.
 		return nil, newServiceErrorMsg(utils.ErrNotFound, "nota no encontrada")
+	}
+	if tags != nil {
+		updated.Tags = append([]string(nil), (*tags)...)
 	}
 	// Desired-state permissions: la metadata (visibilidad) ya está en BD; se
 	// converge el ACL de Drive después. Un fallo de Drive no revierte la

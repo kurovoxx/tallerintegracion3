@@ -217,6 +217,7 @@ void main() {
         expect(find.byKey(ValueKey('remove-$image')), findsOneWidget);
         expect(find.byKey(ValueKey('remove-$pdf')), findsOneWidget);
         expect(find.textContaining('SE QUITARÁ'), findsNothing);
+        await t.ensureVisible(find.text('CANCELAR'));
         await t.tap(find.text('CANCELAR'));
         await settle(t);
         expect(find.text('Editar'), findsOneWidget);
