@@ -7,6 +7,7 @@ import (
 	"crypto/x509"
 	"encoding/json"
 	"encoding/pem"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"testing"
@@ -63,9 +64,12 @@ func TestPushSend_SinConexionReintenta(t *testing.T) {
 }
 
 func TestPushSend_Contenido(t *testing.T) {
-	for invitation, want := range map[bool]string{
-		false: "Tienes una nueva reunión de grupo.",
-		true:  "Tienes una invitación a un grupo.",
+	for invitation, want := range map[bool]struct {
+		body string
+		data map[string]string
+	}{
+		false: {"Tienes una nueva reunión de grupo.", map[string]string{"screen": "inbox", "meeting_id": "m-1", "starts_at": "1893456000123"}},
+		true:  {"Tienes una invitación a un grupo.", map[string]string{"screen": "inbox"}},
 	} {
 		var got struct {
 			Message struct {
@@ -82,9 +86,9 @@ func TestPushSend_Contenido(t *testing.T) {
 		}
 		srv := fcmServer(t, 200, `{}`, func(r *http.Request) { _ = json.NewDecoder(r.Body).Decode(&got) })
 		s := &PushService{client: srv.Client(), endpoint: srv.URL}
-		s.send(context.Background(), &repository.PushJob{ID: "job-1", User: "u", Token: "tok", Invitation: invitation})
+		s.send(context.Background(), &repository.PushJob{ID: "job-1", User: "u", Token: "tok", Invitation: invitation, MeetingID: "m-1", StartsAt: 1893456000123})
 		m := got.Message
-		if m.Token != "tok" || m.Notification.Body != want || m.Data["screen"] != "inbox" || len(m.Data) != 1 {
+		if m.Token != "tok" || m.Notification.Body != want.body || !maps.Equal(m.Data, want.data) {
 			t.Fatalf("mensaje inesperado: %+v", m)
 		}
 		// El canal debe coincidir con el que crea la app; el tag evita duplicados al reintentar.

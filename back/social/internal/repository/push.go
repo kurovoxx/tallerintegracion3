@@ -24,6 +24,8 @@ type PushJob struct {
 	ID, User, Token    string
 	Invitation, Active bool
 	Attempts           int
+	MeetingID          string // vacío en invitaciones
+	StartsAt           int64  // inicio de la reunión en milisegundos Unix
 }
 
 // Reserva corta para no mantener una transacción abierta durante la llamada HTTP.
@@ -38,11 +40,12 @@ func (r PushRepository) Claim(ctx context.Context) (*PushJob, error) {
  j.attempts<=6 AND j.created_at>now()-interval '1 day'
  AND d.updated_at>now()-interval '30 days'
  AND (CASE WHEN j.invitation_id IS NOT NULL THEN i.invited_user_id=d.user_id AND i.status='pending'
- ELSE n.user_id=d.user_id AND n.read_at IS NULL AND m.scheduled_at>now() END),j.attempts
+ ELSE n.user_id=d.user_id AND n.read_at IS NULL AND m.scheduled_at>now() END),j.attempts,
+ coalesce(m.id::text,''),coalesce(floor(extract(epoch FROM m.scheduled_at)*1000)::bigint,0)
  FROM job j JOIN social.push_devices d ON j.device_id=d.id
  LEFT JOIN social.group_invitations i ON i.id=j.invitation_id
  LEFT JOIN social.meeting_notifications n ON n.id=j.notification_id
- LEFT JOIN social.meetings m ON m.id=n.meeting_id`).Scan(&j.ID, &j.User, &j.Token, &j.Invitation, &j.Active, &j.Attempts)
+ LEFT JOIN social.meetings m ON m.id=n.meeting_id`).Scan(&j.ID, &j.User, &j.Token, &j.Invitation, &j.Active, &j.Attempts, &j.MeetingID, &j.StartsAt)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, nil
 	}

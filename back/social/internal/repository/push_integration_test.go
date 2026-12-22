@@ -3,6 +3,7 @@ package repository
 import (
 	"context"
 	"testing"
+	"time"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -58,10 +59,20 @@ func TestIntegrationPushReunionReintentoYFin(t *testing.T) {
 	if err := r.Register(ctx, user, token); err != nil {
 		t.Fatal(err)
 	}
-	notifyMeeting(t, pool, g.ID, owner, user)
+	notification := notifyMeeting(t, pool, g.ID, owner, user)
 	j := claim(t, r)
 	if j == nil || !j.Active || j.Invitation || j.User != user || j.Token != token || j.Attempts != 1 {
 		t.Fatalf("trabajo inesperado: %+v", j)
+	}
+	// La app programa el recordatorio con estos datos: deben calzar con la reunión.
+	var meeting string
+	var starts time.Time
+	if err := pool.QueryRow(ctx, `SELECT m.id::text,m.scheduled_at FROM social.meetings m
+ JOIN social.meeting_notifications n ON n.meeting_id=m.id WHERE n.id=$1`, notification).Scan(&meeting, &starts); err != nil {
+		t.Fatal(err)
+	}
+	if j.MeetingID != meeting || j.StartsAt != starts.UnixMilli() {
+		t.Fatalf("reunión = %s %d, se esperaba %s %d", j.MeetingID, j.StartsAt, meeting, starts.UnixMilli())
 	}
 	// Reservado: otra réplica no lo envía a la vez.
 	if other := claim(t, r); other != nil {
@@ -120,7 +131,7 @@ func TestIntegrationPushDescartaLoObsoleto(t *testing.T) {
 		t.Fatal(err)
 	}
 	j := claim(t, r)
-	if j == nil || !j.Active || !j.Invitation {
+	if j == nil || !j.Active || !j.Invitation || j.MeetingID != "" {
 		t.Fatalf("invitación pendiente: %+v", j)
 	}
 	if err := r.Finish(ctx, j, true); err != nil {

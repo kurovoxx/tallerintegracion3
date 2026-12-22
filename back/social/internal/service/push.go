@@ -8,6 +8,7 @@ import (
 	"log"
 	"net/http"
 	"net/url"
+	"strconv"
 	"time"
 
 	"github.com/kurovoxx/tallerintegracion3/back/social/internal/repository"
@@ -74,17 +75,22 @@ func (s *PushService) Run(ctx context.Context) {
 }
 
 // El sistema operativo muestra notification aunque Flutter no esté ejecutándose.
-// No se incluyen títulos privados, enlaces ni datos de los integrantes.
+// No se incluyen títulos privados, enlaces ni datos de los integrantes. Con el ID
+// y la hora de la reunión la app programa el recordatorio sin tener que abrirse.
 func (s *PushService) send(ctx context.Context, j *repository.PushJob) (retry, invalid bool) {
 	body := "Tienes una nueva reunión de grupo."
+	data := map[string]string{"screen": "inbox"}
 	if j.Invitation {
 		body = "Tienes una invitación a un grupo."
+	} else {
+		data["meeting_id"] = j.MeetingID
+		data["starts_at"] = strconv.FormatInt(j.StartsAt, 10)
 	}
 	payload, _ := json.Marshal(map[string]any{"message": map[string]any{
 		"token": j.Token, "notification": map[string]string{"title": "Sigma Academy", "body": body},
-		"data":    map[string]string{"screen": "inbox"},
+		"data":    data,
 		"android": map[string]any{"priority": "high", "ttl": "86400s", "notification": map[string]string{"channel_id": "social", "icon": "ic_notification", "tag": j.ID}},
-		"apns":    map[string]any{"headers": map[string]string{"apns-collapse-id": j.ID}, "payload": map[string]any{"aps": map[string]string{"sound": "default"}}},
+		"apns":    map[string]any{"headers": map[string]string{"apns-collapse-id": j.ID}, "payload": map[string]any{"aps": map[string]any{"sound": "default", "content-available": 1}}},
 	}})
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, s.endpoint, bytes.NewReader(payload))
 	if err != nil {
