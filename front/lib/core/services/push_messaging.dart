@@ -19,7 +19,10 @@ class PushMessaging {
   final inboxRequested = ValueNotifier(false);
   final tokenChanged = ValueNotifier(0);
 
-  Future<void> initialize(Future<void> Function(String) foreground) async {
+  Future<void> initialize(
+    Future<void> Function(RemoteMessage) foreground,
+    BackgroundMessageHandler background,
+  ) async {
     try {
       await Firebase.initializeApp();
       final messaging = FirebaseMessaging.instance;
@@ -31,13 +34,10 @@ class PushMessaging {
       }, onError: (Object _) => _registered = null);
       FirebaseMessaging.onMessage.listen((message) {
         if (message.data['screen'] == 'inbox') {
-          unawaited(
-            foreground(
-              message.notification?.body ?? 'Tienes una notificación.',
-            ),
-          );
+          unawaited(foreground(message));
         }
       });
+      FirebaseMessaging.onBackgroundMessage(background);
       FirebaseMessaging.onMessageOpenedApp.listen(_open);
       final initial = await messaging.getInitialMessage();
       if (initial != null) _open(initial);

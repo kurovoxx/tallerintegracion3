@@ -1,3 +1,6 @@
+import 'dart:ui' show DartPluginRegistrant;
+
+import 'package:firebase_messaging/firebase_messaging.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter_local_notifications/flutter_local_notifications.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -5,6 +8,14 @@ import 'package:timezone/timezone.dart' as tz;
 
 import '../models/social_models.dart';
 import 'push_messaging.dart';
+
+/// Push recibido con la app cerrada o en segundo plano. Corre en un isolate
+/// aparte; el sistema ya mostró el aviso y aquí solo se programa el recordatorio.
+@pragma('vm:entry-point')
+Future<void> _onBackgroundPush(RemoteMessage message) async {
+  DartPluginRegistrant.ensureInitialized();
+  await MobileNotifications.instance.remindFromPush(message.data);
+}
 
 class MobileNotifications {
   MobileNotifications(this._plugin);
@@ -88,19 +99,20 @@ class MobileNotifications {
   }
 
   Future<void> initializePush() async {
-    await push.initialize(
-      (body) => _run((prefs) async {
+    await push.initialize((message) async {
+      await _run((prefs) async {
         if (!prefs.containsKey(_owner)) return;
         await _initialize();
         await _plugin.show(
           id: 0,
           title: 'Sigma Academy',
-          body: body,
+          body: message.notification?.body ?? 'Tienes una notificación.',
           notificationDetails: _details,
           payload: 'inbox',
         );
-      }),
-    );
+      });
+      await remindFromPush(message.data);
+    }, _onBackgroundPush);
     try {
       await _run((prefs) async {
         if (!prefs.containsKey(_owner)) return;
@@ -165,6 +177,56 @@ class MobileNotifications {
     }
   }
 
+  static String _reminderKey(String meetingId, DateTime start) =>
+      '$meetingId:${start.millisecondsSinceEpoch}';
+
+  // Conserva alarmas inexactas aún pendientes, sin crear avisos en el pasado.
+  Future<bool> _remind(
+    int id,
+    String key,
+    DateTime start,
+    String body,
+    DateTime now,
+  ) async {
+    final reminder = start.subtract(const Duration(minutes: 15));
+    if (!reminder.isAfter(now)) return false;
+    await _plugin.zonedSchedule(
+      id: id,
+      title: 'Reunión próxima',
+      body: body,
+      payload: key,
+      scheduledDate: tz.TZDateTime.from(reminder, tz.UTC),
+      notificationDetails: _details,
+      androidScheduleMode: AndroidScheduleMode.inexactAllowWhileIdle,
+    );
+    return true;
+  }
+
+  /// Programa el recordatorio con los datos del push. La clave coincide con la
+  /// de [sync], que lo reconoce y no lo duplica al abrir la app.
+  Future<void> remindFromPush(Map<String, dynamic> data, {DateTime? now}) =>
+      _run((prefs) async {
+        final meeting = data['meeting_id'];
+        final millis = int.tryParse('${data['starts_at']}');
+        if (meeting is! String || meeting.isEmpty || millis == null) return;
+        // El otro isolate pudo activar o desactivar los avisos.
+        await prefs.reload();
+        if (!prefs.containsKey(_owner)) return;
+        await _initialize();
+        final start = DateTime.fromMillisecondsSinceEpoch(millis);
+        final key = _reminderKey(meeting, start);
+        final pending = await _plugin.pendingNotificationRequests();
+        if (pending.any((request) => request.payload == key)) return;
+        // Rango propio: no pisa los identificadores que asigna sync a la vez.
+        await _remind(
+          0x40000000 | (key.hashCode & 0x3fffffff),
+          key,
+          start,
+          'Tienes una reunión en 15 minutos.',
+          now ?? DateTime.now(),
+        );
+      });
+
   Future<void> sync(
     String user,
     List<MeetingNotification> meetings,
@@ -204,7 +266,7 @@ class MobileNotifications {
           ..sort((a, b) => a.scheduledAt.compareTo(b.scheduledAt));
     final desired = {
       for (final m in upcoming.take(60))
-        '${m.meetingId}:${m.scheduledAt.millisecondsSinceEpoch}': m,
+        _reminderKey(m.meetingId, m.scheduledAt): m,
     };
     final used = <int>{};
     for (final request in await _plugin.pendingNotificationRequests()) {
@@ -219,19 +281,16 @@ class MobileNotifications {
       while (used.contains(id)) {
         id++;
       }
-      final start = entry.value.scheduledAt;
-      // Conserva alarmas inexactas aún pendientes, sin crear avisos en el pasado.
-      final reminder = start.subtract(const Duration(minutes: 15));
-      if (!reminder.isAfter(current)) continue;
-      await _plugin.zonedSchedule(
-        id: id++,
-        title: 'Reunión próxima',
-        body: entry.value.title,
-        payload: entry.key,
-        scheduledDate: tz.TZDateTime.from(reminder, tz.UTC),
-        notificationDetails: _details,
-        androidScheduleMode: AndroidScheduleMode.inexactAllowWhileIdle,
-      );
+      final meeting = entry.value;
+      if (await _remind(
+        id,
+        entry.key,
+        meeting.scheduledAt,
+        meeting.title,
+        current,
+      )) {
+        id++;
+      }
     }
   });
 }

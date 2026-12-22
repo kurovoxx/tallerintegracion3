@@ -89,6 +89,43 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
+  test(
+    'el push programa el recordatorio y sincronizar no lo duplica',
+    () async {
+      final data = {
+        'screen': 'inbox',
+        'meeting_id': 'm',
+        'starts_at': '${meeting(1).scheduledAt.millisecondsSinceEpoch}',
+      };
+      await service.remindFromPush(data, now: now);
+      expect(pending, isEmpty, reason: 'avisos sin activar');
+
+      await service.enable('u');
+      for (var i = 0; i < 2; i++) {
+        await service.remindFromPush(data, now: now);
+      }
+      expect(pending.single['scheduledDateTime'], contains('00:45'));
+      expect(pending.single['title'], 'Reunión próxima');
+
+      await service.sync('u', [meeting(1)], [], now: now);
+      expect(calls.where((c) => c == 'zonedSchedule'), hasLength(1));
+      expect(pending, hasLength(1));
+    },
+  );
+
+  test('el push no programa recordatorios sin datos o ya vencidos', () async {
+    await service.enable('u');
+    final late = now.add(const Duration(minutes: 10)).millisecondsSinceEpoch;
+    for (final data in [
+      {'screen': 'inbox'},
+      {'meeting_id': 'm', 'starts_at': 'x'},
+      {'meeting_id': 'm', 'starts_at': '$late'},
+    ]) {
+      await service.remindFromPush(data, now: now);
+    }
+    expect(pending, isEmpty);
+  });
+
   test('tocar un aviso con la app abierta lleva a la bandeja', () async {
     await service.enable('u');
     expect(service.push.inboxRequested.value, isFalse);
