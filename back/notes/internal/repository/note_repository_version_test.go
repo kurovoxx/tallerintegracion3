@@ -20,6 +20,8 @@ func (r fakeRow) Scan(dest ...any) error { return r.scan(dest...) }
 type fakeDBTX struct {
 	queries   []string
 	args      [][]any
+	execs     []string
+	execArgs  [][]any
 	updateRow pgx.Row
 	existsRow pgx.Row
 }
@@ -34,6 +36,8 @@ func (f *fakeDBTX) QueryRow(ctx context.Context, sql string, args ...any) pgx.Ro
 }
 
 func (f *fakeDBTX) Exec(ctx context.Context, sql string, args ...any) (pgconn.CommandTag, error) {
+	f.execs = append(f.execs, sql)
+	f.execArgs = append(f.execArgs, args)
 	return pgconn.NewCommandTag("UPDATE 1"), nil
 }
 

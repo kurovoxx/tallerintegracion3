@@ -37,6 +37,9 @@ func (p *PGNoteStore) ListPublicByUser(ctx context.Context, userID, cursor strin
 func (p *PGNoteStore) Update(ctx context.Context, id string, title *string, visibility *string, expectedVersion int64) (*model.Note, error) {
 	return p.repo.Update(ctx, nil, id, title, visibility, expectedVersion)
 }
+func (p *PGNoteStore) UpdateWithTags(ctx context.Context, id string, title *string, visibility *string, tags []string, expectedVersion int64) (*model.Note, error) {
+	return p.repo.UpdateWithTags(ctx, nil, id, title, visibility, tags, expectedVersion)
+}
 func (p *PGNoteStore) Delete(ctx context.Context, id string) error {
 	return p.repo.Delete(ctx, nil, id)
 }

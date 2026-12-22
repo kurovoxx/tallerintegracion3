@@ -315,6 +315,29 @@ func (m *MemoryNoteStore) Update(ctx context.Context, id string, title *string, 
 	cop := *n
 	return &cop, nil
 }
+
+func (m *MemoryNoteStore) UpdateWithTags(ctx context.Context, id string, title *string, visibility *string, tags []string, expectedVersion int64) (*model.Note, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	n, ok := m.notes[id]
+	if !ok {
+		return nil, nil
+	}
+	if n.Version != expectedVersion {
+		return nil, repository.ErrConflict
+	}
+	if title != nil {
+		n.Title = *title
+	}
+	if visibility != nil {
+		n.Visibility = *visibility
+	}
+	n.Tags = append([]string(nil), tags...)
+	n.Version++
+	n.UpdatedAt = time.Now().UTC()
+	cop := *n
+	return &cop, nil
+}
 func (m *MemoryNoteStore) Delete(ctx context.Context, id string) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()

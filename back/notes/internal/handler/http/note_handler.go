@@ -407,6 +407,9 @@ type patchRequest struct {
 	Title      *string `json:"title" binding:"omitempty,min=1,max=300"`
 	Visibility *string `json:"visibility" binding:"omitempty,oneof=public private"`
 	Content    *string `json:"content"` // opcional para sync Drive
+	// Tags reemplaza el conjunto completo de etiquetas si viene presente
+	// (incluido [] para quitarlas todas). Omitido = conservar actuales.
+	Tags *[]string `json:"tags"`
 	// Version es la precondición de versionado optimista: si se envía, el
 	// cambio solo se aplica cuando la nota sigue en esa versión (409 si no).
 	Version *int64 `json:"version" binding:"omitempty,min=1"`
@@ -433,7 +436,7 @@ func (h *NoteHandler) Patch(c *gin.Context) {
 		respondNotesError(c, http.StatusBadRequest, utils.ErrBadRequest, "Request inválido")
 		return
 	}
-	if req.Title == nil && req.Visibility == nil && req.Content == nil {
+	if req.Title == nil && req.Visibility == nil && req.Content == nil && req.Tags == nil {
 		respondNotesError(c, http.StatusBadRequest, utils.ErrBadRequest, "nada que actualizar")
 		return
 	}
@@ -445,19 +448,27 @@ func (h *NoteHandler) Patch(c *gin.Context) {
 	if req.Version != nil {
 		expectedVersion = *req.Version
 	}
-	utils.NotesLogger(c.Request.Context()).InfoContext(c.Request.Context(), "[NOTES] PATCH REQUEST", "expected_version", expectedVersion, "has_title", req.Title != nil, "has_content", req.Content != nil)
-	updated, err := h.svc.UpdateWithExpectedVersion(c.Request.Context(), userID, id, req.Title, req.Visibility, req.Content, expectedVersion, idemKey)
+	utils.NotesLogger(c.Request.Context()).InfoContext(c.Request.Context(), "[NOTES] PATCH REQUEST", "expected_version", expectedVersion, "has_title", req.Title != nil, "has_content", req.Content != nil, "has_tags", req.Tags != nil)
+	updated, err := h.svc.UpdateWithTagsAndExpectedVersion(c.Request.Context(), userID, id, req.Title, req.Visibility, req.Content, req.Tags, expectedVersion, idemKey)
 	if err != nil {
 		handleServiceError(c, err)
 		return
 	}
-	c.JSON(http.StatusOK, gin.H{
+	resp := gin.H{
 		"id":         updated.ID,
 		"title":      updated.Title,
 		"visibility": updated.Visibility,
 		"version":    updated.Version,
 		"updated_at": updated.UpdatedAt.UTC().Format(time.RFC3339),
-	})
+	}
+	if req.Tags != nil {
+		tags := updated.Tags
+		if tags == nil {
+			tags = []string{}
+		}
+		resp["tags"] = tags
+	}
+	c.JSON(http.StatusOK, resp)
 }
 
 // DELETE /notes/{id}

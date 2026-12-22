@@ -39,7 +39,7 @@ inexistente, eliminar la nota y sus `shared_notes`.
 | Método | Ruta | Body | Respuesta 2xx | Errores propios |
 |---|---|---|---|---|
 | POST | `/notes` | `{title, subject_id?, visibility}` | `201 {note_id}` — crea metadata y dispara creación async del archivo en Drive | `400` visibilidad inválida |
-| PATCH | `/notes/{id}` | `{title?, visibility?}` (el contenido se edita directo en Drive, no vía este endpoint) | `200` | `403` no eres el autor |
+| PATCH | `/notes/{id}` | `{title?, visibility?, content?, tags?, version?}` (`tags` reemplaza el conjunto completo: máx. 10, normalizadas; `[]` las quita; omitido las conserva) | `200` (incluye `tags` si se envió) | `400` validación; `403` no eres el autor; `409` conflicto de versión/idempotencia |
 | DELETE | `/notes/{id}` | — | `204` — borra metadata y el archivo en Drive | `403` no eres el autor |
 | GET | `/notes/{id}` | — | `200 {title, content (descargado de Drive), likes_count, ...}` | `404`/`410` no disponible (403/404 de Drive) |
 | GET | `/notes/me` | query: `cursor`, `limit` | `200 {notes: [...], next_cursor}` | — |
