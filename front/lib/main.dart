@@ -6,6 +6,7 @@ import 'package:flutter/material.dart';
 import 'core/database/app_database_manager.dart';
 import 'core/services/authed_client.dart';
 import 'core/services/insecure_http.dart';
+import 'core/services/mobile_notifications.dart';
 import 'core/services/note_links.dart';
 import 'core/services/session_expiry_navigation.dart';
 import 'core/services/session_manager.dart';
@@ -26,6 +27,14 @@ Future<void> main() async {
   // Enlace compartido `/notes/<uuid>` (pathname o hash): se conserva el
   // destino aunque el usuario deba iniciar sesión primero.
   final initialNoteId = extractDeepLinkedNoteId(Uri.base);
+  if (MobileNotifications.supported) {
+    await MobileNotifications.instance.initializePush();
+  }
+  unawaited(
+    MobileNotifications.instance.clearOtherSession(
+      SessionManager.currentUserId,
+    ),
+  );
   runApp(
     TallerIntegracionApp(
       home: hasPersistedSession

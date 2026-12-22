@@ -51,6 +51,10 @@ dependencies:
   stream_chat: ^10.3.0
   file_selector: 1.1.0
   flutter_math_fork: ^0.7.4
+  flutter_local_notifications: 22.0.0
+  timezone: ^0.11.2
+  firebase_core: ^5.3.0
+  firebase_messaging: ^17.2.0
 
 dev_dependencies:
   flutter_test:

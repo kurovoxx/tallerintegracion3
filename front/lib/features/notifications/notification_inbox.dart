@@ -3,6 +3,8 @@ import 'package:url_launcher/url_launcher.dart';
 
 import '../../core/models/social_models.dart';
 import '../../core/services/social_service.dart';
+import '../../core/services/mobile_notifications.dart';
+import '../../core/services/session_manager.dart';
 import '../../core/theme/app_theme.dart';
 import '../../core/widgets/app_error_dialog.dart';
 import '../../core/widgets/neobrutalism.dart';
@@ -12,10 +14,11 @@ import '../../core/widgets/group_invitation_notifications.dart';
 /// Muestra título, descripción, hora, nombre del grupo y enlace (si lo tiene).
 /// Cada fila tiene botón de eliminar y se puede marcar como leída tocando.
 class NotificationInbox extends StatefulWidget {
-  const NotificationInbox({super.key, SocialService? service})
+  const NotificationInbox({super.key, SocialService? service, this.onEnabled})
     : _serviceOverride = service;
 
   final SocialService? _serviceOverride;
+  final VoidCallback? onEnabled;
 
   @override
   State<NotificationInbox> createState() => _NotificationInboxState();
@@ -23,6 +26,9 @@ class NotificationInbox extends StatefulWidget {
 
 class _NotificationInboxState extends State<NotificationInbox> {
   late final SocialService _service;
+  final _user = SessionManager.currentUserId;
+  bool? _enabled;
+  bool _saving = false;
 
   List<MeetingNotification> _items = const [];
   bool _loading = true;
@@ -35,7 +41,52 @@ class _NotificationInboxState extends State<NotificationInbox> {
   void initState() {
     super.initState();
     _service = widget._serviceOverride ?? SocialService();
+    if (MobileNotifications.supported && _user != null) {
+      _loadPreference();
+    }
     _load();
+  }
+
+  Future<void> _loadPreference() async {
+    try {
+      final enabled = await MobileNotifications.instance.enabled(_user!);
+      if (mounted) setState(() => _enabled = enabled);
+    } catch (_) {
+      if (mounted) setState(() => _enabled = false);
+    }
+  }
+
+  Future<void> _toggle() async {
+    if (_saving || _user != SessionManager.currentUserId) return;
+    setState(() => _saving = true);
+    try {
+      final service = MobileNotifications.instance;
+      if (_enabled!) {
+        await service.disable(jwt: SessionManager.token);
+      } else {
+        final granted = await service.enable(_user!, jwt: SessionManager.token);
+        if (!mounted) return;
+        if (!granted) {
+          showAppErrorDialog(
+            context,
+            message:
+                'Permite las notificaciones de Sigma Academy en los ajustes del celular.',
+          );
+          return;
+        }
+        widget.onEnabled?.call();
+      }
+      if (mounted) setState(() => _enabled = !_enabled!);
+    } catch (_) {
+      if (mounted) {
+        showAppErrorDialog(
+          context,
+          message: 'No se pudieron cambiar los avisos. Inténtalo de nuevo.',
+        );
+      }
+    } finally {
+      if (mounted) setState(() => _saving = false);
+    }
   }
 
   @override
@@ -189,6 +240,17 @@ class _NotificationInboxState extends State<NotificationInbox> {
                 ),
               ],
             ),
+            if (_enabled != null)
+              NeobrutalistButton(
+                label: _enabled!
+                    ? 'Desactivar avisos'
+                    : 'Activar avisos móviles',
+                icon: _enabled!
+                    ? Icons.notifications_off_outlined
+                    : Icons.notifications_active_outlined,
+                variant: NeobrutalistButtonVariant.secondary,
+                onPressed: _saving ? null : _toggle,
+              ),
             const SizedBox(height: AppDimens.spaceMd),
             Expanded(
               child: Column(

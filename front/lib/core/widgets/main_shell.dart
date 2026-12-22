@@ -22,6 +22,8 @@ import '../../features/study/study_zone_screen.dart';
 import '../models/social_models.dart';
 import '../models/profile_models.dart';
 import '../services/profile_service.dart';
+import '../services/mobile_notifications.dart';
+import '../services/session_manager.dart';
 import '../services/social_service.dart';
 import '../theme/app_theme.dart';
 import 'color_mode_toggle.dart';
@@ -107,6 +109,7 @@ class _MainShellState extends State<MainShell> {
   int _unreadNotifications = 0;
   bool _loadingUnread = false;
   Timer? _unreadTimer;
+  AppLifecycleListener? _notificationLifecycle;
 
   @override
   void initState() {
@@ -123,6 +126,15 @@ class _MainShellState extends State<MainShell> {
     _loadSidebar();
     _loadProfile();
     _loadPlatformRole();
+    if (MobileNotifications.supported) {
+      final push = MobileNotifications.instance.push;
+      push.inboxRequested.addListener(_openPush);
+      push.tokenChanged.addListener(_loadUnreadNotifications);
+      WidgetsBinding.instance.addPostFrameCallback((_) => _openPush());
+      _notificationLifecycle = AppLifecycleListener(
+        onResume: _loadUnreadNotifications,
+      );
+    }
     _loadUnreadNotifications();
     _unreadTimer = Timer.periodic(
       const Duration(minutes: 1),
@@ -157,11 +169,25 @@ class _MainShellState extends State<MainShell> {
     _loadSidebar();
   }
 
+  void _openPush() {
+    final request = MobileNotifications.instance.push.inboxRequested;
+    if (!mounted || !request.value) return;
+    request.value = false;
+    _openInbox();
+  }
+
+  bool _inboxOpen = false;
   void _openInbox() async {
+    if (_inboxOpen) return;
+    _inboxOpen = true;
     await showNeobrutalistDialog<void>(
       context: context,
-      dialog: NotificationInbox(service: _social),
+      dialog: NotificationInbox(
+        service: _social,
+        onEnabled: _loadUnreadNotifications,
+      ),
     );
+    _inboxOpen = false;
     // Marcar leídas o eliminar dentro del diálogo cambia el puntito.
     if (!mounted) return;
     await _loadUnreadNotifications();
@@ -172,6 +198,7 @@ class _MainShellState extends State<MainShell> {
   Future<void> _loadUnreadNotifications() async {
     if (_loadingUnread) return;
     _loadingUnread = true;
+    final user = SessionManager.currentUserId;
     try {
       // En paralelo: además de bajar latencia, comparte la petición de
       // invitaciones con la pantalla de Inicio si coincide al arrancar.
@@ -184,6 +211,16 @@ class _MainShellState extends State<MainShell> {
       if (unread != _unreadNotifications) {
         setState(() => _unreadNotifications = unread);
       }
+      if (MobileNotifications.supported &&
+          user != null &&
+          user == SessionManager.currentUserId) {
+        await MobileNotifications.instance.sync(
+          user,
+          items,
+          invitations,
+          jwt: SessionManager.token,
+        );
+      }
     } catch (_) {
       // Silencioso: el indicador se reintenta en el próximo ciclo.
     } finally {
@@ -194,6 +231,12 @@ class _MainShellState extends State<MainShell> {
   @override
   void dispose() {
     _unreadTimer?.cancel();
+    _notificationLifecycle?.dispose();
+    if (MobileNotifications.supported) {
+      final push = MobileNotifications.instance.push;
+      push.inboxRequested.removeListener(_openPush);
+      push.tokenChanged.removeListener(_loadUnreadNotifications);
+    }
     ProfileService.current.removeListener(_onProfileChanged);
     SocialService.groupsChanged.removeListener(_onGroupsChanged);
     if (widget._serviceOverride == null) _social.dispose();
