@@ -42,9 +42,14 @@ class NoteMarkdownBody extends StatelessWidget {
     this.imageBuilder,
     this.imageBaseUrl,
     this.imageClient,
+    this.editorial = false,
   });
 
   final String content;
+
+  /// Variante editorial para el visor de un apunte abierto: párrafos más
+  /// amplios, títulos con más aire y citas tipo resaltador.
+  final bool editorial;
 
   /// Adjuntos reales de la nota (filas de `note_attachments`) para resolver
   /// referencias `attachment:<uuid>` y enlaces Drive heredados.
@@ -90,8 +95,9 @@ class NoteMarkdownBody extends StatelessWidget {
     return matches.isEmpty ? null : matches.first;
   }
 
-  static TextStyle get _paragraphStyle =>
-      TextStyle(fontSize: 14, height: 1.5, color: AppColors.text);
+  TextStyle get _paragraphStyle => editorial
+      ? TextStyle(fontSize: 15.5, height: 1.65, color: AppColors.text)
+      : TextStyle(fontSize: 14, height: 1.5, color: AppColors.text);
 
   @override
   Widget build(BuildContext context) {
@@ -312,7 +318,7 @@ class NoteMarkdownBody extends StatelessWidget {
 
   Widget _paragraph(String text) {
     return Padding(
-      padding: const EdgeInsets.only(bottom: 6),
+      padding: EdgeInsets.only(bottom: editorial ? 10 : 6),
       child: Text.rich(
         TextSpan(style: _paragraphStyle, children: _parseInlineSpans(text)),
       ),
@@ -353,14 +359,23 @@ class NoteMarkdownBody extends StatelessWidget {
         ),
       );
     }
-    final fontSize = level == 1
-        ? 20.0
-        : level == 2
-        ? 17.0
-        : 15.0;
+    final fontSize = editorial
+        ? (level == 1
+              ? 26.0
+              : level == 2
+              ? 21.0
+              : 17.0)
+        : (level == 1
+              ? 20.0
+              : level == 2
+              ? 17.0
+              : 15.0);
     final weight = level <= 2 ? FontWeight.w900 : FontWeight.w800;
     return Padding(
-      padding: const EdgeInsets.only(top: 6, bottom: 8),
+      padding: EdgeInsets.only(
+        top: editorial ? 16 : 6,
+        bottom: editorial ? 10 : 8,
+      ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
@@ -413,16 +428,21 @@ class NoteMarkdownBody extends StatelessWidget {
 
   Widget _blockquote(String text) {
     return Container(
-      margin: const EdgeInsets.only(bottom: 8),
-      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+      margin: EdgeInsets.only(bottom: editorial ? 14 : 8),
+      padding: EdgeInsets.symmetric(
+        horizontal: editorial ? 16 : 12,
+        vertical: editorial ? 14 : 10,
+      ),
       decoration: BoxDecoration(
-        color: AppColors.bg,
-        border: Border(
-          left: BorderSide(color: AppColors.outline, width: 3),
-          top: BorderSide(color: AppColors.outline, width: 1),
-          right: BorderSide(color: AppColors.outline, width: 1),
-          bottom: BorderSide(color: AppColors.outline, width: 1),
-        ),
+        color: editorial ? AppColors.warningTint : AppColors.bg,
+        border: editorial
+            ? Border(left: BorderSide(color: AppColors.outline, width: 4))
+            : Border(
+                left: BorderSide(color: AppColors.outline, width: 3),
+                top: BorderSide(color: AppColors.outline, width: 1),
+                right: BorderSide(color: AppColors.outline, width: 1),
+                bottom: BorderSide(color: AppColors.outline, width: 1),
+              ),
       ),
       child: Text.rich(
         TextSpan(

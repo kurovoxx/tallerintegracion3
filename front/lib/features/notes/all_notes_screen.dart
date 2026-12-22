@@ -113,10 +113,10 @@ Future<T> _withNotesClient<T>(
   }
 }
 
-/// Ancho máximo del modal de detalle/edición de nota. Evita que en monitores
-/// ultra-wide los campos de Título/Markdown y los botones se estiren al 100 %
-/// de forma desproporcionada (skill 3.3, contenedor máximo de contenido).
-const double _noteEditorMaxWidth = 920;
+/// Ancho máximo del documento del apunte abierto. Evita que en monitores
+/// ultra-wide el título, el Markdown y las acciones se estiren al 100 % de
+/// forma desproporcionada (skill 3.3, contenedor máximo de contenido).
+const double _noteEditorMaxWidth = 1120;
 
 /// Por debajo de este ancho el editor de notas se trata como móvil y ocupa
 /// el 100 % de la pantalla.
@@ -4697,70 +4697,223 @@ class _CardActionState extends State<_CardAction> {
   }
 }
 
-class _ActionButton extends StatelessWidget {
+/// Botón de la barra de acciones del apunte abierto (estilo documento
+/// editorial): borde de tinta, sombra dura y hundimiento al presionar.
+class _DocumentActionButton extends StatefulWidget {
+  const _DocumentActionButton({
+    super.key,
+    required this.icon,
+    required this.label,
+    required this.onTap,
+    this.isActive = false,
+    this.accent = false,
+    this.activeColor,
+    this.activeForeground,
+    this.dimmed = false,
+    this.count,
+    this.compact = false,
+  });
+
   final IconData icon;
   final String label;
+  final VoidCallback onTap;
+
+  /// Estado activo (like / guardado): conserva color propio.
   final bool isActive;
+
+  /// CTA destacado con relleno amarillo (preguntar a la IA).
+  final bool accent;
+
   final Color? activeColor;
   final Color? activeForeground;
-  final VoidCallback onTap;
 
   /// Acción no disponible por ahora: se pinta atenuada (sin sombra) pero el
   /// toque sigue llegando a [onTap] para explicar el motivo.
   final bool dimmed;
-  const _ActionButton({
-    super.key,
-    required this.icon,
-    required this.label,
-    this.isActive = false,
-    this.activeColor,
-    this.activeForeground,
-    this.dimmed = false,
-    required this.onTap,
-  });
+
+  /// Contador opcional junto a la etiqueta (likes).
+  final int? count;
+
+  /// Versión densa para pantallas estrechas (se usa en la barra fija).
+  final bool compact;
+
+  @override
+  State<_DocumentActionButton> createState() => _DocumentActionButtonState();
+}
+
+class _DocumentActionButtonState extends State<_DocumentActionButton> {
+  bool _pressed = false;
+  bool _focused = false;
+
+  void _setPressed(bool value) {
+    if (_pressed != value) setState(() => _pressed = value);
+  }
 
   @override
   Widget build(BuildContext context) {
-    final background = dimmed
+    final background = widget.dimmed
         ? AppColors.surfaceLow
-        : (isActive
-              ? (activeColor ?? AppColors.accentYellow)
-              : AppColors.surface);
-    final foreground = dimmed
+        : (widget.isActive
+              ? (widget.activeColor ?? AppColors.accentYellow)
+              : (widget.accent ? AppColors.accentYellow : AppColors.surface));
+    final foreground = widget.dimmed
         ? AppColors.muted
-        : (isActive ? (activeForeground ?? AppColors.text) : AppColors.text);
-    return MouseRegion(
-      cursor: SystemMouseCursors.click,
-      child: InkWell(
-        onTap: onTap,
-        borderRadius: BorderRadius.circular(AppDimens.radiusChip),
-        child: Container(
-          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
-          decoration: BoxDecoration(
-            color: background,
-            border: Border.all(color: AppColors.outline, width: 1.5),
-            borderRadius: BorderRadius.circular(AppDimens.radiusChip),
-            boxShadow: dimmed ? const <BoxShadow>[] : AppShadows.badge,
+        : (widget.isActive
+              ? (widget.activeForeground ?? AppColors.onAccent)
+              : (widget.accent ? AppColors.onAccent : AppColors.text));
+    final borderColor = _focused ? AppColors.border : AppColors.outline;
+    final sunk = _pressed && !widget.dimmed;
+    final reduceMotion = MediaQuery.maybeDisableAnimationsOf(context) ?? false;
+    return Semantics(
+      button: true,
+      enabled: true,
+      label: widget.label,
+      child: FocusableActionDetector(
+        mouseCursor: SystemMouseCursors.click,
+        onShowFocusHighlight: (v) => setState(() => _focused = v),
+        actions: {
+          ActivateIntent: CallbackAction<ActivateIntent>(
+            onInvoke: (_) {
+              widget.onTap();
+              return null;
+            },
           ),
-          child: Row(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Icon(icon, size: 14, color: foreground),
-              const SizedBox(width: 4),
-              Text(
-                label,
-                style: TextStyle(
-                  fontSize: 11,
-                  fontWeight: FontWeight.w800,
+        },
+        child: GestureDetector(
+          behavior: HitTestBehavior.opaque,
+          onTapDown: (_) => _setPressed(true),
+          onTapUp: (_) => _setPressed(false),
+          onTapCancel: () => _setPressed(false),
+          onTap: widget.onTap,
+          child: AnimatedContainer(
+            duration: reduceMotion ? Duration.zero : AppMotion.press,
+            curve: AppMotion.standard,
+            transform: Matrix4.translationValues(
+              sunk ? AppShadows.offsetButton.dx : 0,
+              sunk ? AppShadows.offsetButton.dy : 0,
+              0,
+            ),
+            padding: EdgeInsets.symmetric(
+              horizontal: widget.compact ? 9 : 14,
+              vertical: widget.compact ? 8 : 10,
+            ),
+            decoration: BoxDecoration(
+              color: background,
+              border: Border.all(
+                color: borderColor,
+                width: _focused
+                    ? AppDimens.borderWidthThick
+                    : AppDimens.borderWidth,
+              ),
+              borderRadius: BorderRadius.circular(AppDimens.radius),
+              boxShadow: sunk || widget.dimmed
+                  ? const <BoxShadow>[]
+                  : AppShadows.button,
+            ),
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Icon(
+                  widget.icon,
+                  size: widget.compact ? 16 : 18,
                   color: foreground,
                 ),
-              ),
-            ],
+                SizedBox(width: widget.compact ? 5 : 8),
+                Flexible(
+                  child: Text(
+                    widget.label,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                      fontSize: widget.compact ? 12 : 13,
+                      fontWeight: FontWeight.w800,
+                      color: foreground,
+                    ),
+                  ),
+                ),
+                if (widget.count != null && widget.count! > 0) ...[
+                  SizedBox(width: widget.compact ? 5 : 7),
+                  Container(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 5,
+                      vertical: 1,
+                    ),
+                    decoration: BoxDecoration(
+                      color: foreground,
+                      borderRadius: BorderRadius.circular(2),
+                    ),
+                    child: Text(
+                      '${widget.count}',
+                      style: TextStyle(
+                        fontSize: widget.compact ? 9 : 10,
+                        fontWeight: FontWeight.w900,
+                        color: background,
+                      ),
+                    ),
+                  ),
+                ],
+              ],
+            ),
           ),
         ),
       ),
     );
   }
+}
+
+/// Etiqueta numerada de sección (estilo documento impreso): caja amarilla con
+/// borde y sombra dura.
+class _EditorialSectionNumber extends StatelessWidget {
+  const _EditorialSectionNumber(this.value);
+
+  final String value;
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      width: 28,
+      height: 22,
+      alignment: Alignment.center,
+      decoration: BoxDecoration(
+        color: AppColors.accentYellow,
+        border: Border.all(
+          color: AppColors.outline,
+          width: AppDimens.borderWidth,
+        ),
+        boxShadow: AppShadows.badge,
+      ),
+      child: Text(
+        value,
+        style: TextStyle(
+          fontFamily: 'monospace',
+          fontSize: 10,
+          fontWeight: FontWeight.w900,
+          color: AppColors.onAccent,
+        ),
+      ),
+    );
+  }
+}
+
+/// Fondo de escritorio con retícula de puntos tenue.
+class _DottedPaperPainter extends CustomPainter {
+  const _DottedPaperPainter();
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final paint = Paint()
+      ..color = AppColors.outline.withValues(alpha: 0.18)
+      ..style = PaintingStyle.fill;
+    const spacing = 20.0;
+    for (double y = 10; y < size.height; y += spacing) {
+      for (double x = 10; x < size.width; x += spacing) {
+        canvas.drawCircle(Offset(x, y), 1.1, paint);
+      }
+    }
+  }
+
+  @override
+  bool shouldRepaint(covariant _DottedPaperPainter oldDelegate) => true;
 }
 
 /// Resultado de una operación remota contra el backend de notas (8082).
@@ -5184,6 +5337,14 @@ class _NoteDetailSheetState extends State<_NoteDetailSheet> {
       // Snapshot para que CANCELAR restaure el estado previo.
       _attachmentsBackup = List<Map<String, dynamic>>.from(_attachments);
       _removedResourcesBackup = Set<String>.from(_removedResources);
+    });
+    // Entrar a Editar debe mostrar el inicio del formulario (título y
+    // visibilidad), no conservar el desplazamiento de la lectura.
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      if (widget.scrollController.hasClients) {
+        widget.scrollController.jumpTo(0);
+      }
     });
   }
 
@@ -5833,7 +5994,7 @@ class _NoteDetailSheetState extends State<_NoteDetailSheet> {
     return Container(
       width: double.infinity,
       decoration: BoxDecoration(
-        color: AppColors.surface,
+        color: AppColors.bg,
         border: Border(
           top: BorderSide(color: AppColors.outline, width: 2),
           left: BorderSide(color: AppColors.outline, width: 2),
@@ -5841,169 +6002,574 @@ class _NoteDetailSheetState extends State<_NoteDetailSheet> {
         ),
         boxShadow: [AppShadows.hard6],
       ),
+      child: ClipRect(
+        child: CustomPaint(
+          painter: const _DottedPaperPainter(),
+          child: LayoutBuilder(
+            builder: (context, box) {
+              return Column(
+                children: [
+                  Container(
+                    margin: const EdgeInsets.only(top: 10, bottom: 6),
+                    width: 44,
+                    height: 4,
+                    color: AppColors.text,
+                  ),
+                  Expanded(child: _buildBody(box)),
+                ],
+              );
+            },
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _buildBody(BoxConstraints box) {
+    if (_editing) return _buildEditBody(box);
+    final compact = box.maxWidth < AppDimens.breakpointCompact;
+    final outerPad = compact ? 10.0 : 28.0;
+    // El documento conserva un pequeño margen de scroll (aunque el apunte sea
+    // corto) para que abrir el modal y desplazarse hasta las acciones no se
+    // sienta rígido y el foco pueda alcanzar la barra inferior.
+    return SingleChildScrollView(
+      controller: widget.scrollController,
+      padding: EdgeInsets.fromLTRB(outerPad, 4, outerPad, 24),
+      child: ConstrainedBox(
+        constraints: BoxConstraints(minHeight: box.maxHeight + 160),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Center(
+              child: ConstrainedBox(
+                constraints: const BoxConstraints(
+                  maxWidth: _noteEditorMaxWidth,
+                ),
+                child: _buildDocumentCard(box, compact),
+              ),
+            ),
+            const SizedBox(height: 14),
+            _buildSheetFooter(compact),
+          ],
+        ),
+      ),
+    );
+  }
+
+  /// Edición: conserva el formulario de siempre a ancho completo (editor +
+  /// vista previa), con su cabecera de visibilidad, categoría y fecha.
+  Widget _buildEditBody(BoxConstraints box) {
+    return SingleChildScrollView(
+      controller: widget.scrollController,
+      padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 20),
       child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          Container(
-            margin: const EdgeInsets.only(top: 12),
-            width: 40,
-            height: 4,
-            decoration: BoxDecoration(
+          Row(
+            children: [
+              Container(
+                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                decoration: BoxDecoration(
+                  color: _visibility == 'public'
+                      ? AppColors.accentBlueDeep
+                      : AppColors.accentYellow,
+                  border: Border.all(color: AppColors.outline, width: 1.5),
+                ),
+                child: Text(
+                  _visibility == 'public' ? 'PÚBLICO' : 'PRIVADO',
+                  style: TextStyle(
+                    fontSize: 10,
+                    fontWeight: FontWeight.w900,
+                    letterSpacing: 0.5,
+                    color: _visibility == 'public'
+                        ? AppColors.surface
+                        : AppColors.text,
+                  ),
+                ),
+              ),
+              const SizedBox(width: 8),
+              Expanded(
+                child: Align(
+                  alignment: Alignment.centerLeft,
+                  child: Container(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 6,
+                      vertical: 2,
+                    ),
+                    decoration: BoxDecoration(
+                      color: AppColors.bg,
+                      border: Border.all(color: AppColors.outline, width: 1.5),
+                    ),
+                    child: Text(
+                      widget.tag,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        fontSize: 10,
+                        fontWeight: FontWeight.w800,
+                        color: AppColors.text,
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+              const SizedBox(width: 8),
+              Text(
+                _fmtDate(widget.note.updatedAt),
+                style: TextStyle(
+                  fontSize: 11,
+                  fontWeight: FontWeight.w700,
+                  color: AppColors.text,
+                ),
+              ),
+            ],
+          ),
+          if (_loadingRemote) ...[
+            const SizedBox(height: 12),
+            LinearProgressIndicator(
               color: AppColors.text,
-              borderRadius: BorderRadius.circular(0),
+              backgroundColor: AppColors.bg,
+            ),
+            const SizedBox(height: 4),
+            Text(
+              'Sincronizando con Drive…',
+              style: TextStyle(
+                fontSize: 11,
+                fontWeight: FontWeight.w700,
+                color: AppColors.muted,
+              ),
+            ),
+          ],
+          const SizedBox(height: 16),
+          _buildEditContent(box),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildDocumentCard(BoxConstraints box, bool compact) {
+    final paperPadding = compact
+        ? const EdgeInsets.fromLTRB(16, 20, 16, 24)
+        : const EdgeInsets.fromLTRB(40, 32, 40, 36);
+    return Container(
+      decoration: BoxDecoration(
+        color: AppColors.surface,
+        border: Border.all(
+          color: AppColors.outline,
+          width: AppDimens.borderWidth,
+        ),
+        boxShadow: AppShadows.dialog,
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          _buildDocumentTopBar(compact),
+          if (_loadingRemote) _buildSyncBanner(),
+          Padding(
+            padding: paperPadding,
+            child: _buildReadingContent(box, compact),
+          ),
+          _buildActionBar(compact),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildDocumentTopBar(bool compact) {
+    final foreground = AppColors.onPrimary;
+    return Container(
+      padding: EdgeInsets.symmetric(
+        horizontal: compact ? 12 : 18,
+        vertical: 11,
+      ),
+      decoration: BoxDecoration(color: AppColors.border),
+      child: Row(
+        children: [
+          Icon(Icons.description_rounded, size: 16, color: foreground),
+          const SizedBox(width: 8),
+          Expanded(
+            child: Text(
+              'DOCUMENTO / .MD',
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: TextStyle(
+                fontFamily: 'monospace',
+                fontSize: compact ? 10 : 11.5,
+                fontWeight: FontWeight.w800,
+                letterSpacing: compact ? 0.4 : 1.0,
+                color: foreground,
+              ),
             ),
           ),
-          Expanded(
-            child: LayoutBuilder(builder: (context, box) => _buildBody(box)),
+          const SizedBox(width: 8),
+          Container(width: 7, height: 7, color: AppColors.accentYellow),
+          const SizedBox(width: 7),
+          Text(
+            _visibility == 'public' ? 'PÚBLICO' : 'PRIVADO',
+            style: TextStyle(
+              fontFamily: 'monospace',
+              fontSize: compact ? 10 : 11.5,
+              fontWeight: FontWeight.w800,
+              letterSpacing: compact ? 0.4 : 1.0,
+              color: foreground,
+            ),
           ),
         ],
       ),
     );
   }
 
-  Widget _buildBody(BoxConstraints box) {
-    // Lectura: columna centrada de ancho cómodo. Edición: todo el ancho.
-    final readingInset = _editing
-        ? 0.0
-        : ((box.maxWidth - _noteEditorMaxWidth) / 2).clamp(
-            0.0,
-            double.infinity,
-          );
-    // Editor alto (~60 % del sheet): deja visibles título, barra de adjuntos
-    // y botones GUARDAR/CANCELAR en una ventana de escritorio normal.
-    final editorHeight = (box.maxHeight * 0.6).clamp(320.0, double.infinity);
-    final padding = EdgeInsets.symmetric(
-      horizontal: 20 + readingInset,
-      vertical: 20,
-    );
-    final children = <Widget>[
-      Row(
+  Widget _buildSyncBanner() {
+    return Container(
+      padding: const EdgeInsets.fromLTRB(16, 8, 16, 8),
+      decoration: BoxDecoration(
+        color: AppColors.bg,
+        border: Border(
+          bottom: BorderSide(color: AppColors.outline, width: 1.5),
+        ),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          Container(
-            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
-            // Refleja la visibilidad guardada (cambia tras GUARDAR en Editar).
-            // Texto blanco sobre azul usa accentBlueDeep (AAA), como la tarjeta.
-            decoration: BoxDecoration(
-              color: _visibility == 'public'
-                  ? AppColors.accentBlueDeep
-                  : AppColors.accentYellow,
-              border: Border.all(color: AppColors.outline, width: 1.5),
-            ),
-            child: Text(
-              _visibility == 'public' ? 'PÚBLICO' : 'PRIVADO',
-              style: TextStyle(
-                fontSize: 10,
-                fontWeight: FontWeight.w900,
-                letterSpacing: 0.5,
-                color: _visibility == 'public'
-                    ? AppColors.surface
-                    : AppColors.text,
-              ),
-            ),
+          LinearProgressIndicator(
+            color: AppColors.text,
+            backgroundColor: AppColors.bg,
           ),
-          const SizedBox(width: 8),
-          Expanded(
-            child: Align(
-              alignment: Alignment.centerLeft,
-              child: Container(
-                padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
-                decoration: BoxDecoration(
-                  color: AppColors.bg,
-                  border: Border.all(color: AppColors.outline, width: 1.5),
-                ),
-                child: Text(
-                  widget.tag,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: TextStyle(
-                    fontSize: 10,
-                    fontWeight: FontWeight.w800,
-                    color: AppColors.text,
-                  ),
-                ),
-              ),
-            ),
-          ),
-          const SizedBox(width: 8),
+          const SizedBox(height: 5),
           Text(
-            _fmtDate(widget.note.updatedAt),
+            'Sincronizando con Drive…',
             style: TextStyle(
               fontSize: 11,
               fontWeight: FontWeight.w700,
-              color: AppColors.text,
+              color: AppColors.muted,
             ),
           ),
         ],
       ),
-      if (_loadingRemote) ...[
-        const SizedBox(height: 12),
-        LinearProgressIndicator(
-          color: AppColors.text,
-          backgroundColor: AppColors.bg,
-        ),
-        const SizedBox(height: 4),
-        Text(
-          'Sincronizando con Drive…',
-          style: TextStyle(
-            fontSize: 11,
-            fontWeight: FontWeight.w700,
-            color: AppColors.muted,
-          ),
-        ),
-      ],
-      if (_driveWarning != null) ...[
-        const SizedBox(height: 12),
-        Container(
-          padding: const EdgeInsets.all(10),
-          decoration: BoxDecoration(
-            color: AppColors.warningTint,
-            border: Border.all(color: AppColors.outline, width: 1.5),
-          ),
-          child: Row(
-            children: [
-              Icon(
-                Icons.warning_amber_rounded,
+    );
+  }
+
+  Widget _buildWarningBox() {
+    return Container(
+      padding: const EdgeInsets.all(10),
+      decoration: BoxDecoration(
+        color: AppColors.warningTint,
+        border: Border.all(color: AppColors.outline, width: 1.5),
+        boxShadow: AppShadows.badge,
+      ),
+      child: Row(
+        children: [
+          Icon(Icons.warning_amber_rounded, color: AppColors.text, size: 18),
+          const SizedBox(width: 8),
+          Expanded(
+            child: Text(
+              _driveWarning!,
+              style: TextStyle(
+                fontSize: 12,
+                fontWeight: FontWeight.w800,
                 color: AppColors.text,
-                size: 18,
               ),
-              const SizedBox(width: 8),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildReadingContent(BoxConstraints box, bool compact) {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        if (_driveWarning != null) ...[
+          _buildWarningBox(),
+          const SizedBox(height: 16),
+        ],
+        if (_tags.isNotEmpty) ...[
+          Wrap(
+            spacing: 8,
+            runSpacing: 8,
+            children: [for (final tag in _tags) _buildReadingTagChip(tag)],
+          ),
+          SizedBox(height: compact ? 18 : 24),
+        ],
+        _buildReadingTitleRow(compact),
+        SizedBox(height: compact ? 12 : 16),
+        _buildReadingMetaLine(),
+        SizedBox(height: compact ? 20 : 28),
+        NoteMarkdownBody(
+          content: _content,
+          editorial: true,
+          resources: _mergedResources,
+          onOpenResource: _showResourceDialog,
+          imageBuilder: _buildResourceImage,
+        ),
+        if (_mergedResources.isNotEmpty) ...[
+          const SizedBox(height: 10),
+          Container(height: 2, color: AppColors.outline),
+          const SizedBox(height: 18),
+          Row(
+            children: [
+              const _EditorialSectionNumber('01'),
+              const SizedBox(width: 10),
+              Icon(Icons.folder_open_rounded, size: 17, color: AppColors.text),
+              const SizedBox(width: 6),
               Expanded(
                 child: Text(
-                  _driveWarning!,
+                  'RECURSOS ADJUNTOS',
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
                   style: TextStyle(
-                    fontSize: 12,
-                    fontWeight: FontWeight.w800,
+                    fontWeight: FontWeight.w900,
+                    fontSize: 13,
+                    letterSpacing: 0.5,
                     color: AppColors.text,
                   ),
                 ),
               ),
             ],
           ),
-        ),
+          const SizedBox(height: 14),
+          ..._buildResourceItems(),
+        ],
       ],
-      const SizedBox(height: 16),
-      if (!_editing && _tags.isNotEmpty) ...[
-        Wrap(
-          spacing: AppDimens.spaceSm,
-          runSpacing: AppDimens.spaceSm,
-          children: [
-            for (final tag in _tags)
-              NeobrutalistButton(
-                key: ValueKey('note-detail-tag-$tag'),
-                label: '#$tag',
-                variant: NeobrutalistButtonVariant.secondary,
-                padding: const EdgeInsets.symmetric(
-                  horizontal: AppDimens.spaceSm,
-                  vertical: AppDimens.spaceXs,
-                ),
-                onPressed: widget.onTagTap == null
-                    ? null
-                    : () => widget.onTagTap!(tag),
+    );
+  }
+
+  Widget _buildReadingTagChip(String tag) {
+    final chip = Container(
+      key: ValueKey('note-detail-tag-$tag'),
+      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+      decoration: BoxDecoration(
+        color: AppColors.accentYellow,
+        border: Border.all(
+          color: AppColors.outline,
+          width: AppDimens.borderWidth,
+        ),
+        boxShadow: AppShadows.badge,
+      ),
+      child: Text(
+        '#$tag',
+        style: TextStyle(
+          fontSize: 12,
+          fontWeight: FontWeight.w800,
+          color: AppColors.onAccent,
+          letterSpacing: 0.2,
+        ),
+      ),
+    );
+    final onTap = widget.onTagTap;
+    if (onTap == null) return chip;
+    return MouseRegion(
+      cursor: SystemMouseCursors.click,
+      child: GestureDetector(
+        behavior: HitTestBehavior.opaque,
+        onTap: () => onTap(tag),
+        child: chip,
+      ),
+    );
+  }
+
+  Widget _buildReadingTitleRow(bool compact) {
+    return Text(
+      _title,
+      style: TextStyle(
+        fontSize: compact ? 32 : 56,
+        height: 1.02,
+        fontWeight: FontWeight.w900,
+        letterSpacing: compact ? -0.8 : -1.6,
+        color: AppColors.text,
+      ),
+    );
+  }
+
+  Widget _buildReadingMetaLine() {
+    final category = widget.tag.trim();
+    return Row(
+      children: [
+        if (category.isNotEmpty) ...[
+          Flexible(
+            child: Container(
+              padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 3),
+              decoration: BoxDecoration(
+                color: AppColors.bg,
+                border: Border.all(color: AppColors.outline, width: 1.5),
               ),
-          ],
+              child: Text(
+                category.toUpperCase(),
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(
+                  fontSize: 10,
+                  fontWeight: FontWeight.w800,
+                  letterSpacing: 0.4,
+                  color: AppColors.text,
+                ),
+              ),
+            ),
+          ),
+          const SizedBox(width: 10),
+        ],
+        Icon(Icons.schedule_rounded, size: 13, color: AppColors.muted),
+        const SizedBox(width: 4),
+        Expanded(
+          child: Text(
+            'Actualizado ${_fmtDate(widget.note.updatedAt)}',
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: TextStyle(
+              fontSize: 11,
+              fontWeight: FontWeight.w700,
+              color: AppColors.muted,
+            ),
+          ),
         ),
-        const SizedBox(height: AppDimens.spaceMd),
       ],
-      if (_editing) ...[
+    );
+  }
+
+  Widget _buildSheetFooter(bool compact) {
+    final style = TextStyle(
+      fontFamily: 'monospace',
+      fontSize: compact ? 9 : 10,
+      fontWeight: FontWeight.w800,
+      letterSpacing: 1.0,
+      color: AppColors.mutedStrong,
+    );
+    return Padding(
+      padding: EdgeInsets.symmetric(horizontal: compact ? 4 : 8),
+      child: Row(
+        children: [
+          Text('ARCHIVO PERSONAL', style: style),
+          const Spacer(),
+          Text('APUNTE', style: style),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildActionBar(bool compact) {
+    final actions = <Widget>[
+      _DocumentActionButton(
+        icon: _liked ? Icons.favorite_rounded : Icons.favorite_border_rounded,
+        label: 'Me gusta',
+        isActive: _liked,
+        activeColor: AppColors.errorDeep,
+        activeForeground: AppColors.surface,
+        count: _likes,
+        compact: compact,
+        onTap: () {
+          setState(() {
+            _liked = !_liked;
+            _likes += _liked ? 1 : -1;
+          });
+          widget.onToggleLike();
+        },
+      ),
+      // El autor no puede guardar su propio apunte (el backend también
+      // lo rechaza con cannot_save_own_note).
+      if (!_canManageNoteLocally)
+        _DocumentActionButton(
+          icon: _saved ? Icons.bookmark_rounded : Icons.bookmark_border_rounded,
+          label: 'Guardar',
+          isActive: _saved,
+          activeColor: AppColors.accentYellow,
+          activeForeground: AppColors.onAccent,
+          compact: compact,
+          onTap: () {
+            setState(() => _saved = !_saved);
+            widget.onToggleSave();
+          },
+        ),
+      _DocumentActionButton(
+        icon: Icons.ios_share_rounded,
+        label: 'Compartir',
+        compact: compact,
+        onTap: widget.onShare,
+      ),
+      // Tutor de IA (5_4_3): responde con la versión guardada en Drive.
+      // Con cambios locales sin sincronizar se muestra atenuado y avisa.
+      if (!_editing)
+        _DocumentActionButton(
+          key: const Key('note-ask-ai'),
+          icon: Icons.auto_awesome_rounded,
+          label: 'Preguntar a la IA',
+          accent: true,
+          dimmed: _tutorSyncPending,
+          compact: compact,
+          onTap: _openTutor,
+        ),
+      if (!_canManageNoteLocally)
+        _DocumentActionButton(
+          icon: Icons.copy_rounded,
+          label: _cloning ? '…' : 'Copiar a mis apuntes',
+          compact: compact,
+          onTap: _cloning ? () {} : _confirmClone,
+        ),
+      if (_canManageNoteLocally && !_editing)
+        _DocumentActionButton(
+          icon: Icons.edit_outlined,
+          label: 'Editar',
+          compact: compact,
+          onTap: _onEditTap,
+        ),
+    ];
+    Widget? danger;
+    if (_canManageNoteLocally && !_editing) {
+      danger = _DocumentActionButton(
+        icon: Icons.delete_outline_rounded,
+        label: _deleting ? '…' : 'Eliminar',
+        compact: compact,
+        onTap: _deleting ? () {} : _confirmDelete,
+      );
+    }
+    return Container(
+      width: double.infinity,
+      padding: EdgeInsets.symmetric(
+        horizontal: compact ? 12 : 16,
+        vertical: compact ? 10 : 14,
+      ),
+      decoration: BoxDecoration(
+        color: AppColors.bg,
+        border: Border(
+          top: BorderSide(
+            color: AppColors.outline,
+            width: AppDimens.borderWidth,
+          ),
+        ),
+      ),
+      child: LayoutBuilder(
+        builder: (context, box) {
+          if (!compact && box.maxWidth >= 700) {
+            return Row(
+              children: [
+                Expanded(
+                  child: Wrap(spacing: 10, runSpacing: 10, children: actions),
+                ),
+                if (danger != null) ...[const SizedBox(width: 12), danger],
+              ],
+            );
+          }
+          return Wrap(
+            spacing: compact ? 8 : 10,
+            runSpacing: compact ? 8 : 10,
+            children: [...actions, ?danger],
+          );
+        },
+      ),
+    );
+  }
+
+  Widget _buildEditContent(BoxConstraints box) {
+    // Editor alto (~60 % del sheet): deja visibles título, barra de adjuntos
+    // y botones GUARDAR/CANCELAR en una ventana de escritorio normal.
+    final editorHeight = (box.maxHeight * 0.6).clamp(320.0, double.infinity);
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        if (_driveWarning != null) ...[
+          _buildWarningBox(),
+          const SizedBox(height: 16),
+        ],
         const AppFieldLabel('TÍTULO'),
         const SizedBox(height: 4),
         TextField(
@@ -6262,133 +6828,7 @@ class _NoteDetailSheetState extends State<_NoteDetailSheet> {
             ),
           ],
         ),
-      ] else ...[
-        Text(
-          _title,
-          style: TextStyle(
-            fontSize: 22,
-            fontWeight: FontWeight.w900,
-            color: AppColors.text,
-            height: 1.2,
-          ),
-        ),
-        const SizedBox(height: 12),
-        Container(height: 2, color: AppColors.outline),
-        const SizedBox(height: 16),
-        NoteMarkdownBody(
-          content: _content,
-          resources: _mergedResources,
-          onOpenResource: _showResourceDialog,
-          imageBuilder: _buildResourceImage,
-        ),
       ],
-      if (_mergedResources.isNotEmpty) ...[
-        const SizedBox(height: 16),
-        Container(height: 2, color: AppColors.outline),
-        const SizedBox(height: 14),
-        Row(
-          children: [
-            Icon(Icons.folder_open_rounded, size: 16, color: AppColors.text),
-            SizedBox(width: 6),
-            Text(
-              'RECURSOS ADJUNTOS',
-              style: TextStyle(
-                fontWeight: FontWeight.w900,
-                fontSize: 13,
-                letterSpacing: 0.5,
-                color: AppColors.text,
-              ),
-            ),
-          ],
-        ),
-        const SizedBox(height: 12),
-        ..._buildResourceItems(),
-      ],
-      const SizedBox(height: 24),
-      Wrap(
-        spacing: 8,
-        runSpacing: 8,
-        children: [
-          _ActionButton(
-            icon: Icons.favorite_rounded,
-            label: '$_likes',
-            isActive: _liked,
-            activeColor: AppColors.errorDeep,
-            activeForeground: AppColors.surface,
-            onTap: () {
-              setState(() {
-                _liked = !_liked;
-                _likes += _liked ? 1 : -1;
-              });
-              widget.onToggleLike();
-            },
-          ),
-          // El autor no puede guardar su propio apunte (el backend también
-          // lo rechaza con cannot_save_own_note).
-          if (!_canManageNoteLocally)
-            _ActionButton(
-              icon: Icons.bookmark_rounded,
-              label: 'Guardar',
-              isActive: _saved,
-              activeColor: AppColors.accentYellow,
-              onTap: () {
-                setState(() => _saved = !_saved);
-                widget.onToggleSave();
-              },
-            ),
-          _ActionButton(
-            icon: Icons.share_rounded,
-            label: 'Compartir',
-            onTap: widget.onShare,
-          ),
-          // Tutor de IA (5_4_3): responde con la versión guardada en Drive.
-          // Con cambios locales sin sincronizar se muestra atenuado y avisa.
-          if (!_editing)
-            _ActionButton(
-              key: const Key('note-ask-ai'),
-              icon: Icons.school_rounded,
-              label: 'Preguntar a la IA',
-              dimmed: _tutorSyncPending,
-              onTap: _openTutor,
-            ),
-          if (!_canManageNoteLocally) ...[
-            _ActionButton(
-              icon: Icons.copy_rounded,
-              label: _cloning ? '…' : 'Copiar a mis apuntes',
-              onTap: _cloning ? () {} : _confirmClone,
-            ),
-          ],
-          if (_canManageNoteLocally && !_editing) ...[
-            _ActionButton(
-              icon: Icons.edit_rounded,
-              label: 'Editar',
-              onTap: _onEditTap,
-            ),
-            _ActionButton(
-              icon: Icons.delete_rounded,
-              label: _deleting ? '…' : 'Eliminar',
-              onTap: _deleting ? () {} : _confirmDelete,
-            ),
-          ],
-        ],
-      ),
-    ];
-    if (_editing) {
-      // Edición: scroll no perezoso para que adjuntos y botones bajo el editor
-      // alto estén siempre construidos (y accesibles a lectores/tests).
-      return SingleChildScrollView(
-        controller: widget.scrollController,
-        padding: padding,
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: children,
-        ),
-      );
-    }
-    return ListView(
-      controller: widget.scrollController,
-      padding: padding,
-      children: children,
     );
   }
 }
