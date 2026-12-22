@@ -17,6 +17,7 @@ import '../../core/services/social_service.dart';
 import '../../core/theme/app_theme.dart';
 import '../../core/widgets/app_error_dialog.dart';
 import '../../core/widgets/neobrutalism.dart';
+import '../../core/widgets/section_header.dart';
 import '../../core/widgets/user_avatar.dart';
 import 'cleanup_shared_notes_checkbox.dart';
 import 'group_detail_screen.dart';
@@ -418,77 +419,49 @@ class _GroupsScreenState extends State<GroupsScreen> {
 
   Widget _buildHeader(bool compact) {
     final o = _overview;
-    final stats = o == null
-        ? 'Tus grupos'
-        : '${o.groupsCount} ${o.groupsCount == 1 ? 'grupo' : 'grupos'} · '
-              '${o.adminGroupsCount} como admin';
-    final titleColumn = Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        Text(
-          'MIS GRUPOS',
-          style: TextStyle(
-            fontSize: compact ? 22 : 26,
-            fontWeight: FontWeight.w900,
-            color: AppColors.title,
-            letterSpacing: -0.5,
-          ),
+    final stats = <Widget>[
+      SectionHeroStat(
+        icon: Icons.groups_rounded,
+        label: o == null
+            ? '— grupos'
+            : o.groupsCount == 1
+            ? '1 grupo'
+            : '${o.groupsCount} grupos',
+      ),
+      if (o != null)
+        SectionHeroStat(
+          icon: Icons.admin_panel_settings_rounded,
+          label: '${o.adminGroupsCount} como admin',
         ),
-        const SizedBox(height: AppDimens.spaceSm),
-        Text(
-          stats,
-          style: TextStyle(
-            fontSize: 12.5,
-            fontWeight: FontWeight.w700,
-            color: AppColors.mutedStrong,
-          ),
-        ),
-      ],
-    );
-    // Compacto: botones debajo del título a ancho completo (sin overflow).
-    if (compact) {
-      return Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          Row(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [Expanded(child: titleColumn)],
-          ),
-          const SizedBox(height: AppDimens.spaceMd),
-          NeobrutalistButton(
-            label: _isJoining ? 'Uniéndose...' : 'Unirse a grupo',
-            icon: Icons.login_rounded,
-            variant: NeobrutalistButtonVariant.secondary,
-            expand: true,
-            onPressed: _isJoining ? null : _openJoinDialog,
-          ),
-        ],
-      );
-    }
-    return Row(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        Expanded(child: titleColumn),
-        const SizedBox(width: AppDimens.spaceMd),
-        Column(
-          crossAxisAlignment: CrossAxisAlignment.end,
-          children: [
-            NeobrutalistButton(
-              label: _isCreating ? 'Creando...' : 'Nuevo grupo',
-              icon: Icons.add_rounded,
-              variant: NeobrutalistButtonVariant.accent,
-              onPressed: _isCreating ? null : _openCreateSheet,
-            ),
-            const SizedBox(height: 8),
+    ];
+    final actions = compact
+        ? <Widget>[
             NeobrutalistButton(
               label: _isJoining ? 'Uniéndose...' : 'Unirse a grupo',
               icon: Icons.login_rounded,
               variant: NeobrutalistButtonVariant.secondary,
               onPressed: _isJoining ? null : _openJoinDialog,
             ),
-          ],
-        ),
-      ],
+          ]
+        : <Widget>[
+            NeobrutalistButton(
+              label: _isCreating ? 'Creando...' : 'Nuevo grupo',
+              icon: Icons.add_rounded,
+              variant: NeobrutalistButtonVariant.primary,
+              onPressed: _isCreating ? null : _openCreateSheet,
+            ),
+            NeobrutalistButton(
+              label: _isJoining ? 'Uniéndose...' : 'Unirse a grupo',
+              icon: Icons.login_rounded,
+              variant: NeobrutalistButtonVariant.secondary,
+              onPressed: _isJoining ? null : _openJoinDialog,
+            ),
+          ];
+    return SectionHeroHeader(
+      tag: 'ESPACIO DE TRABAJO',
+      title: 'MIS GRUPOS',
+      stats: stats,
+      actions: actions,
     );
   }
 }
@@ -934,8 +907,7 @@ class _InviteDialogState extends State<_InviteDialog> {
                 label: 'Copiar código',
                 icon: Icons.copy_rounded,
                 variant: NeobrutalistButtonVariant.accent,
-                expand: true,
-                onPressed: hasToken ? _copyCode : null,
+                  onPressed: hasToken ? _copyCode : null,
               ),
               const SizedBox(height: AppDimens.spaceLg),
               NeobrutalistButton(
@@ -1145,8 +1117,7 @@ class _GroupCard extends StatelessWidget {
                     label: 'Abrir',
                     icon: Icons.folder_open_rounded,
                     variant: NeobrutalistButtonVariant.primary,
-                    expand: true,
-                    onPressed: () => Navigator.of(context).push(
+                          onPressed: () => Navigator.of(context).push(
                       MaterialPageRoute(
                         builder: (_) => GroupDetailScreen(
                           group: <String, dynamic>{
@@ -1424,8 +1395,7 @@ class _NewGroupSheetState extends State<_NewGroupSheet> {
                   label: 'Crear',
                   icon: Icons.add_rounded,
                   variant: NeobrutalistButtonVariant.accent,
-                  expand: true,
-                  onPressed: _submit,
+                      onPressed: _submit,
                 ),
               ],
             ),

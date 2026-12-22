@@ -7,6 +7,7 @@ import 'package:flutter/material.dart';
 import '../../core/common_widgets.dart';
 import '../../core/theme/app_theme.dart';
 import '../../core/widgets/neobrutalism.dart';
+import '../../core/widgets/section_header.dart';
 import '../academic/academic_api.dart';
 import '../academic/academic_models.dart';
 import '../notes/note_file_picker.dart';
@@ -579,69 +580,62 @@ class _StudyZoneScreenState extends State<StudyZoneScreen> {
   }
 
   Widget _buildHeader() {
-    return Container(
-      padding: const EdgeInsets.fromLTRB(
-        AppDimens.spaceXl,
-        AppDimens.spaceXl,
-        AppDimens.spaceXl,
+    final compact = context.breakpoint == AppBreakpoint.compact;
+    final timers = _timers.length;
+    final sets = _sets.length;
+    final horizontal = compact ? AppDimens.spaceLg : AppDimens.spaceXl;
+    return Padding(
+      padding: EdgeInsets.fromLTRB(
+        horizontal,
+        compact ? AppDimens.spaceLg : AppDimens.spaceXl,
+        horizontal,
         AppDimens.spaceMd,
       ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: <Widget>[
-          Text(
-            'ZONA DE ESTUDIO',
-            style: TextStyle(
-              fontSize: 24,
-              fontWeight: FontWeight.w900,
-              letterSpacing: 1.1,
-              color: AppColors.title,
-            ),
+      child: SectionHeroHeader(
+        tag: 'ESPACIO DE TRABAJO',
+        title: 'ZONA DE ESTUDIO',
+        stats: [
+          SectionHeroStat(
+            icon: Icons.timer_rounded,
+            label: _loadingTimers
+                ? '— temporizadores'
+                : timers == 1
+                ? '1 temporizador'
+                : '$timers temporizadores',
           ),
-          const SizedBox(height: 2),
-          Text(
-            'Temporizadores de foco y flashcards con repetición espaciada.',
-            style: TextStyle(
-              fontSize: 13,
-              fontWeight: FontWeight.w600,
-              color: AppColors.muted,
-            ),
+          SectionHeroStat(
+            icon: Icons.style_rounded,
+            label: _loadingSets
+                ? '— sets'
+                : sets == 1
+                ? '1 set'
+                : '$sets sets',
           ),
-          const SizedBox(height: AppDimens.spaceMd),
-          Row(
-            children: <Widget>[
-              Expanded(
-                child: NeobrutalistButton(
-                  label: 'Temporizador',
-                  icon: Icons.timer_rounded,
-                  expand: true,
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: AppDimens.spaceSm,
-                    vertical: AppDimens.spaceMd,
-                  ),
-                  variant: _tab == 0
-                      ? NeobrutalistButtonVariant.accent
-                      : NeobrutalistButtonVariant.secondary,
-                  onPressed: () => setState(() => _tab = 0),
-                ),
-              ),
-              const SizedBox(width: AppDimens.spaceSm),
-              Expanded(
-                child: NeobrutalistButton(
-                  label: 'Flashcards',
-                  icon: Icons.style_rounded,
-                  expand: true,
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: AppDimens.spaceSm,
-                    vertical: AppDimens.spaceMd,
-                  ),
-                  variant: _tab == 1
-                      ? NeobrutalistButtonVariant.accent
-                      : NeobrutalistButtonVariant.secondary,
-                  onPressed: () => setState(() => _tab = 1),
-                ),
-              ),
-            ],
+        ],
+        actions: [
+          NeobrutalistButton(
+            label: 'Temporizador',
+            icon: Icons.timer_rounded,
+            padding: const EdgeInsets.symmetric(
+              horizontal: AppDimens.spaceMd,
+              vertical: AppDimens.spaceSm,
+            ),
+            variant: _tab == 0
+                ? NeobrutalistButtonVariant.primary
+                : NeobrutalistButtonVariant.secondary,
+            onPressed: () => setState(() => _tab = 0),
+          ),
+          NeobrutalistButton(
+            label: 'Flashcards',
+            icon: Icons.style_rounded,
+            padding: const EdgeInsets.symmetric(
+              horizontal: AppDimens.spaceMd,
+              vertical: AppDimens.spaceSm,
+            ),
+            variant: _tab == 1
+                ? NeobrutalistButtonVariant.primary
+                : NeobrutalistButtonVariant.secondary,
+            onPressed: () => setState(() => _tab = 1),
           ),
         ],
       ),
