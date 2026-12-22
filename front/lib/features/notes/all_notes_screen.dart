@@ -25,6 +25,7 @@ import '../../core/theme/app_theme.dart';
 import '../../core/common_widgets.dart';
 import '../../core/widgets/app_error_dialog.dart';
 import '../../core/widgets/neobrutalism.dart';
+import '../../core/widgets/section_header.dart';
 import '../academic/academic_mappers.dart';
 import '../ai_assistant/note_tutor_screen.dart';
 import 'attachment_bytes_opener.dart';
@@ -3471,82 +3472,39 @@ class AllNotesScreenState extends State<AllNotesScreen> {
   }
 
   Widget _buildHeader(bool isDesktop) {
-    return Row(
-      children: <Widget>[
-        if (widget.showBackButton) ...<Widget>[
-          IconButton(
-            tooltip: 'Volver',
-            icon: const Icon(Icons.arrow_back_rounded),
-            onPressed: () => Navigator.of(context).maybePop(),
-          ),
-          const SizedBox(width: 4),
-        ],
-        Expanded(
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: <Widget>[
-              Text(
-                widget.initialSubjectName?.trim().isNotEmpty == true
-                    ? 'APUNTES ${widget.initialSubjectName!.trim().toUpperCase()}'
-                    : 'TODOS LOS APUNTES',
-                style: TextStyle(
-                  fontSize: isDesktop ? 26 : 22,
-                  fontWeight: FontWeight.w900,
-                  color: AppColors.title,
-                  letterSpacing: -0.5,
-                ),
-              ),
-              const SizedBox(height: 4),
-              Row(
-                children: <Widget>[
-                  Expanded(
-                    child: Text(
-                      'Busca y organiza tus apuntes',
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: TextStyle(
-                        fontSize: 12.5,
-                        fontWeight: FontWeight.w700,
-                        color: AppColors.muted,
-                      ),
-                    ),
-                  ),
-                  if (_useMemoryFallback) ...<Widget>[
-                    const SizedBox(width: AppDimens.spaceSm),
-                    Container(
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 6,
-                        vertical: 2,
-                      ),
-                      decoration: BoxDecoration(
-                        color: AppColors.accentYellow,
-                        border: Border.all(
-                          color: AppColors.outline,
-                          width: 1.5,
-                        ),
-                        borderRadius: BorderRadius.circular(
-                          AppDimens.radiusChip,
-                        ),
-                        boxShadow: AppShadows.badge,
-                      ),
-                      child: Text(
-                        'MODO OFFLINE',
-                        style: TextStyle(
-                          fontSize: 9,
-                          fontWeight: FontWeight.w900,
-                          color: AppColors.text,
-                        ),
-                      ),
-                    ),
-                  ],
-                ],
-              ),
-            ],
-          ),
+    final title = widget.initialSubjectName?.trim().isNotEmpty == true
+        ? 'APUNTES ${widget.initialSubjectName!.trim().toUpperCase()}'
+        : 'TODOS LOS APUNTES';
+    final noteCount = _filtered.length;
+    final compact =
+        MediaQuery.sizeOf(context).width < AppDimens.breakpointCompact;
+    return SectionHeroHeader(
+      tag: 'ESPACIO DE TRABAJO',
+      title: title,
+      leading: widget.showBackButton
+          ? NeobrutalistIconButton(
+              icon: Icons.arrow_back_rounded,
+              tooltip: 'Volver',
+              onPressed: () => Navigator.of(context).maybePop(),
+            )
+          : null,
+      stats: [
+        SectionHeroStat(
+          icon: Icons.description_rounded,
+          label: _isLoading
+              ? '— apuntes'
+              : noteCount == 1
+              ? '1 apunte'
+              : '$noteCount apuntes',
         ),
-        // Reconciliación manual con Drive: botón completo en desktop/tablet y
-        // botón de ícono en compact para no desbordar la barra superior.
-        if (MediaQuery.sizeOf(context).width < AppDimens.breakpointCompact)
+        if (_useMemoryFallback)
+          const SectionHeroStat(
+            icon: Icons.cloud_off_rounded,
+            label: 'Modo offline',
+          ),
+      ],
+      actions: [
+        if (compact)
           NeobrutalistIconButton(
             icon: Icons.cloud_sync_rounded,
             tooltip: _isReconciling
@@ -3565,21 +3523,15 @@ class AllNotesScreenState extends State<AllNotesScreen> {
             borderWidth: AppDimens.borderWidthAction,
             onPressed: _isReconciling ? null : _syncWithDrive,
           ),
-        const SizedBox(width: AppDimens.spaceMd),
-        // Creación contextual en desktop: botón con atajo visible junto a los
-        // controles de vista. En mobile lo aporta el FAB del shell (solo en
-        // la pestaña de Notas).
-        if (isDesktop) ...<Widget>[
+        if (isDesktop)
           NeobrutalistButton(
             label: 'Nuevo apunte',
             icon: Icons.add_rounded,
             trailing: NeobrutalistBadge(label: _shortcutLabel, compact: true),
-            variant: NeobrutalistButtonVariant.accent,
+            variant: NeobrutalistButtonVariant.primary,
             borderWidth: AppDimens.borderWidthAction,
             onPressed: _showCreateForSubject,
           ),
-          const SizedBox(width: AppDimens.spaceMd),
-        ],
         NeobrutalistIconButton(
           icon: _isGridView ? Icons.view_list_rounded : Icons.grid_view_rounded,
           tooltip: _isGridView ? 'Vista lista' : 'Vista grilla',

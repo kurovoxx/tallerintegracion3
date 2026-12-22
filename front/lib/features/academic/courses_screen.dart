@@ -6,6 +6,7 @@ import '../../core/services/courses_service.dart';
 import '../../core/theme/app_theme.dart';
 import '../../core/widgets/app_error_dialog.dart';
 import '../../core/widgets/neobrutalism.dart';
+import '../../core/widgets/section_header.dart';
 import 'academic_api.dart';
 import 'academic_mappers.dart';
 import 'academic_models.dart';
@@ -839,75 +840,38 @@ class _CoursesScreenState extends State<CoursesScreen> {
   }
 
   Widget _buildHeader(bool canPop) {
-    final breakpoint = context.breakpoint;
-
-    final titleBlock = Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        Text(
-          'MIS CURSOS',
-          style: TextStyle(
-            color: AppColors.title,
-            fontWeight: FontWeight.w900,
-            fontSize: context.isExpanded ? 28 : 22,
-            letterSpacing: -0.6,
-          ),
+    final inProgress = _courses
+        .where((c) => c['status'] == kSubjectInProgress)
+        .length;
+    return SectionHeroHeader(
+      tag: 'MÓDULO ACADÉMICO',
+      title: 'MIS CURSOS',
+      leading: canPop
+          ? NeobrutalistIconButton(
+              icon: Icons.arrow_back_rounded,
+              tooltip: 'Volver',
+              onPressed: () => Navigator.of(context).pop(),
+            )
+          : null,
+      stats: [
+        SectionHeroStat(
+          icon: Icons.menu_book_rounded,
+          label: _isLoading
+              ? '— cursos'
+              : '${_courses.length} ${_courses.length == 1 ? 'curso' : 'cursos'}',
         ),
-        const SizedBox(height: AppDimens.spaceXs),
-        Text(
-          'Planifica y visualiza tu progreso académico',
-          style: TextStyle(
-            color: AppColors.mutedStrong,
-            fontWeight: FontWeight.w700,
-            fontSize: 12.5,
-          ),
+        SectionHeroStat(
+          icon: Icons.play_circle_outline_rounded,
+          label: _isLoading ? '— activos' : '$inProgress activos',
         ),
       ],
-    );
-
-    final back = canPop
-        ? NeobrutalistIconButton(
-            icon: Icons.arrow_back_rounded,
-            tooltip: 'Volver',
-            onPressed: () => Navigator.of(context).pop(),
-          )
-        : null;
-
-    final action = NeobrutalistButton(
-      label: 'Agregar curso',
-      icon: Icons.add_rounded,
-      variant: NeobrutalistButtonVariant.accent,
-      expand: breakpoint == AppBreakpoint.compact,
-      onPressed: _showCreateCourseDialog,
-    );
-
-    if (breakpoint == AppBreakpoint.compact) {
-      return Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          Row(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              if (back != null) ...[
-                back,
-                const SizedBox(width: AppDimens.spaceMd),
-              ],
-              Expanded(child: titleBlock),
-            ],
-          ),
-          const SizedBox(height: AppDimens.spaceLg),
-          action,
-        ],
-      );
-    }
-
-    return Row(
-      crossAxisAlignment: CrossAxisAlignment.center,
-      children: [
-        if (back != null) ...[back, const SizedBox(width: AppDimens.spaceMd)],
-        Expanded(child: titleBlock),
-        const SizedBox(width: AppDimens.spaceMd),
-        action,
+      actions: [
+        NeobrutalistButton(
+          label: 'Agregar curso',
+          icon: Icons.add_rounded,
+          variant: NeobrutalistButtonVariant.secondary,
+          onPressed: _showCreateCourseDialog,
+        ),
       ],
     );
   }
@@ -1910,8 +1874,7 @@ class _CourseSections extends StatelessWidget {
                         label: action.label,
                         icon: action.icon,
                         variant: action.variant,
-                        expand: true,
-                        onPressed: () async {
+                                  onPressed: () async {
                           await Navigator.of(context).push(
                             MaterialPageRoute<void>(builder: action.builder),
                           );
@@ -2936,8 +2899,7 @@ class _CourseDialogState extends State<_CourseDialog> {
                   label: 'SELECCIONAR HORARIO/SALA',
                   icon: Icons.calendar_month_rounded,
                   variant: NeobrutalistButtonVariant.secondary,
-                  expand: true,
-                  onPressed: _openSchedulePicker,
+                      onPressed: _openSchedulePicker,
                 ),
                 const SizedBox(height: 8),
                 if (_scheduleEntries.isEmpty)
@@ -3510,8 +3472,7 @@ class _SchedulePickerDialogState extends State<_SchedulePickerDialog> {
                 label: 'AÑADIR BLOQUE',
                 icon: Icons.add_rounded,
                 variant: NeobrutalistButtonVariant.accent,
-                expand: true,
-                onPressed: _preview.isEmpty ? null : _addBlock,
+                  onPressed: _preview.isEmpty ? null : _addBlock,
               ),
               if (_added.isNotEmpty) ...[
                 const SizedBox(height: 14),

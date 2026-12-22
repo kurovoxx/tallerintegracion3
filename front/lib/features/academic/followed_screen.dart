@@ -17,6 +17,7 @@ import '../../core/services/social_service.dart';
 import '../../core/theme/app_theme.dart';
 import '../../core/widgets/app_error_dialog.dart';
 import '../../core/widgets/neobrutalism.dart';
+import '../../core/widgets/section_header.dart';
 import '../notes/notes_api.dart';
 import 'public_profile_screen.dart';
 
@@ -204,68 +205,52 @@ class _FollowedScreenState extends State<FollowedScreen> {
 
   @override
   Widget build(BuildContext context) {
+    final compact = context.breakpoint == AppBreakpoint.compact;
     return Scaffold(
       backgroundColor: AppColors.bg,
       body: SafeArea(
-        child: Column(
-          children: <Widget>[
-            _header(),
-            Divider(
-              color: AppColors.border,
-              thickness: AppDimens.borderWidth,
-              height: 1,
-            ),
-            _profileSearchCard(),
-            Expanded(child: _body()),
-          ],
+        child: MaxWidthContainer(
+          maxWidth: AppDimens.contentMaxWidth,
+          padding: EdgeInsets.fromLTRB(
+            compact ? AppDimens.spaceLg : AppDimens.spaceXl,
+            AppDimens.spaceXl,
+            compact ? AppDimens.spaceLg : AppDimens.spaceXl,
+            0,
+          ),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: <Widget>[
+              _header(),
+              const SizedBox(height: AppDimens.spaceLg),
+              _profileSearchCard(),
+              Expanded(child: _body()),
+            ],
+          ),
         ),
       ),
     );
   }
 
   Widget _header() {
-    return Container(
-      color: AppColors.surface,
-      padding: const EdgeInsets.symmetric(
-        horizontal: AppDimens.spaceLg,
-        vertical: AppDimens.spaceSm,
+    final count = _following.length;
+    return SectionHeroHeader(
+      tag: 'MI PERFIL',
+      title: 'SIGUIENDO',
+      trailing: NeobrutalistIconButton(
+        icon: Icons.refresh_rounded,
+        tooltip: 'Actualizar',
+        onPressed: _load,
       ),
-      child: Row(
-        children: <Widget>[
-          Icon(Icons.person_add_rounded, size: 16, color: AppColors.text),
-          const SizedBox(width: AppDimens.spaceSm),
-          const Expanded(
-            child: Text(
-              'SIGUIENDO',
-              style: TextStyle(
-                fontWeight: FontWeight.w900,
-                fontSize: 12,
-                letterSpacing: 0.5,
-              ),
-            ),
-          ),
-          if (_following.isNotEmpty)
-            Container(
-              padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
-              decoration: BoxDecoration(
-                color: AppColors.accentYellow.withValues(alpha: 0.15),
-                border: Border.all(
-                  color: AppColors.border,
-                  width: AppDimens.borderWidth,
-                ),
-                borderRadius: BorderRadius.circular(AppDimens.radiusChip),
-              ),
-              child: Text(
-                '${_following.length}',
-                style: TextStyle(
-                  fontSize: 10,
-                  fontWeight: FontWeight.w900,
-                  color: AppColors.accentYellow,
-                ),
-              ),
-            ),
-        ],
-      ),
+      stats: [
+        SectionHeroStat(
+          icon: Icons.people_alt_rounded,
+          label: _loading
+              ? '— seguidos'
+              : count == 1
+              ? '1 seguido'
+              : '$count seguidos',
+        ),
+      ],
     );
   }
 

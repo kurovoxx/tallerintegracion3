@@ -14,6 +14,7 @@ import '../../core/models/social_models.dart';
 import '../../core/services/social_service.dart';
 import '../../core/theme/app_theme.dart';
 import '../../core/widgets/neobrutalism.dart';
+import '../../core/widgets/section_header.dart';
 import 'academic_api.dart';
 import 'academic_mappers.dart';
 import 'academic_models.dart';
@@ -1263,7 +1264,7 @@ class _ScheduleScreenState extends State<ScheduleScreen> {
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
             _buildHeader(breakpoint),
-            const SizedBox(height: AppDimens.spaceXl),
+            const SizedBox(height: AppDimens.spaceSm),
             _buildControlDeck(breakpoint),
             const SizedBox(height: AppDimens.spaceLg),
             if (_isLoading)
@@ -1282,68 +1283,36 @@ class _ScheduleScreenState extends State<ScheduleScreen> {
 
   Widget _buildHeader(AppBreakpoint breakpoint) {
     final canPop = Navigator.of(context).canPop();
-    final compact = breakpoint == AppBreakpoint.compact;
-    return Row(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        if (canPop) ...[
-          NeobrutalistIconButton(
-            icon: Icons.arrow_back_rounded,
-            tooltip: 'Volver',
-            onPressed: () => Navigator.of(context).pop(),
-          ),
-          const SizedBox(width: AppDimens.spaceMd),
-        ],
-        Expanded(
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              const _StampTag(
-                label: 'Ficha de matriz universitaria',
-                icon: Icons.grid_on_rounded,
-              ),
-              const SizedBox(height: AppDimens.spaceSm),
-              Text(
-                'HORARIO SEMESTRAL',
-                style: TextStyle(
-                  color: AppColors.title,
-                  fontWeight: FontWeight.w900,
-                  fontSize: compact ? 24 : 30,
-                  letterSpacing: -0.5,
-                  height: 1.0,
-                ),
-              ),
-              const SizedBox(height: AppDimens.spaceSm),
-              Text(
-                'Bloques, salas y modalidad del semestre en curso.',
-                style: TextStyle(
-                  color: AppColors.mutedStrong,
-                  fontWeight: FontWeight.w700,
-                  fontSize: compact ? 12.5 : 13.5,
-                  height: 1.3,
-                ),
-              ),
-            ],
-          ),
+    final days = _displayedDays.length;
+    return SectionHeroHeader(
+      tag: 'MÓDULO ACADÉMICO',
+      title: 'HORARIO SEMESTRAL',
+      leading: canPop
+          ? NeobrutalistIconButton(
+              icon: Icons.arrow_back_rounded,
+              tooltip: 'Volver',
+              onPressed: () => Navigator.of(context).pop(),
+            )
+          : null,
+      trailing: NeobrutalistIconButton(
+        icon: Icons.refresh_rounded,
+        tooltip: 'Actualizar horario',
+        onPressed: _loadSchedule,
+      ),
+      stats: [
+        SectionHeroStat(
+          icon: Icons.calendar_view_week_rounded,
+          label: _sessions.length == 1
+              ? '1 bloque'
+              : '${_sessions.length} bloques',
         ),
-        const SizedBox(width: AppDimens.spaceMd),
-        Column(
-          crossAxisAlignment: CrossAxisAlignment.end,
-          children: [
-            if (!compact) ...[
-              _StampTag(
-                label: _academicTermLabel,
-                icon: Icons.verified_rounded,
-                angle: 0.02,
-              ),
-              const SizedBox(height: AppDimens.spaceSm),
-            ],
-            NeobrutalistIconButton(
-              icon: Icons.refresh_rounded,
-              tooltip: 'Actualizar horario',
-              onPressed: _loadSchedule,
-            ),
-          ],
+        SectionHeroStat(
+          icon: Icons.view_week_rounded,
+          label: days == 1 ? '1 día' : '$days días',
+        ),
+        SectionHeroStat(
+          icon: Icons.verified_rounded,
+          label: _academicTermLabel,
         ),
       ],
     );
@@ -1363,9 +1332,7 @@ class _ScheduleScreenState extends State<ScheduleScreen> {
             trailing: _SheetStamp(label: '${_displayedDays.length} días'),
           ),
           Padding(
-            padding: EdgeInsets.all(
-              compact ? AppDimens.spaceMd : AppDimens.spaceLg,
-            ),
+            padding: const EdgeInsets.all(AppDimens.spaceMd),
             child: compact ? _buildCompactControls() : _buildWideControls(),
           ),
         ],
@@ -1955,9 +1922,7 @@ class _ScheduleScreenState extends State<ScheduleScreen> {
             ),
           ),
           Padding(
-            padding: EdgeInsets.all(
-              context.isCompact ? AppDimens.spaceMd : AppDimens.spaceLg,
-            ),
+            padding: const EdgeInsets.all(AppDimens.spaceMd),
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
@@ -3660,16 +3625,15 @@ class _SheetHeader extends StatelessWidget {
 }
 
 class _StampTag extends StatelessWidget {
-  const _StampTag({required this.label, this.icon, this.angle = -0.02});
+  const _StampTag({required this.label, this.icon});
 
   final String label;
   final IconData? icon;
-  final double angle;
 
   @override
   Widget build(BuildContext context) {
     return Transform.rotate(
-      angle: angle,
+      angle: -0.02,
       child: Container(
         padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 4),
         decoration: BoxDecoration(

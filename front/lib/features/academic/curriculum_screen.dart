@@ -7,6 +7,7 @@ import '../../core/services/courses_service.dart';
 import '../../core/theme/app_theme.dart';
 import '../../core/widgets/app_error_dialog.dart';
 import '../../core/widgets/neobrutalism.dart';
+import '../../core/widgets/section_header.dart';
 import 'academic_api.dart';
 import 'academic_mappers.dart';
 import 'academic_models.dart';
@@ -1081,7 +1082,7 @@ class _CurriculumScreenState extends State<CurriculumScreen> {
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.stretch,
                     children: [
-                      _buildHeader(canPop, isDesktop, isMobile),
+                      _buildHeader(canPop),
                       SizedBox(height: isMobile ? 12 : 18),
                       if (_isLoading)
                         _buildLoadingCard()
@@ -1095,242 +1096,42 @@ class _CurriculumScreenState extends State<CurriculumScreen> {
     );
   }
 
-  Widget _buildHeader(bool canPop, bool isDesktop, bool isMobile) {
-    final titleBlock = Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        Text(
-          'MI MALLA CURRICULAR',
-          style: TextStyle(
-            color: AppColors.title,
-            fontWeight: FontWeight.w900,
-            fontSize: isDesktop ? 28 : 22,
-            letterSpacing: -0.6,
-          ),
+  Widget _buildHeader(bool canPop) {
+    return SectionHeroHeader(
+      tag: 'MÓDULO ACADÉMICO',
+      title: 'MI MALLA CURRICULAR',
+      leading: canPop
+          ? NeobrutalistIconButton(
+              icon: Icons.arrow_back_rounded,
+              tooltip: 'Volver',
+              onPressed: () => Navigator.of(context).pop(),
+            )
+          : null,
+      trailing: NeobrutalistIconButton(
+        icon: Icons.refresh_rounded,
+        tooltip: 'Recargar',
+        onPressed: _loadCurriculum,
+      ),
+      stats: [
+        SectionHeroStat(
+          icon: Icons.school_rounded,
+          label: '$_totalCreditsApproved créditos aprobados',
         ),
-        SizedBox(height: isMobile ? 2 : 4),
-        Text(
-          'Planifica y visualiza tu progreso académico.',
-          style: TextStyle(
-            color: AppColors.muted,
-            fontWeight: FontWeight.w700,
-            fontSize: 13,
-          ),
+        SectionHeroStat(
+          icon: Icons.layers_rounded,
+          label: '$_totalCreditsAll créditos en la malla',
         ),
-        SizedBox(height: isMobile ? 4 : 6),
-        Wrap(
-          spacing: 8,
-          runSpacing: 6,
-          children: [
-            Container(
-              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
-              decoration: BoxDecoration(
-                color: AppColors.accentYellow,
-                border: Border.all(color: AppColors.outline, width: 1.5),
-                borderRadius: BorderRadius.circular(4),
-              ),
-              child: Text(
-                'CRÉDITOS APROBADOS: $_totalCreditsApproved',
-                style: TextStyle(
-                  fontWeight: FontWeight.w900,
-                  fontSize: 11,
-                  color: AppColors.text,
-                ),
-              ),
-            ),
-            Container(
-              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
-              decoration: BoxDecoration(
-                color: AppColors.surface,
-                border: Border.all(color: AppColors.outline, width: 1.5),
-                borderRadius: BorderRadius.circular(4),
-              ),
-              child: Text(
-                'TOTAL MALLA: $_totalCreditsAll créditos',
-                style: TextStyle(
-                  fontWeight: FontWeight.w800,
-                  fontSize: 11,
-                  color: AppColors.muted,
-                ),
-              ),
-            ),
-            Container(
-              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
-              decoration: BoxDecoration(
-                color: AppColors.success,
-                border: Border.all(color: AppColors.outline, width: 1.5),
-                borderRadius: BorderRadius.circular(4),
-              ),
-              child: Text(
-                'PROGRESO CARRERA: $_careerProgressPercent%',
-                style: TextStyle(
-                  fontWeight: FontWeight.w900,
-                  fontSize: 11,
-                  color: AppColors.text,
-                ),
-              ),
-            ),
-          ],
-        ),
-        SizedBox(height: isMobile ? 8 : 12),
-        // Progreso dinámico de la carrera: se recalcula según los créditos
-        // aprobados de las asignaturas realmente registradas en la malla.
-        Container(
-          padding: EdgeInsets.symmetric(
-            horizontal: isMobile ? 10 : 12,
-            vertical: isMobile ? 8 : 10,
-          ),
-          decoration: BoxDecoration(
-            color: AppColors.surface,
-            border: Border.all(color: AppColors.outline, width: 2),
-            borderRadius: BorderRadius.circular(AppDimens.radius),
-            boxShadow: AppShadows.badge,
-          ),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              Row(
-                children: [
-                  Icon(
-                    Icons.trending_up_rounded,
-                    size: 16,
-                    color: AppColors.text,
-                  ),
-                  const SizedBox(width: 8),
-                  Expanded(
-                    child: Text(
-                      'AVANCE DE TU CARRERA',
-                      style: TextStyle(
-                        fontWeight: FontWeight.w900,
-                        fontSize: 11,
-                        color: AppColors.text,
-                        letterSpacing: 0.5,
-                      ),
-                    ),
-                  ),
-                  Text(
-                    '$_careerProgressPercent%',
-                    style: TextStyle(
-                      fontWeight: FontWeight.w900,
-                      fontSize: 11,
-                      color: AppColors.text,
-                    ),
-                  ),
-                ],
-              ),
-              SizedBox(height: isMobile ? 6 : 8),
-              Container(
-                height: 12,
-                decoration: BoxDecoration(
-                  border: Border.all(color: AppColors.outline, width: 2),
-                  color: AppColors.bg,
-                ),
-                child: FractionallySizedBox(
-                  alignment: Alignment.centerLeft,
-                  widthFactor: _careerProgressPercent / 100,
-                  child: Container(color: AppColors.success),
-                ),
-              ),
-              const SizedBox(height: 6),
-              Row(
-                children: [
-                  Icon(Icons.sync_rounded, size: 13, color: AppColors.muted),
-                  const SizedBox(width: 6),
-                  Expanded(
-                    child: Text(
-                      'Sincronizado con tus cursos registrados en Mis Cursos',
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: TextStyle(
-                        fontWeight: FontWeight.w700,
-                        fontSize: 10.5,
-                        color: AppColors.muted,
-                      ),
-                    ),
-                  ),
-                ],
-              ),
-            ],
-          ),
+        SectionHeroStat(
+          icon: Icons.trending_up_rounded,
+          label: '$_careerProgressPercent% de avance',
         ),
       ],
-    );
-
-    final actions = Wrap(
-      spacing: AppDimens.spaceSm,
-      runSpacing: AppDimens.spaceSm,
-      children: [
+      actions: [
         NeobrutalistButton(
           label: 'Limpiar todo',
           icon: Icons.delete_sweep_rounded,
           variant: NeobrutalistButtonVariant.secondary,
           onPressed: _handleClearAll,
-        ),
-      ],
-    );
-
-    if (isDesktop) {
-      return Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          Row(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              if (canPop) ...[
-                NeobrutalistIconButton(
-                  icon: Icons.arrow_back_rounded,
-                  tooltip: 'Volver',
-                  onPressed: () => Navigator.of(context).pop(),
-                ),
-                const SizedBox(width: 12),
-              ],
-              Expanded(child: titleBlock),
-              const SizedBox(width: 16),
-              actions,
-            ],
-          ),
-          const SizedBox(height: 14),
-          Container(
-            height: 4,
-            decoration: BoxDecoration(
-              color: AppColors.border,
-              borderRadius: BorderRadius.circular(2),
-            ),
-          ),
-        ],
-      );
-    }
-
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        Row(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            if (canPop)
-              NeobrutalistIconButton(
-                icon: Icons.arrow_back_rounded,
-                tooltip: 'Volver',
-                onPressed: () => Navigator.of(context).pop(),
-              ),
-            if (canPop) const SizedBox(width: 10),
-            Expanded(child: titleBlock),
-            NeobrutalistIconButton(
-              icon: Icons.refresh_rounded,
-              tooltip: 'Recargar',
-              onPressed: _loadCurriculum,
-            ),
-          ],
-        ),
-        SizedBox(height: isMobile ? 10 : 14),
-        actions,
-        SizedBox(height: isMobile ? 10 : 14),
-        Container(
-          height: 4,
-          decoration: BoxDecoration(
-            color: AppColors.border,
-            borderRadius: BorderRadius.circular(2),
-          ),
         ),
       ],
     );

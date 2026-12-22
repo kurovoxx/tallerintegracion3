@@ -3,6 +3,7 @@ import '../../core/common_widgets.dart';
 import '../../core/theme/app_theme.dart';
 import '../../core/widgets/app_error_dialog.dart';
 import '../../core/widgets/neobrutalism.dart';
+import '../../core/widgets/section_header.dart';
 import 'academic_api.dart';
 import 'academic_mappers.dart';
 import 'academic_models.dart';
@@ -741,25 +742,37 @@ class _AttendanceScreenState extends State<AttendanceScreen> {
   Widget _buildSubjectDetailView(bool isMobile) => _buildSpecificView(!isMobile);
 
   Widget _buildHeader(bool canPop, bool isDesktop) {
-    return Row(
-      crossAxisAlignment: CrossAxisAlignment.center,
-      children: [
-        if (canPop) ...[
-          _SquareIconButton(icon: Icons.arrow_back_rounded, tooltip: 'Volver', onPressed: () => Navigator.of(context).pop()),
-          const SizedBox(width: 12),
-        ],
-        Expanded(
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Text('CONTROL DE INASISTENCIAS', style: TextStyle(color: AppColors.title, fontWeight: FontWeight.w900, fontSize: isDesktop ? 26 : 20, letterSpacing: -0.5)),
-              const SizedBox(height: 3),
-              Text('Monitoreo detallado del registro de asistencia y límites permitidos por asignatura.', style: TextStyle(color: AppColors.muted, fontWeight: FontWeight.w700, fontSize: 12.5)),
-            ],
-          ),
+    final subjects = _subjects.length;
+    final absences = _absences.length;
+    final critical = _criticalSubjects.length;
+    return SectionHeroHeader(
+      tag: 'MÓDULO ACADÉMICO',
+      title: 'CONTROL DE INASISTENCIAS',
+      leading: canPop
+          ? NeobrutalistIconButton(
+              icon: Icons.arrow_back_rounded,
+              tooltip: 'Volver',
+              onPressed: () => Navigator.of(context).pop(),
+            )
+          : null,
+      trailing: NeobrutalistIconButton(
+        icon: Icons.refresh_rounded,
+        tooltip: 'Actualizar',
+        onPressed: _loadData,
+      ),
+      stats: [
+        SectionHeroStat(
+          icon: Icons.fact_check_rounded,
+          label: subjects == 1 ? '1 asignatura' : '$subjects asignaturas',
         ),
-        const SizedBox(width: 12),
-        _SquareIconButton(icon: Icons.refresh_rounded, tooltip: 'Actualizar', onPressed: _loadData),
+        SectionHeroStat(
+          icon: Icons.event_busy_rounded,
+          label: absences == 1 ? '1 inasistencia' : '$absences inasistencias',
+        ),
+        SectionHeroStat(
+          icon: Icons.warning_amber_rounded,
+          label: '$critical en riesgo',
+        ),
       ],
     );
   }

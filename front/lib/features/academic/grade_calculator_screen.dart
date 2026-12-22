@@ -7,6 +7,7 @@ import '../../core/common_widgets.dart';
 import '../../core/theme/app_theme.dart';
 import '../../core/widgets/app_error_dialog.dart';
 import '../../core/widgets/neobrutalism.dart';
+import '../../core/widgets/section_header.dart';
 import 'academic_api.dart';
 import 'academic_mappers.dart';
 import 'academic_models.dart';
@@ -1565,31 +1566,36 @@ class _GradeCalculatorScreenState extends State<GradeCalculatorScreen> {
 
   Widget _buildHeader() {
     final canPop = Navigator.of(context).canPop();
-
-    return Row(
-      children: [
-        if (canPop) ...[
-          _SquareIconButton(
-            icon: Icons.arrow_back_rounded,
-            tooltip: 'Volver',
-            onPressed: () => Navigator.of(context).pop(),
+    final evaluations = _visibleScores().length;
+    return SectionHeroHeader(
+      tag: 'MÓDULO ACADÉMICO',
+      title: 'CALCULADORA DE NOTAS',
+      leading: canPop
+          ? _SquareIconButton(
+              icon: Icons.arrow_back_rounded,
+              tooltip: 'Volver',
+              onPressed: () => Navigator.of(context).pop(),
+            )
+          : null,
+      stats: [
+        if (_selectedCourse.isNotEmpty)
+          SectionHeroStat(
+            icon: Icons.book_rounded,
+            label: _selectedCourse,
           ),
-          const SizedBox(width: 12),
-        ],
-        Expanded(
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Text(
-                'CALCULADORA DE NOTAS',
-                style: TextStyle(
-                  color: AppColors.title,
-                  fontWeight: FontWeight.w900,
-                  fontSize: 24,
-                ),
-              ),
-            ],
-          ),
+        SectionHeroStat(
+          icon: _scoreScaleMode
+              ? Icons.scoreboard_rounded
+              : Icons.percent_rounded,
+          label: _scoreScaleMode
+              ? 'Escala por puntaje'
+              : 'Simulador por ponderación',
+        ),
+        SectionHeroStat(
+          icon: Icons.fact_check_outlined,
+          label: evaluations == 1
+              ? '1 evaluación'
+              : '$evaluations evaluaciones',
         ),
       ],
     );
