@@ -9,6 +9,8 @@ import (
 )
 
 type Config struct {
+	FCMProjectID     string
+	FCMCredentials   string // JSON de la cuenta de servicio; vacío = credenciales por defecto
 	DatabaseURL      string
 	DirectURL        string
 	SupabaseURL      string
@@ -66,6 +68,8 @@ func Load() *Config {
 
 	cfg := &Config{
 		DatabaseURL:      os.Getenv("DATABASE_URL"),
+		FCMProjectID:     os.Getenv("FCM_PROJECT_ID"),
+		FCMCredentials:   os.Getenv("FCM_CREDENTIALS_JSON"),
 		DirectURL:        os.Getenv("DIRECT_URL"),
 		SupabaseURL:      os.Getenv("SUPABASE_URL"),
 		SupabaseKey:      os.Getenv("SQL_API_KEY"),
