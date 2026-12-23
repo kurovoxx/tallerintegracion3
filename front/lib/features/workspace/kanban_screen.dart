@@ -7,6 +7,7 @@
 import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart' show MaxLengthEnforcement;
 
 import '../../core/common_widgets.dart';
 import '../../core/models/social_models.dart';
@@ -14,10 +15,24 @@ import '../../core/services/social_service.dart';
 import '../../core/theme/app_theme.dart';
 import '../../core/widgets/app_error_dialog.dart';
 import '../../core/widgets/neobrutalism.dart';
+import '../../core/widgets/task_title.dart';
+import '../../core/widgets/user_avatar.dart';
 import '../groups/group_permission_switch.dart';
 import '../groups/group_refresh.dart';
 
 const List<String> _kAssignees = ['Tú', 'Sofía', 'Matías', 'Ana'];
+const String _kKanbanTitleRequiredError = 'El título es obligatorio.';
+const String _kKanbanTitleTooLongError =
+    'El título no puede superar los 300 caracteres.';
+
+String? _validateKanbanTitle(String? raw) {
+  final title = raw?.trim() ?? '';
+  if (title.isEmpty) return _kKanbanTitleRequiredError;
+  if (title.runes.length > kTaskTitleMaxLength) {
+    return _kKanbanTitleTooLongError;
+  }
+  return null;
+}
 
 String _kanbanErrorText(Object error, String fallback) {
   if (error is SocialApiException) {
@@ -26,6 +41,8 @@ String _kanbanErrorText(Object error, String fallback) {
           'administrador del grupo que habilite «Editar kanban» para ti o '
           'para todo el grupo.';
     }
+    if (error.code == 'title_too_long') return _kKanbanTitleTooLongError;
+    if (error.code == 'invalid_title') return _kKanbanTitleRequiredError;
   }
   return fallback;
 }
@@ -47,7 +64,9 @@ class _KanbanTask {
     required this.subject,
     required this.assignee,
     required this.priority,
+    this.description = '',
     this.backendId,
+    this.assigneePhotoUrl,
   });
 
   final String id;
@@ -56,8 +75,14 @@ class _KanbanTask {
   final String assignee;
   final _TaskPriority? priority;
 
+  /// Descripción opcional persistida en el backend (description).
+  final String description;
+
   /// Id backend (todo task). Null = ficha local de vista previa.
   final String? backendId;
+
+  /// Miniatura del responsable (photo_thumb_url del miembro del grupo).
+  final String? assigneePhotoUrl;
 
   bool get isReal => backendId != null && backendId!.isNotEmpty;
 }
@@ -230,6 +255,7 @@ class _KanbanScreenState extends State<KanbanScreen>
     status: status,
     assignedTo: t.assignedTo,
     dueDate: t.dueDate,
+    description: t.description,
     createdAt: t.createdAt,
     updatedAt: t.updatedAt,
   );
@@ -275,62 +301,114 @@ class _KanbanScreenState extends State<KanbanScreen>
     final members = await _loadMembers();
     if (!mounted) return;
     if (members == null) return;
-    final ctrl = TextEditingController();
+    var newTitle = '';
+    var newDescription = '';
     GroupMember? selected;
+    final formKey = GlobalKey<FormState>();
     final ok = await showNeobrutalistDialog<bool>(
       context: context,
-      controllers: [ctrl],
       dialog: NeobrutalistDialog(
         title: 'NUEVA TAREA',
         confirmLabel: 'Crear',
         cancelLabel: 'Cancelar',
         closeOnConfirm: false,
-        onConfirm: () => Navigator.of(context).pop(true),
+        onConfirm: () {
+          if (formKey.currentState?.validate() ?? false) {
+            Navigator.of(context).pop(true);
+          }
+        },
         content: StatefulBuilder(
-          builder: (context, setDialogState) => Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              const AppFieldLabel('Título (requerido)'),
-              const SizedBox(height: 4),
-              TextField(
-                controller: ctrl,
-                decoration: appInputDecoration('Título (requerido)'),
-              ),
-              const SizedBox(height: 8),
-              const AppFieldLabel('Responsable (opcional)'),
-              const SizedBox(height: 4),
-              NeobrutalistSelectField<String?>(
-                // userId estable (no el objeto) para comparar la selección.
-                value: selected?.userId,
-                hint: 'Sin asignar',
-                dialogTitle: 'Responsable',
-                icon: Icons.person_outline_rounded,
-                options: [
-                  const NeobrutalistSelectOption<String?>(
-                    value: null,
-                    label: 'Sin asignar',
-                    icon: Icons.person_off_outlined,
-                  ),
-                  for (final m in members)
-                    NeobrutalistSelectOption<String?>(
-                      value: m.userId,
-                      label: m.displayLabel,
+          builder: (context, setDialogState) => Form(
+            key: formKey,
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                const AppFieldLabel('Título (requerido)'),
+                const SizedBox(height: 4),
+                TextFormField(
+                  key: const ValueKey('kanban-create-title'),
+                  initialValue: newTitle,
+                  maxLength: kTaskTitleMaxLength,
+                  maxLengthEnforcement: MaxLengthEnforcement.none,
+                  inputFormatters: const [
+                    RuneLengthLimitingTextInputFormatter(kTaskTitleMaxLength),
+                  ],
+                  buildCounter:
+                      (
+                        context, {
+                        required currentLength,
+                        required isFocused,
+                        required maxLength,
+                      }) {
+                        final count = newTitle.runes.length;
+                        final limit = maxLength ?? kTaskTitleMaxLength;
+                        return Text(
+                          '$count/$limit',
+                          style: TextStyle(
+                            fontSize: 11,
+                            fontWeight: FontWeight.w600,
+                            color: count > limit
+                                ? AppColors.error
+                                : AppColors.mutedStrong,
+                          ),
+                        );
+                      },
+                  autovalidateMode: AutovalidateMode.onUserInteraction,
+                  validator: _validateKanbanTitle,
+                  onChanged: (v) => newTitle = v,
+                  decoration: appInputDecoration(
+                    'Título (requerido)',
+                  ).copyWith(errorMaxLines: 2),
+                ),
+                const SizedBox(height: 8),
+                const AppFieldLabel('Responsable (opcional)'),
+                const SizedBox(height: 4),
+                NeobrutalistSelectField<String?>(
+                  // userId estable (no el objeto) para comparar la selección.
+                  value: selected?.userId,
+                  hint: 'Sin asignar',
+                  dialogTitle: 'Responsable',
+                  icon: Icons.person_outline_rounded,
+                  options: [
+                    const NeobrutalistSelectOption<String?>(
+                      value: null,
+                      label: 'Sin asignar',
+                      icon: Icons.person_off_outlined,
                     ),
-                ],
-                onChanged: (id) => setDialogState(() {
-                  selected = null;
-                  for (final m in members) {
-                    if (m.userId == id) selected = m;
-                  }
-                }),
-              ),
-            ],
+                    for (final m in members)
+                      NeobrutalistSelectOption<String?>(
+                        value: m.userId,
+                        label: m.displayLabel,
+                      ),
+                  ],
+                  onChanged: (id) => setDialogState(() {
+                    selected = null;
+                    for (final m in members) {
+                      if (m.userId == id) selected = m;
+                    }
+                  }),
+                ),
+                const SizedBox(height: 8),
+                const AppFieldLabel('Descripción (opcional)'),
+                const SizedBox(height: 4),
+                TextFormField(
+                  key: const ValueKey('kanban-create-description'),
+                  initialValue: newDescription,
+                  onChanged: (v) => newDescription = v,
+                  minLines: 2,
+                  maxLines: 3,
+                  maxLength: 400,
+                  decoration: appInputDecoration('Detalle breve de la tarea'),
+                ),
+              ],
+            ),
           ),
         ),
       ),
     );
-    final title = ctrl.text.trim();
+    final title = newTitle.trim();
+    final description = newDescription.trim();
     if (ok != true || !mounted) return;
     if (title.isEmpty) return;
     setState(() => _creatingReal = true);
@@ -340,6 +418,7 @@ class _KanbanScreenState extends State<KanbanScreen>
         title: title,
         status: status,
         assignedTo: selected?.userId,
+        description: description,
       );
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
@@ -364,62 +443,119 @@ class _KanbanScreenState extends State<KanbanScreen>
     required String taskId,
     required String title,
     required String status,
+    required String description,
   }) async {
     if (!_isRealGroup) return;
-    final ctrl = TextEditingController(text: title);
+    var newTitle = title;
+    var newDescription = description;
     String next = status;
+    final formKey = GlobalKey<FormState>();
     final ok = await showNeobrutalistDialog<bool>(
       context: context,
-      controllers: [ctrl],
       dialog: NeobrutalistDialog(
         title: 'EDITAR TAREA',
         confirmLabel: 'Guardar',
         cancelLabel: 'Cancelar',
         closeOnConfirm: false,
-        onConfirm: () => Navigator.of(context).pop(true),
+        onConfirm: () {
+          if (formKey.currentState?.validate() ?? false) {
+            Navigator.of(context).pop(true);
+          }
+        },
         content: StatefulBuilder(
-          builder: (context, setDialogState) => Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              const AppFieldLabel('Título (requerido)'),
-              const SizedBox(height: 4),
-              TextField(
-                controller: ctrl,
-                decoration: appInputDecoration('Título (requerido)'),
-              ),
-              const SizedBox(height: 8),
-              const AppFieldLabel('Estado'),
-              const SizedBox(height: 4),
-              NeobrutalistSelectField<String>(
-                value: const ['todo', 'in_progress', 'done'].contains(next)
-                    ? next
-                    : 'todo',
-                dialogTitle: 'Estado',
-                options: const [
-                  NeobrutalistSelectOption(value: 'todo', label: 'Por hacer'),
-                  NeobrutalistSelectOption(
-                    value: 'in_progress',
-                    label: 'En progreso',
-                  ),
-                  NeobrutalistSelectOption(value: 'done', label: 'Finalizada'),
-                ],
-                onChanged: (v) => setDialogState(() => next = v),
-              ),
-            ],
+          builder: (context, setDialogState) => Form(
+            key: formKey,
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                const AppFieldLabel('Título (requerido)'),
+                const SizedBox(height: 4),
+                TextFormField(
+                  key: const ValueKey('kanban-edit-title'),
+                  initialValue: newTitle,
+                  maxLength: kTaskTitleMaxLength,
+                  maxLengthEnforcement: MaxLengthEnforcement.none,
+                  inputFormatters: const [
+                    RuneLengthLimitingTextInputFormatter(kTaskTitleMaxLength),
+                  ],
+                  buildCounter:
+                      (
+                        context, {
+                        required currentLength,
+                        required isFocused,
+                        required maxLength,
+                      }) {
+                        final count = newTitle.runes.length;
+                        final limit = maxLength ?? kTaskTitleMaxLength;
+                        return Text(
+                          '$count/$limit',
+                          style: TextStyle(
+                            fontSize: 11,
+                            fontWeight: FontWeight.w600,
+                            color: count > limit
+                                ? AppColors.error
+                                : AppColors.mutedStrong,
+                          ),
+                        );
+                      },
+                  autovalidateMode: AutovalidateMode.onUserInteraction,
+                  validator: _validateKanbanTitle,
+                  onChanged: (v) => newTitle = v,
+                  decoration: appInputDecoration(
+                    'Título (requerido)',
+                  ).copyWith(errorMaxLines: 2),
+                ),
+                const SizedBox(height: 8),
+                const AppFieldLabel('Estado'),
+                const SizedBox(height: 4),
+                NeobrutalistSelectField<String>(
+                  value: const ['todo', 'in_progress', 'done'].contains(next)
+                      ? next
+                      : 'todo',
+                  dialogTitle: 'Estado',
+                  options: const [
+                    NeobrutalistSelectOption(value: 'todo', label: 'Por hacer'),
+                    NeobrutalistSelectOption(
+                      value: 'in_progress',
+                      label: 'En progreso',
+                    ),
+                    NeobrutalistSelectOption(
+                      value: 'done',
+                      label: 'Finalizada',
+                    ),
+                  ],
+                  onChanged: (v) => setDialogState(() => next = v),
+                ),
+                const SizedBox(height: 8),
+                const AppFieldLabel('Descripción (opcional)'),
+                const SizedBox(height: 4),
+                TextFormField(
+                  key: const ValueKey('kanban-edit-description'),
+                  initialValue: newDescription,
+                  onChanged: (v) => newDescription = v,
+                  minLines: 2,
+                  maxLines: 3,
+                  maxLength: 400,
+                  decoration: appInputDecoration('Detalle breve de la tarea'),
+                ),
+              ],
+            ),
           ),
         ),
       ),
     );
-    final newTitle = ctrl.text.trim();
+    final trimmedTitle = newTitle.trim();
+    final trimmedDescription = newDescription.trim();
     if (ok != true || !mounted) return;
-    if (newTitle.isEmpty) return;
+    if (trimmedTitle.isEmpty) return;
     try {
       await _social.updateTodo(
         groupId: widget.groupId!.trim(),
         taskId: taskId,
-        title: newTitle,
+        title: trimmedTitle,
         status: next,
+        description: trimmedDescription,
       );
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
@@ -597,10 +733,17 @@ class _KanbanScreenState extends State<KanbanScreen>
           // board_name significativo (no vacío ni "general" por defecto).
           subject: _realBoardLabel(t.boardName),
           assignee: _displayForTodo(t.assignedTo),
+          assigneePhotoUrl: _assigneePhotoFor(t.assignedTo),
           priority: null,
+          description: t.description?.trim() ?? '',
           backendId: t.id,
         ),
     ];
+  }
+
+  String? _assigneePhotoFor(String? userId) {
+    if (userId == null || userId.isEmpty) return null;
+    return _memberById[userId]?.photoThumbUrl;
   }
 
   static String _realBoardLabel(String raw) {
@@ -628,7 +771,7 @@ class _KanbanScreenState extends State<KanbanScreen>
     }
   }
 
-  /// Menú contextual de una ficha real: editar o eliminar.
+  /// Menú contextual de una ficha real: ver detalle, editar o eliminar.
   Future<void> _cardMenu(_KanbanTask task) async {
     if (task.backendId == null) return;
     final action = await showModalBottomSheet<String>(
@@ -644,14 +787,133 @@ class _KanbanScreenState extends State<KanbanScreen>
       ..._realDone,
     ].where((t) => t.id == task.backendId).toList();
     if (repo.isEmpty) return;
-    if (action == 'edit') {
+    if (action == 'detail') {
+      await _showRealTodoDetail(repo.first);
+    } else if (action == 'edit') {
       await _editRealTodo(
         taskId: repo.first.id,
         title: repo.first.title,
         status: repo.first.status,
+        description: repo.first.description ?? '',
       );
     } else if (action == 'delete') {
       await _deleteRealTodo(taskId: repo.first.id, title: repo.first.title);
+    }
+  }
+
+  static String _todoStatusLabel(String status) {
+    switch (status) {
+      case 'in_progress':
+        return 'En progreso';
+      case 'done':
+        return 'Finalizado';
+      default:
+        return 'Por hacer';
+    }
+  }
+
+  /// Detalle real de una ficha: título, estado, responsable y descripción
+  /// completa (o «Sin descripción» en tareas antiguas), con editar/eliminar.
+  Future<void> _showRealTodoDetail(TodoTask task) async {
+    final description = task.description?.trim() ?? '';
+    final action = await showNeobrutalistDialog<String>(
+      context: context,
+      dialog: NeobrutalistDialog(
+        title: 'KANBAN / DETALLE DE TAREA',
+        maxWidth: 560,
+        onClose: () => Navigator.of(context).pop(),
+        actions: [
+          NeobrutalistButton(
+            label: 'ELIMINAR',
+            icon: Icons.delete_outline_rounded,
+            variant: NeobrutalistButtonVariant.danger,
+            onPressed: () => Navigator.of(context).pop('delete'),
+          ),
+          NeobrutalistButton(
+            label: 'EDITAR TAREA',
+            icon: Icons.edit_outlined,
+            variant: NeobrutalistButtonVariant.accent,
+            onPressed: () => Navigator.of(context).pop('edit'),
+          ),
+        ],
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Text(
+              task.title,
+              style: TextStyle(
+                fontSize: 20,
+                fontWeight: FontWeight.w900,
+                color: AppColors.text,
+                height: 1.15,
+              ),
+            ),
+            const SizedBox(height: 10),
+            Wrap(
+              spacing: 8,
+              runSpacing: 8,
+              crossAxisAlignment: WrapCrossAlignment.center,
+              children: [
+                _PlateCodeTag(
+                  code: _todoStatusLabel(task.status).toUpperCase(),
+                  background: AppColors.warningTint,
+                ),
+                _AssigneeSticker(
+                  name: _displayForTodo(task.assignedTo),
+                  photoUrl: _assigneePhotoFor(task.assignedTo),
+                ),
+                if (_realBoardLabel(task.boardName).isNotEmpty)
+                  _PlateCodeTag(
+                    code: _realBoardLabel(task.boardName),
+                    background: AppColors.bg,
+                  ),
+              ],
+            ),
+            const SizedBox(height: 14),
+            const AppFieldLabel('DESCRIPCIÓN'),
+            const SizedBox(height: 6),
+            Container(
+              padding: const EdgeInsets.all(12),
+              decoration: BoxDecoration(
+                color: AppColors.bg,
+                border: Border.all(
+                  color: AppColors.outline,
+                  width: AppDimens.borderWidth,
+                ),
+                borderRadius: BorderRadius.circular(AppDimens.radius),
+              ),
+              child: Text(
+                description.isEmpty ? 'Sin descripción' : description,
+                style: TextStyle(
+                  fontSize: 13,
+                  fontWeight: description.isEmpty
+                      ? FontWeight.w500
+                      : FontWeight.w700,
+                  fontStyle: description.isEmpty
+                      ? FontStyle.italic
+                      : FontStyle.normal,
+                  color: description.isEmpty
+                      ? AppColors.mutedStrong
+                      : AppColors.text,
+                  height: 1.4,
+                ),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+    if (!mounted) return;
+    if (action == 'edit') {
+      await _editRealTodo(
+        taskId: task.id,
+        title: task.title,
+        status: task.status,
+        description: description,
+      );
+    } else if (action == 'delete') {
+      await _deleteRealTodo(taskId: task.id, title: task.title);
     }
   }
 
@@ -1386,6 +1648,7 @@ class _TaskCard extends StatefulWidget {
 class _TaskCardState extends State<_TaskCard> {
   bool _pressed = false;
   bool _hovered = false;
+  bool _descOpen = false;
 
   /// Menú de la ficha real o, si solo se puede arrastrar, su indicador.
   Widget _buildMenu({required bool compact}) {
@@ -1418,23 +1681,26 @@ class _TaskCardState extends State<_TaskCard> {
   Widget build(BuildContext context) {
     final dragging = widget.dragging;
     final pressed = _pressed && !dragging;
+    final description = widget.task.description.trim();
     final compact = context.scrollsWholePage;
     final menu = _buildMenu(compact: compact);
-    final title = Text(
-      widget.task.title,
-      style: TextStyle(
-        fontWeight: FontWeight.w800,
-        fontSize: 13,
-        height: 1.25,
-        color: AppColors.text,
-      ),
-    );
     // En el celular, sin etiquetas, el menú comparte la fila del título en vez
     // de gastar una casi vacía.
     final menuBesideTitle =
         compact &&
         widget.task.priority == null &&
         widget.task.subject.trim().isEmpty;
+    final title = ExpandableTaskTitle(
+      key: ValueKey('kanban-title-${widget.task.id}'),
+      text: widget.task.title,
+      maxLines: 2,
+      style: TextStyle(
+        fontWeight: FontWeight.w900,
+        fontSize: 13.5,
+        height: 1.28,
+        color: AppColors.text,
+      ),
+    );
 
     final List<BoxShadow> shadow;
     if (dragging) {
@@ -1464,7 +1730,14 @@ class _TaskCardState extends State<_TaskCard> {
             pressed ? AppShadows.offsetButton.dy : 0,
             0,
           ),
-          padding: const EdgeInsets.all(AppDimens.spaceMd),
+          // En el celular los botones de 40 px ya separan del borde: con el
+          // margen completo no cabían dos fichas a la vez.
+          padding: compact
+              ? const EdgeInsets.symmetric(
+                  horizontal: AppDimens.spaceMd,
+                  vertical: AppDimens.spaceSm,
+                )
+              : const EdgeInsets.all(AppDimens.spaceMd),
           decoration: BoxDecoration(
             color: AppColors.surface,
             border: Border.all(
@@ -1478,64 +1751,256 @@ class _TaskCardState extends State<_TaskCard> {
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              if (menuBesideTitle)
+              if (!menuBesideTitle) ...[
                 Row(
                   children: [
-                    Expanded(child: title),
-                    menu,
-                  ],
-                )
-              else ...[
-                Row(
-                  children: [
-                    if (widget.task.priority != null)
+                    if (widget.task.priority != null) ...[
                       _PrioritySticker(priority: widget.task.priority!),
-                    if (widget.task.priority != null) const Spacer(),
-                    if (widget.task.priority == null) const Spacer(),
-                    if (widget.task.subject.trim().isNotEmpty) ...[
-                      _PlateCodeTag(
-                        code: widget.task.subject,
-                        background: AppColors.bg,
-                      ),
                       const SizedBox(width: AppDimens.spaceSm),
                     ],
+                    Expanded(
+                      child: widget.task.subject.trim().isEmpty
+                          ? const SizedBox.shrink()
+                          : Align(
+                              alignment: Alignment.centerLeft,
+                              child: _PlateCodeTag(
+                                code: widget.task.subject,
+                                background: AppColors.bg,
+                              ),
+                            ),
+                    ),
+                    const SizedBox(width: AppDimens.spaceXs),
                     menu,
                   ],
                 ),
-                const SizedBox(height: AppDimens.spaceSm),
-                title,
+                if (!compact) const SizedBox(height: AppDimens.spaceSm),
               ],
-              SizedBox(height: menuBesideTitle ? AppDimens.spaceXs : 10),
+              Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  if (!dragging) ...[
+                    _CardDescToggle(
+                      key: ValueKey('kanban-desc-${widget.task.id}'),
+                      expanded: _descOpen,
+                      hasDescription: description.isNotEmpty,
+                      taskTitle: widget.task.title,
+                      compact: compact,
+                      onPressed: () => setState(() => _descOpen = !_descOpen),
+                    ),
+                    if (!compact) const SizedBox(width: 4),
+                  ],
+                  Expanded(
+                    child: compact
+                        // Centrado con los botones de sus lados.
+                        ? ConstrainedBox(
+                            constraints: const BoxConstraints(
+                              minHeight: _kCompactTouchSize,
+                            ),
+                            child: Align(
+                              alignment: Alignment.centerLeft,
+                              heightFactor: 1,
+                              child: title,
+                            ),
+                          )
+                        : title,
+                  ),
+                  if (menuBesideTitle) menu,
+                ],
+              ),
+              if (_descOpen && !dragging) ...[
+                SizedBox(height: compact ? AppDimens.spaceXs : 8),
+                Container(
+                  key: ValueKey('kanban-desc-body-${widget.task.id}'),
+                  width: double.infinity,
+                  padding: const EdgeInsets.all(8),
+                  decoration: BoxDecoration(
+                    color: AppColors.warningTint,
+                    border: Border.all(color: AppColors.outline, width: 1.5),
+                    borderRadius: BorderRadius.circular(AppDimens.radius),
+                  ),
+                  child: Text(
+                    description.isEmpty ? 'Sin descripción' : description,
+                    style: TextStyle(
+                      fontSize: 11.5,
+                      fontWeight: description.isEmpty
+                          ? FontWeight.w500
+                          : FontWeight.w600,
+                      fontStyle: description.isEmpty
+                          ? FontStyle.italic
+                          : FontStyle.normal,
+                      color: description.isEmpty
+                          ? AppColors.mutedStrong
+                          : AppColors.text,
+                      height: 1.35,
+                    ),
+                  ),
+                ),
+              ],
+              SizedBox(height: compact && !_descOpen ? AppDimens.spaceXs : 10),
+              Container(
+                height: 1,
+                color: AppColors.outline.withValues(alpha: 0.2),
+              ),
+              SizedBox(height: compact ? AppDimens.spaceSm : 10),
               Row(
                 children: [
                   Expanded(
-                    child: Align(
-                      alignment: Alignment.centerLeft,
-                      child: _AssigneeSticker(name: widget.task.assignee),
+                    child: _AssigneeSticker(
+                      name: widget.task.assignee,
+                      photoUrl: widget.task.assigneePhotoUrl,
+                      nameMaxLines: compact ? 2 : 1,
                     ),
                   ),
-                  const SizedBox(width: AppDimens.spaceSm),
-                  if (widget.onMoveLeft != null) ...[
-                    NeobrutalistIconButton(
-                      icon: Icons.arrow_back_rounded,
-                      tooltip: 'Mover a columna anterior',
-                      size: compact ? _kCompactTouchSize : 26,
-                      onPressed: widget.onMoveLeft,
-                    ),
-                    SizedBox(
-                      width: compact ? AppDimens.spaceSm : AppDimens.spaceXs,
+                  if (widget.onMoveLeft != null ||
+                      widget.onMoveRight != null) ...[
+                    const SizedBox(width: AppDimens.spaceSm),
+                    _KanbanMoveControls(
+                      taskId: widget.task.id,
+                      compact: compact,
+                      onMoveLeft: widget.onMoveLeft,
+                      onMoveRight: widget.onMoveRight,
                     ),
                   ],
-                  if (widget.onMoveRight != null)
-                    NeobrutalistIconButton(
-                      icon: Icons.arrow_forward_rounded,
-                      tooltip: 'Mover a columna siguiente',
-                      size: compact ? _kCompactTouchSize : 26,
-                      onPressed: widget.onMoveRight,
-                    ),
                 ],
               ),
             ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// Flechas agrupadas de una ficha: mismo tamaño, separación y alineación a la
+/// derecha. Solo se muestran las direcciones permitidas por la columna.
+class _KanbanMoveControls extends StatelessWidget {
+  const _KanbanMoveControls({
+    required this.taskId,
+    this.compact = false,
+    this.onMoveLeft,
+    this.onMoveRight,
+  });
+
+  final String taskId;
+
+  /// Botones del tamaño de un dedo, sin el marco que los agrupa.
+  final bool compact;
+  final VoidCallback? onMoveLeft;
+  final VoidCallback? onMoveRight;
+
+  @override
+  Widget build(BuildContext context) {
+    final size = compact ? _kCompactTouchSize : 26.0;
+    final iconSize = compact ? 20.0 : 15.0;
+    return Container(
+      key: ValueKey('kanban-move-$taskId'),
+      padding: compact ? null : const EdgeInsets.all(AppDimens.spaceXs),
+      decoration: compact
+          ? null
+          : BoxDecoration(
+              color: AppColors.surfaceLow,
+              border: Border.all(color: AppColors.outline, width: 1.5),
+              borderRadius: BorderRadius.circular(AppDimens.radiusChip),
+            ),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          if (onMoveLeft != null)
+            NeobrutalistIconButton(
+              icon: Icons.arrow_back_rounded,
+              tooltip: 'Mover a columna anterior',
+              size: size,
+              iconSize: iconSize,
+              borderWidth: 1.5,
+              onPressed: onMoveLeft,
+            ),
+          if (onMoveLeft != null && onMoveRight != null)
+            SizedBox(width: compact ? AppDimens.spaceSm : 6),
+          if (onMoveRight != null)
+            NeobrutalistIconButton(
+              icon: Icons.arrow_forward_rounded,
+              tooltip: 'Mover a columna siguiente',
+              size: size,
+              iconSize: iconSize,
+              borderWidth: 1.5,
+              onPressed: onMoveRight,
+            ),
+        ],
+      ),
+    );
+  }
+}
+
+/// Botón discreto para desplegar la descripción inline en la ficha.
+class _CardDescToggle extends StatefulWidget {
+  const _CardDescToggle({
+    super.key,
+    required this.expanded,
+    required this.hasDescription,
+    required this.taskTitle,
+    required this.onPressed,
+    this.compact = false,
+  });
+
+  final bool expanded;
+  final bool hasDescription;
+  final String taskTitle;
+
+  /// Mismo dibujo, con un área del tamaño de un dedo.
+  final bool compact;
+  final VoidCallback onPressed;
+
+  @override
+  State<_CardDescToggle> createState() => _CardDescToggleState();
+}
+
+class _CardDescToggleState extends State<_CardDescToggle> {
+  bool _hovered = false;
+
+  @override
+  Widget build(BuildContext context) {
+    final fg = (_hovered || widget.expanded)
+        ? AppColors.text
+        : AppColors.mutedStrong;
+    return Semantics(
+      button: true,
+      expanded: widget.expanded,
+      label: 'Ver descripción de ${widget.taskTitle}',
+      child: Tooltip(
+        message: widget.expanded ? 'Ocultar descripción' : 'Ver descripción',
+        child: MouseRegion(
+          cursor: SystemMouseCursors.click,
+          onEnter: (_) => setState(() => _hovered = true),
+          onExit: (_) => setState(() => _hovered = false),
+          child: GestureDetector(
+            behavior: HitTestBehavior.opaque,
+            onTap: widget.onPressed,
+            child: Container(
+              width: widget.compact ? 32 : null,
+              height: widget.compact ? _kCompactTouchSize : 20,
+              constraints: const BoxConstraints(minWidth: 24),
+              padding: const EdgeInsets.symmetric(horizontal: 2),
+              alignment: Alignment.center,
+              decoration: BoxDecoration(
+                color: _hovered ? AppColors.surfaceLow : Colors.transparent,
+                borderRadius: BorderRadius.circular(4),
+              ),
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  if (widget.hasDescription && !widget.expanded) ...[
+                    Icon(Icons.notes_rounded, size: 11, color: fg),
+                    const SizedBox(width: 1),
+                  ],
+                  AnimatedRotation(
+                    turns: widget.expanded ? 0.5 : 0.0,
+                    duration: AppMotion.fast,
+                    curve: AppMotion.standard,
+                    child: Icon(Icons.expand_more_rounded, size: 16, color: fg),
+                  ),
+                ],
+              ),
+            ),
           ),
         ),
       ),
@@ -1630,57 +2095,76 @@ class _PrioritySticker extends StatelessWidget {
 }
 
 class _AssigneeSticker extends StatelessWidget {
-  const _AssigneeSticker({required this.name});
+  const _AssigneeSticker({
+    required this.name,
+    this.photoUrl,
+    this.nameMaxLines = 1,
+  });
 
   final String name;
+  final String? photoUrl;
+  final int nameMaxLines;
 
   @override
   Widget build(BuildContext context) {
-    final initial = name.isEmpty ? '?' : name[0].toUpperCase();
+    final label = name.trim().isEmpty ? 'Sin asignar' : name.trim();
     return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 3),
+      padding: const EdgeInsets.fromLTRB(5, 4, 8, 4),
       decoration: BoxDecoration(
-        color: AppColors.surfaceLow,
+        color: AppColors.bg,
         border: Border.all(color: AppColors.outline, width: 1.5),
         borderRadius: BorderRadius.circular(AppDimens.radiusChip),
-        boxShadow: AppShadows.badge,
       ),
       child: Row(
         mainAxisSize: MainAxisSize.min,
         children: [
-          Container(
-            width: 17,
-            height: 17,
-            alignment: Alignment.center,
-            decoration: BoxDecoration(
-              color: AppColors.accentYellow,
+          // Con texto ampliado las iniciales no cabían en el recuadro.
+          MediaQuery.withClampedTextScaling(
+            maxScaleFactor: 1.2,
+            child: UserAvatar(
+              name: label,
+              photoUrl: photoUrl,
+              size: 24,
+              fontSize: 9.5,
+              backgroundColor: AppColors.accentYellow,
+              foregroundColor: AppColors.text,
+              borderRadius: BorderRadius.circular(3),
               border: Border.all(color: AppColors.outline, width: 1.5),
-              borderRadius: BorderRadius.circular(2),
-            ),
-            child: FittedBox(
-              fit: BoxFit.scaleDown,
-              child: Text(
-                initial,
-                style: TextStyle(
-                  fontSize: 9,
-                  fontWeight: FontWeight.w900,
-                  color: AppColors.text,
-                ),
-              ),
             ),
           ),
-          const SizedBox(width: 5),
+          const SizedBox(width: 6),
           Flexible(
-            child: Text(
-              name,
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-              style: TextStyle(
-                fontSize: 10.5,
-                fontWeight: FontWeight.w900,
-                letterSpacing: 0.3,
-                color: AppColors.text,
-              ),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  'RESPONSABLE',
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    fontFamily: 'monospace',
+                    fontSize: 8,
+                    fontWeight: FontWeight.w800,
+                    letterSpacing: 0.5,
+                    height: 1.1,
+                    color: AppColors.mutedStrong,
+                  ),
+                ),
+                const SizedBox(height: 2),
+                Text(
+                  label,
+                  maxLines: nameMaxLines,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    fontSize: 11.5,
+                    fontWeight: FontWeight.w900,
+                    letterSpacing: 0.2,
+                    height: 1.15,
+                    color: AppColors.text,
+                  ),
+                ),
+              ],
             ),
           ),
         ],
@@ -1948,6 +2432,7 @@ class _NewTaskSheetState extends State<_NewTaskSheet> {
   final TextEditingController _subjectController = TextEditingController(
     text: 'MAT1002',
   );
+  final TextEditingController _descriptionController = TextEditingController();
   _TaskPriority _priority = _TaskPriority.media;
   String _assignee = _kAssignees.first;
 
@@ -1955,6 +2440,7 @@ class _NewTaskSheetState extends State<_NewTaskSheet> {
   void dispose() {
     _titleController.dispose();
     _subjectController.dispose();
+    _descriptionController.dispose();
     super.dispose();
   }
 
@@ -1962,6 +2448,7 @@ class _NewTaskSheetState extends State<_NewTaskSheet> {
     final title = _titleController.text.trim();
     if (title.isEmpty) return;
     final subject = _subjectController.text.trim();
+    final description = _descriptionController.text.trim();
     Navigator.of(context).pop(
       _KanbanTask(
         id: DateTime.now().microsecondsSinceEpoch.toString(),
@@ -1969,6 +2456,7 @@ class _NewTaskSheetState extends State<_NewTaskSheet> {
         subject: subject.isEmpty ? 'MAT1002' : subject,
         assignee: _assignee,
         priority: _priority,
+        description: description,
       ),
     );
   }
@@ -2033,7 +2521,11 @@ class _NewTaskSheetState extends State<_NewTaskSheet> {
                 const AppFieldLabel('Título'),
                 const SizedBox(height: AppDimens.spaceSm),
                 TextField(
+                  key: const ValueKey('kanban-local-create-title'),
                   controller: _titleController,
+                  inputFormatters: const [
+                    RuneLengthLimitingTextInputFormatter(kTaskTitleMaxLength),
+                  ],
                   textInputAction: TextInputAction.next,
                   style: TextStyle(
                     fontWeight: FontWeight.w800,
@@ -2057,6 +2549,21 @@ class _NewTaskSheetState extends State<_NewTaskSheet> {
                     color: AppColors.text,
                   ),
                   decoration: appInputDecoration('MAT1002'),
+                ),
+                const SizedBox(height: AppDimens.spaceMd),
+                const AppFieldLabel('Descripción (opcional)'),
+                const SizedBox(height: AppDimens.spaceSm),
+                TextField(
+                  controller: _descriptionController,
+                  minLines: 2,
+                  maxLines: 3,
+                  maxLength: 400,
+                  style: TextStyle(
+                    fontWeight: FontWeight.w700,
+                    fontSize: 12.5,
+                    color: AppColors.text,
+                  ),
+                  decoration: appInputDecoration('Detalle breve de la tarea'),
                 ),
                 const SizedBox(height: AppDimens.spaceMd),
                 Row(
@@ -2159,6 +2666,14 @@ class _CardMenuSheet extends StatelessWidget {
                 ),
               ),
               const SizedBox(height: AppDimens.spaceMd),
+              NeobrutalistButton(
+                label: 'Ver detalle',
+                icon: Icons.notes_rounded,
+                variant: NeobrutalistButtonVariant.secondary,
+                expand: true,
+                onPressed: () => Navigator.of(context).pop('detail'),
+              ),
+              const SizedBox(height: AppDimens.spaceSm),
               NeobrutalistButton(
                 label: 'Editar',
                 icon: Icons.edit_rounded,

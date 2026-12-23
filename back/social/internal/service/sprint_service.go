@@ -214,7 +214,7 @@ func parseEstimatedHours(hours *float64) (pgtype.Numeric, error) {
 	return n, nil
 }
 
-func (s *SprintService) CreateSprintTask(ctx context.Context, groupID, userID, sheetID, title, assignedTo, priority, status string, estimatedHours *float64) (SprintTaskView, error) {
+func (s *SprintService) CreateSprintTask(ctx context.Context, groupID, userID, sheetID, title, assignedTo, priority, status string, estimatedHours *float64, description string) (SprintTaskView, error) {
 	title, err := validateTitle(title)
 	if err != nil {
 		return SprintTaskView{}, err
@@ -232,6 +232,10 @@ func (s *SprintService) CreateSprintTask(ctx context.Context, groupID, userID, s
 		return SprintTaskView{}, err
 	}
 	hours, err := parseEstimatedHours(estimatedHours)
+	if err != nil {
+		return SprintTaskView{}, err
+	}
+	desc, err := parseDescription(description)
 	if err != nil {
 		return SprintTaskView{}, err
 	}
@@ -265,6 +269,7 @@ func (s *SprintService) CreateSprintTask(ctx context.Context, groupID, userID, s
 		Priority:       priority,
 		Status:         status,
 		EstimatedHours: hours,
+		Description:    desc,
 	})
 	if err != nil {
 		var pgErr *pgconn.PgError
@@ -350,6 +355,7 @@ func (s *SprintService) ListSprintTasks(ctx context.Context, groupID, userID, st
 				EstimatedHours: r.EstimatedHours,
 				CreatedAt:      r.CreatedAt,
 				UpdatedAt:      r.UpdatedAt,
+				Description:    r.Description,
 			},
 			Sheet: sqlc.SocialSprintSheet{
 				ID:      r.SheetID,
@@ -361,8 +367,8 @@ func (s *SprintService) ListSprintTasks(ctx context.Context, groupID, userID, st
 	return views, nil
 }
 
-func (s *SprintService) UpdateSprintTask(ctx context.Context, groupID, userID, taskID string, title, assignedTo, priority, status *string, estimatedHours *float64) (SprintTaskView, error) {
-	if title == nil && assignedTo == nil && priority == nil && status == nil && estimatedHours == nil {
+func (s *SprintService) UpdateSprintTask(ctx context.Context, groupID, userID, taskID string, title, assignedTo, priority, status *string, estimatedHours *float64, description *string) (SprintTaskView, error) {
+	if title == nil && assignedTo == nil && priority == nil && status == nil && estimatedHours == nil && description == nil {
 		return SprintTaskView{}, ErrNothingToPatch
 	}
 
@@ -408,6 +414,7 @@ func (s *SprintService) UpdateSprintTask(ctx context.Context, groupID, userID, t
 		Priority:       current.Priority,
 		Status:         current.Status,
 		EstimatedHours: current.EstimatedHours,
+		Description:    current.Description,
 	}
 
 	if title != nil {
@@ -453,6 +460,13 @@ func (s *SprintService) UpdateSprintTask(ctx context.Context, groupID, userID, t
 			return SprintTaskView{}, err
 		}
 		arg.EstimatedHours = h
+	}
+	if description != nil {
+		d, err := parseDescription(*description)
+		if err != nil {
+			return SprintTaskView{}, err
+		}
+		arg.Description = d
 	}
 
 	updated, err := s.repo.UpdateTask(ctx, arg)

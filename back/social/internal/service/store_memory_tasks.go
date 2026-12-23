@@ -97,7 +97,7 @@ func (m *MemoryTodoStore) CreateTask(_ context.Context, arg sqlc.CreateTodoTaskP
 	defer m.mu.Unlock()
 	t := sqlc.SocialTodoTask{
 		ID: newUUID(), BoardID: arg.BoardID, Title: arg.Title, Status: arg.Status,
-		AssigneeUserID: arg.AssigneeUserID, DueDate: arg.DueDate,
+		AssigneeUserID: arg.AssigneeUserID, DueDate: arg.DueDate, Description: arg.Description,
 		CreatedAt: nowTSTZ(), UpdatedAt: nowTSTZ(),
 	}
 	m.tasks[uuidStr(t.ID)] = t
@@ -125,7 +125,8 @@ func (m *MemoryTodoStore) ListTasksByGroup(_ context.Context, arg sqlc.ListTodoT
 		out = append(out, sqlc.ListTodoTasksByGroupRow{
 			ID: t.ID, BoardID: t.BoardID, Title: t.Title, Status: t.Status,
 			AssigneeUserID: t.AssigneeUserID, DueDate: t.DueDate,
-			CreatedAt: t.CreatedAt, UpdatedAt: t.UpdatedAt, BoardName: b.Name,
+			CreatedAt: t.CreatedAt, UpdatedAt: t.UpdatedAt, Description: t.Description,
+			BoardName: b.Name,
 		})
 	}
 	return out, nil
@@ -142,6 +143,7 @@ func (m *MemoryTodoStore) UpdateTask(_ context.Context, arg sqlc.UpdateTodoTaskP
 	t.Status = arg.Status
 	t.AssigneeUserID = arg.AssigneeUserID
 	t.DueDate = arg.DueDate
+	t.Description = arg.Description
 	t.UpdatedAt = nowTSTZ()
 	m.tasks[uuidStr(arg.ID)] = t
 	return t, nil
@@ -223,7 +225,8 @@ func (m *MemorySprintStore) CreateTask(_ context.Context, arg sqlc.CreateSprintS
 	t := sqlc.SocialSprintSheetTask{
 		ID: newUUID(), SheetID: arg.SheetID, AssigneeUserID: arg.AssigneeUserID,
 		Title: arg.Title, Priority: arg.Priority, Status: arg.Status,
-		EstimatedHours: arg.EstimatedHours, CreatedAt: nowTSTZ(), UpdatedAt: nowTSTZ(),
+		EstimatedHours: arg.EstimatedHours, Description: arg.Description,
+		CreatedAt: nowTSTZ(), UpdatedAt: nowTSTZ(),
 	}
 	m.tasks[uuidStr(t.ID)] = t
 	return t, nil
@@ -253,7 +256,8 @@ func (m *MemorySprintStore) ListTasksByGroup(_ context.Context, arg sqlc.ListSpr
 		out = append(out, sqlc.ListSprintSheetTasksByGroupRow{
 			ID: t.ID, SheetID: t.SheetID, AssigneeUserID: t.AssigneeUserID, Title: t.Title,
 			Priority: t.Priority, Status: t.Status, EstimatedHours: t.EstimatedHours,
-			CreatedAt: t.CreatedAt, UpdatedAt: t.UpdatedAt, SheetName: s.Name,
+			CreatedAt: t.CreatedAt, UpdatedAt: t.UpdatedAt, Description: t.Description,
+			SheetName: s.Name,
 		})
 	}
 	return out, nil
@@ -271,6 +275,7 @@ func (m *MemorySprintStore) UpdateTask(_ context.Context, arg sqlc.UpdateSprintS
 	t.Priority = arg.Priority
 	t.Status = arg.Status
 	t.EstimatedHours = arg.EstimatedHours
+	t.Description = arg.Description
 	t.UpdatedAt = nowTSTZ()
 	m.tasks[uuidStr(arg.ID)] = t
 	return t, nil

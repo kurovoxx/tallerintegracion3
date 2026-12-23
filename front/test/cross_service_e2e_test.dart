@@ -6,6 +6,7 @@ import 'package:http/testing.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'package:taller_integracion_front/core/services/auth_service.dart';
+import 'package:taller_integracion_front/core/services/notes_sharing_service.dart';
 import 'package:taller_integracion_front/core/services/social_service.dart';
 import 'package:taller_integracion_front/core/services/session_manager.dart';
 import 'package:taller_integracion_front/features/academic/academic_api.dart';
@@ -156,15 +157,6 @@ void main() {
                 headers: {'content-type': 'application/json'},
               );
             }
-            if (request.method == 'POST' &&
-                request.url.path.contains('/notes/') &&
-                request.url.path.endsWith('/share')) {
-              return http.Response(
-                jsonEncode({'shared_note_id': 'sn-303'}),
-                201,
-                headers: {'content-type': 'application/json'},
-              );
-            }
             return http.Response('{}', 404);
           }),
           baseUrl: 'http://notes',
@@ -178,10 +170,29 @@ void main() {
         );
         expect(createdNoteId, noteId);
 
-        final sharedNoteId = await notes.shareNote(
+        final sharing = NotesSharingService(
+          client: MockClient((request) async {
+            if (request.method == 'POST' &&
+                request.url.path == '/notes/$noteId/share') {
+              final body =
+                  jsonDecode(request.body) as Map<String, dynamic>;
+              expect(body['group_id'], createdGroupId);
+              expect(body['access_mode'], 'restricted');
+              return http.Response(
+                jsonEncode({'shared_note_id': 'sn-303'}),
+                201,
+                headers: {'content-type': 'application/json'},
+              );
+            }
+            return http.Response('{}', 404);
+          }),
+          baseUrl: 'http://notes',
+        );
+        addTearDown(sharing.dispose);
+
+        final sharedNoteId = await sharing.shareNote(
           noteId: createdNoteId,
           groupId: createdGroupId,
-          accessMode: 'restricted',
         );
         expect(sharedNoteId, isNotEmpty);
 

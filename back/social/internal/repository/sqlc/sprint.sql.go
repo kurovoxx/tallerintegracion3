@@ -86,7 +86,7 @@ func (q *Queries) CreateSheet(ctx context.Context, arg CreateSheetParams) (Socia
 }
 
 const getSprintSheetTaskByID = `-- name: GetSprintSheetTaskByID :one
-SELECT id, sheet_id, assignee_user_id, title, priority, status, estimated_hours, created_at, updated_at FROM social.sprint_sheet_tasks
+SELECT id, sheet_id, assignee_user_id, title, priority, status, estimated_hours, created_at, updated_at, description FROM social.sprint_sheet_tasks
 WHERE id = $1 LIMIT 1
 `
 
@@ -103,16 +103,17 @@ func (q *Queries) GetSprintSheetTaskByID(ctx context.Context, id pgtype.UUID) (S
 		&i.EstimatedHours,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.Description,
 	)
 	return i, err
 }
 
 const createSprintSheetTask = `-- name: CreateSprintSheetTask :one
 INSERT INTO social.sprint_sheet_tasks (
-  sheet_id, assignee_user_id, title, priority, status, estimated_hours
+  sheet_id, assignee_user_id, title, priority, status, estimated_hours, description
 ) VALUES (
-  $1, $2, $3, $4, $5, $6
-) RETURNING id, sheet_id, assignee_user_id, title, priority, status, estimated_hours, created_at, updated_at
+  $1, $2, $3, $4, $5, $6, $7
+) RETURNING id, sheet_id, assignee_user_id, title, priority, status, estimated_hours, created_at, updated_at, description
 `
 
 type CreateSprintSheetTaskParams struct {
@@ -122,6 +123,7 @@ type CreateSprintSheetTaskParams struct {
 	Priority       string
 	Status         string
 	EstimatedHours pgtype.Numeric
+	Description    pgtype.Text
 }
 
 func (q *Queries) CreateSprintSheetTask(ctx context.Context, arg CreateSprintSheetTaskParams) (SocialSprintSheetTask, error) {
@@ -132,6 +134,7 @@ func (q *Queries) CreateSprintSheetTask(ctx context.Context, arg CreateSprintShe
 		arg.Priority,
 		arg.Status,
 		arg.EstimatedHours,
+		arg.Description,
 	)
 	var i SocialSprintSheetTask
 	err := row.Scan(
@@ -144,12 +147,13 @@ func (q *Queries) CreateSprintSheetTask(ctx context.Context, arg CreateSprintShe
 		&i.EstimatedHours,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.Description,
 	)
 	return i, err
 }
 
 const listSprintSheetTasksByGroup = `-- name: ListSprintSheetTasksByGroup :many
-SELECT t.id, t.sheet_id, t.assignee_user_id, t.title, t.priority, t.status, t.estimated_hours, t.created_at, t.updated_at, s.name AS sheet_name
+SELECT t.id, t.sheet_id, t.assignee_user_id, t.title, t.priority, t.status, t.estimated_hours, t.created_at, t.updated_at, t.description, s.name AS sheet_name
 FROM social.sprint_sheet_tasks t
 JOIN social.sprint_sheets s ON s.id = t.sheet_id
 WHERE s.group_id = $1
@@ -176,6 +180,7 @@ type ListSprintSheetTasksByGroupRow struct {
 	EstimatedHours pgtype.Numeric
 	CreatedAt      pgtype.Timestamptz
 	UpdatedAt      pgtype.Timestamptz
+	Description    pgtype.Text
 	SheetName      string
 }
 
@@ -198,6 +203,7 @@ func (q *Queries) ListSprintSheetTasksByGroup(ctx context.Context, arg ListSprin
 			&i.EstimatedHours,
 			&i.CreatedAt,
 			&i.UpdatedAt,
+			&i.Description,
 			&i.SheetName,
 		); err != nil {
 			return nil, err
@@ -217,9 +223,10 @@ UPDATE social.sprint_sheet_tasks SET
   priority = $4,
   status = $5,
   estimated_hours = $6,
+  description = $7,
   updated_at = now()
 WHERE id = $1
-RETURNING id, sheet_id, assignee_user_id, title, priority, status, estimated_hours, created_at, updated_at
+RETURNING id, sheet_id, assignee_user_id, title, priority, status, estimated_hours, created_at, updated_at, description
 `
 
 type UpdateSprintSheetTaskParams struct {
@@ -229,6 +236,7 @@ type UpdateSprintSheetTaskParams struct {
 	Priority       string
 	Status         string
 	EstimatedHours pgtype.Numeric
+	Description    pgtype.Text
 }
 
 func (q *Queries) UpdateSprintSheetTask(ctx context.Context, arg UpdateSprintSheetTaskParams) (SocialSprintSheetTask, error) {
@@ -239,6 +247,7 @@ func (q *Queries) UpdateSprintSheetTask(ctx context.Context, arg UpdateSprintShe
 		arg.Priority,
 		arg.Status,
 		arg.EstimatedHours,
+		arg.Description,
 	)
 	var i SocialSprintSheetTask
 	err := row.Scan(
@@ -251,6 +260,7 @@ func (q *Queries) UpdateSprintSheetTask(ctx context.Context, arg UpdateSprintShe
 		&i.EstimatedHours,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.Description,
 	)
 	return i, err
 }
@@ -258,7 +268,7 @@ func (q *Queries) UpdateSprintSheetTask(ctx context.Context, arg UpdateSprintShe
 const deleteSprintSheetTask = `-- name: DeleteSprintSheetTask :one
 DELETE FROM social.sprint_sheet_tasks
 WHERE id = $1
-RETURNING id, sheet_id, assignee_user_id, title, priority, status, estimated_hours, created_at, updated_at
+RETURNING id, sheet_id, assignee_user_id, title, priority, status, estimated_hours, created_at, updated_at, description
 `
 
 func (q *Queries) DeleteSprintSheetTask(ctx context.Context, id pgtype.UUID) (SocialSprintSheetTask, error) {
@@ -274,6 +284,7 @@ func (q *Queries) DeleteSprintSheetTask(ctx context.Context, id pgtype.UUID) (So
 		&i.EstimatedHours,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.Description,
 	)
 	return i, err
 }

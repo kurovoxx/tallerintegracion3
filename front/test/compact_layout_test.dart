@@ -458,11 +458,13 @@ void main() {
         KanbanScreen(groupId: _gid, service: _service(cards: 6)),
         size: area,
       );
-      await tester.drag(find.text('Tarea 1'), const Offset(0, -140));
+      await tester.drag(find.text('Tarea 1'), const Offset(0, -200));
       await tester.pumpAndSettle();
       expect(find.text('POR HACER (6)').hitTestable(), findsOneWidget);
       expect(find.text('Tarea 1').hitTestable(), findsOneWidget);
       expect(find.text('Tarea 2').hitTestable(), findsOneWidget);
+      final arrows = find.byTooltip('Mover a columna siguiente').hitTestable();
+      expect(arrows, findsNWidgets(2));
     });
 
     testWidgets('los botones de la ficha se pueden tocar con el dedo', (
@@ -477,6 +479,11 @@ void main() {
         final size = tester.getSize(find.byTooltip(tooltip).first);
         expect(size.shortestSide, greaterThanOrEqualTo(40), reason: tooltip);
       }
+      final description = find.byTooltip('Ver descripción');
+      expect(tester.getSize(description).height, greaterThanOrEqualTo(40));
+      await tester.tap(description);
+      await tester.pumpAndSettle();
+      expect(find.text('Sin descripción'), findsOneWidget);
       expect(tester.takeException(), isNull);
     });
   });
@@ -677,7 +684,10 @@ void main() {
     await _pump(tester, KanbanScreen(groupId: _gid, service: _service()));
     await tester.tap(find.byIcon(Icons.add_rounded).first);
     await tester.pumpAndSettle();
-    await tester.enterText(find.byType(TextField), 'Informe');
+    await tester.enterText(
+      find.byKey(const ValueKey('kanban-create-title')),
+      'Informe',
+    );
     await tester.binding.handlePopRoute();
     await tester.pumpAndSettle();
     expect(find.text('NUEVA TAREA'), findsNothing);

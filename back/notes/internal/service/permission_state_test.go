@@ -53,9 +53,10 @@ func TestSharePersistsDesiredStatePermissions(t *testing.T) {
 	}
 }
 
-// Share link: el acceso Link es mediado por Sigma; no se otorga ni persiste
-// un permiso anyone/reader en Drive. El barrido legacy por ID vacío confirma
-// que no queda ACL pública residual en el archivo.
+// Share legacy link: el acceso Link histórico es mediado por Sigma; nunca
+// otorga ni persiste un permiso anyone/reader en Drive. La convergencia del
+// barrido legacy por ID vacío confirma que no queda ACL pública residual en el
+// archivo y memoriza la verificación para no repetirla.
 func TestShareLinkDoesNotPersistAnyoneOrGrantPublicAcl(t *testing.T) {
 	svc, d, _, social := newRestrictedService()
 	ctx := context.Background()
@@ -65,11 +66,15 @@ func TestShareLinkDoesNotPersistAnyoneOrGrantPublicAcl(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	sh, err := svc.Share(ctx, owner, n.ID, group, "link")
+	sh, err := svc.shared.Create(ctx, n.ID, group, false, "link", 0)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if sh.PermissionSyncStatus != model.PermissionSyncInSync {
+	if err := svc.reconcileNotePermissions(ctx, n.ID); err != nil {
+		t.Fatal(err)
+	}
+	sh, _ = svc.shared.GetByID(ctx, sh.ID)
+	if sh == nil || sh.PermissionSyncStatus != model.PermissionSyncInSync {
 		t.Fatalf("link share must be in_sync: %+v", sh)
 	}
 	rows, _ := svc.shared.ListManagedPermissions(ctx, n.ID)

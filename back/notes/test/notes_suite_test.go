@@ -233,15 +233,15 @@ func TestSuiteShareSameNoteTwiceToGroupIsConflict(t *testing.T) {
 		})
 	}
 
-	first := share(group, "link", http.StatusCreated)
-	for _, mode := range []string{"link", "restricted"} {
-		dup := share(group, mode, http.StatusConflict)
-		e := dup["error"].(map[string]any)
-		if e["code"] != "already_shared" || e["message"] != "Este apunte ya está compartido en este grupo" {
-			t.Fatalf("share duplicado (%s): %v", mode, dup)
-		}
+	first := share(group, "restricted", http.StatusCreated)
+	dup := share(group, "restricted", http.StatusConflict)
+	if e := dup["error"].(map[string]any); e["code"] != "already_shared" || e["message"] != "Este apunte ya está compartido en este grupo" {
+		t.Fatalf("share duplicado (restricted): %v", dup)
 	}
-	share(other, "link", http.StatusCreated)
+	if rejected := share(group, "link", http.StatusBadRequest); errCode(rejected) != "invalid_access_mode" {
+		t.Fatalf("link debe rechazarse como invalid_access_mode: %v", rejected)
+	}
+	share(other, "restricted", http.StatusCreated)
 
 	listed := api.must(http.StatusOK, owner, http.MethodGet, "/groups/"+group+"/notes", nil)
 	if notes, _ := listed["notes"].([]any); len(notes) != 1 {
@@ -263,12 +263,14 @@ func TestSuiteSearchByID(t *testing.T) {
 
 	public := api.createNote(alice, "Física I", "public", "# Cinemática")
 	private := api.createNote(alice, "Privada", "private", "secreto")
-	linked := api.createNote(alice, "Con enlace", "private", "por link")
-	api.must(http.StatusCreated, alice, http.MethodPost, "/notes/"+linked+"/share", map[string]any{
-		"group_id": group, "access_mode": "link",
+	sharedNote := api.createNote(alice, "Compartido", "private", "por grupo")
+	api.must(http.StatusCreated, alice, http.MethodPost, "/notes/"+sharedNote+"/share", map[string]any{
+		"group_id": group, "access_mode": "restricted",
 	})
 
-	// Éxito: público ajeno, privado propio y privado con share link.
+	// Sin membresía en el grupo, el apunte compartido no es legible (404).
+	api.must(http.StatusNotFound, bob, http.MethodGet, "/notes/"+sharedNote, nil)
+	// Éxito: público ajeno y privado propio.
 	got := api.must(http.StatusOK, bob, http.MethodGet, "/notes/"+public, nil)
 	if got["title"] != "Física I" || got["content"] != "# Cinemática" || got["is_own"] != false {
 		t.Fatalf("público: %v", got)
@@ -276,7 +278,9 @@ func TestSuiteSearchByID(t *testing.T) {
 	if api.must(http.StatusOK, alice, http.MethodGet, "/notes/"+private, nil)["is_own"] != true {
 		t.Fatal("el autor debe encontrar su privado")
 	}
-	api.must(http.StatusOK, bob, http.MethodGet, "/notes/"+linked, nil)
+	// Con membresía en el grupo, el share restricted sí permite leer.
+	api.social.AddMember(bob, group)
+	api.must(http.StatusOK, bob, http.MethodGet, "/notes/"+sharedNote, nil)
 
 	// Privado sin permiso e inexistente: el mismo 404 (no revela existencia).
 	_, noPerm := api.call(bob, http.MethodGet, "/notes/"+private, nil)

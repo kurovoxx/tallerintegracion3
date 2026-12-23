@@ -2896,12 +2896,7 @@ class AllNotesScreenState extends State<AllNotesScreen> {
       _notifySnack('Sincroniza el apunte antes de compartirlo.', ok: false);
       return;
     }
-    await showNoteShareFlow(
-      context: context,
-      noteId: remoteId,
-      noteTitle: note.title,
-      isPublic: note.visibility == 'public',
-    );
+    await showNoteShareFlow(context: context, noteId: remoteId);
   }
 
   List<Map<String, dynamic>> _mockResourcesFor(String id) {

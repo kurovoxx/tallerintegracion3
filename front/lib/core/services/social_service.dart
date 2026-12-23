@@ -56,9 +56,14 @@ class SocialService {
       if (res.body.isNotEmpty) {
         final body = jsonDecode(utf8.decode(res.bodyBytes));
         if (body is Map) {
+          // El backend de Social responde {"error": "texto", "code": "..."}
+          // (p. ej. title_too_long en Kanban). Propagar el code raíz permite
+          // que la UI traduzca el error sin depender del texto del backend.
+          final rootCode = body['code']?.toString().trim();
+          if (rootCode != null && rootCode.isNotEmpty) code = rootCode;
           final err = body['error'];
           if (err is Map) {
-            code = err['code']?.toString();
+            code = err['code']?.toString() ?? code;
             message = err['message']?.toString() ?? err.toString();
           } else if (err is String) {
             message = err;
@@ -540,18 +545,20 @@ class SocialService {
         .toList();
   }
 
-  // POST /groups/:id/todo {title, board_id?, status?, assigned_to?, due_date?}
+  // POST /groups/:id/todo {title, board_id?, status?, assigned_to?, due_date?, description?}
   Future<TodoTask> createTodo({
     required String groupId,
     required String title,
     String? status,
     String? assignedTo,
+    String? description,
   }) async {
     final payload = <String, dynamic>{
       'title': title.trim(),
       if (status != null && status.isNotEmpty) 'status': status,
       if (assignedTo != null && assignedTo.trim().isNotEmpty)
         'assigned_to': assignedTo.trim(),
+      if (description != null) 'description': description.trim(),
     };
     final res = await AuthedHttp.run(
       () => _client
@@ -578,11 +585,13 @@ class SocialService {
     String? title,
     String? status,
     String? assignedTo,
+    String? description,
   }) async {
     final payload = <String, dynamic>{
       if (title != null) 'title': title.trim(),
       if (status != null && status.isNotEmpty) 'status': status,
       if (assignedTo != null) 'assigned_to': assignedTo.trim(),
+      if (description != null) 'description': description.trim(),
     };
     final res = await AuthedHttp.run(
       () => _client
@@ -709,7 +718,7 @@ class SocialService {
   }
 
   // POST /groups/:id/sprint-sheet
-  // {title required, assigned_to required, sheet_id?, priority?, status?, estimated_hours?}
+  // {title required, assigned_to required, sheet_id?, priority?, status?, estimated_hours?, description?}
   // OJO: assigned_to es requerido por el backend (sprint_handler.go:27).
   Future<SprintTask> createSprintTask({
     required String groupId,
@@ -719,6 +728,7 @@ class SocialService {
     String? priority,
     String? status,
     double? estimatedHours,
+    String? description,
   }) async {
     final payload = <String, dynamic>{
       'title': title.trim(),
@@ -727,6 +737,7 @@ class SocialService {
       if (priority != null && priority.isNotEmpty) 'priority': priority,
       if (status != null && status.isNotEmpty) 'status': status,
       if (estimatedHours != null) 'estimated_hours': estimatedHours,
+      if (description != null) 'description': description.trim(),
     };
     final res = await AuthedHttp.run(
       () => _client
@@ -755,6 +766,7 @@ class SocialService {
     String? priority,
     String? status,
     double? estimatedHours,
+    String? description,
   }) async {
     final payload = <String, dynamic>{
       if (title != null) 'title': title.trim(),
@@ -762,6 +774,7 @@ class SocialService {
       if (priority != null && priority.isNotEmpty) 'priority': priority,
       if (status != null && status.isNotEmpty) 'status': status,
       if (estimatedHours != null) 'estimated_hours': estimatedHours,
+      if (description != null) 'description': description.trim(),
     };
     final res = await AuthedHttp.run(
       () => _client

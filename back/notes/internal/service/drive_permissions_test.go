@@ -92,19 +92,29 @@ func TestLinkShareDoesNotGrantAnyoneAndKeepsPublicAcl(t *testing.T) {
 				t.Fatalf("initial link grants = %v; want %d", d.LinkGrantCalls, wantGrants)
 			}
 			sweepsBefore := len(d.RevokeIDCalls)
-			sa, err := svc.Share(ctx, owner, n.ID, a, "link")
+			// Shares legacy link creados directo en el store (el contrato de
+			// Share solo acepta restricted); la convergencia los sincroniza.
+			sa, err := svc.shared.Create(ctx, n.ID, a, false, "link", 0)
 			if err != nil {
 				t.Fatal(err)
 			}
-			sb, err := svc.Share(ctx, owner, n.ID, b, "link")
+			if err := svc.reconcileNotePermissions(ctx, n.ID); err != nil {
+				t.Fatal(err)
+			}
+			sb, err := svc.shared.Create(ctx, n.ID, b, false, "link", 0)
 			if err != nil {
 				t.Fatal(err)
+			}
+			if err := svc.reconcileNotePermissions(ctx, n.ID); err != nil {
+				t.Fatal(err)
+			}
+			sa, _ = svc.shared.GetByID(ctx, sa.ID)
+			sb, _ = svc.shared.GetByID(ctx, sb.ID)
+			if sa == nil || sb == nil || sa.PermissionSyncStatus != model.PermissionSyncInSync || sb.PermissionSyncStatus != model.PermissionSyncInSync {
+				t.Fatalf("link shares must sync without public ACL: a=%+v b=%+v", sa, sb)
 			}
 			if len(d.LinkGrantCalls) != wantGrants {
 				t.Fatalf("link share must never grant anyone/reader: %v", d.LinkGrantCalls)
-			}
-			if sa.PermissionSyncStatus != model.PermissionSyncInSync || sb.PermissionSyncStatus != model.PermissionSyncInSync {
-				t.Fatalf("link shares must sync without public ACL: a=%+v b=%+v", sa, sb)
 			}
 			if visibility == "public" {
 				if len(d.RevokeIDCalls) != sweepsBefore {
@@ -114,8 +124,8 @@ func TestLinkShareDoesNotGrantAnyoneAndKeepsPublicAcl(t *testing.T) {
 					t.Fatal("public visibility must keep anyone/reader")
 				}
 			} else {
-				// La primera operación Link barre el ACL público legacy por ID
-				// vacío y lo memoriza; el segundo share no vuelve a barrer.
+				// La primera convergencia Link barre el ACL público legacy por ID
+				// vacío y lo memoriza; la segunda no vuelve a barrer.
 				if got := len(d.RevokeIDCalls) - sweepsBefore; got != 1 {
 					t.Fatalf("private link must sweep legacy anyone once, got %d (%v)", got, d.RevokeIDCalls)
 				}
@@ -161,11 +171,13 @@ func TestUnshareAllRevokesOnlyOwnerGroupAcrossPages(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		mode := "restricted"
 		if i%2 == 0 {
-			mode = "link"
-		}
-		if _, err := svc.Share(ctx, owner, n.ID, group, mode); err != nil {
+			// Shares legacy link persistidos directo en el store: UnshareAll
+			// debe limpiarlos y barrer su ACL público residual por ID vacío.
+			if _, err := svc.shared.Create(ctx, n.ID, group, false, "link", 0); err != nil {
+				t.Fatal(err)
+			}
+		} else if _, err := svc.Share(ctx, owner, n.ID, group, "restricted"); err != nil {
 			t.Fatal(err)
 		}
 		notes = append(notes, n)
@@ -226,7 +238,7 @@ func TestShareDatabaseFailureLeavesDriveUntouched(t *testing.T) {
 		t.Fatal(err)
 	}
 	svc.shared = failingPermissionSharedStore{SharedStore: svc.shared, createErr: errors.New("database unavailable")}
-	sh, err := svc.Share(ctx, owner, n.ID, group, "link")
+	sh, err := svc.Share(ctx, owner, n.ID, group, "restricted")
 	if !errors.Is(err, ErrInternalDatabase) || sh != nil {
 		t.Fatalf("share: %v %v", sh, err)
 	}
@@ -333,7 +345,7 @@ func TestVisibilityUpdatesDriveLink(t *testing.T) {
 	}
 }
 
-func TestPublicCreateFailsWhenGrantFailsAndLinkShareNeverGrants(t *testing.T) {
+func TestPublicCreateFailsWhenGrantFailsAndLinkShareRejected(t *testing.T) {
 	svc, d, _, social := newRestrictedService()
 	ctx := context.Background()
 	owner, group := uuid.NewString(), uuid.NewString()
@@ -350,28 +362,37 @@ func TestPublicCreateFailsWhenGrantFailsAndLinkShareNeverGrants(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	// El share Link es mediado por Sigma: nunca llama a GrantLinkPermission,
-	// no depende de LinkGrantErr y no persiste fila anyone administrada.
-	sh, err := svc.Share(ctx, owner, n.ID, group, "link")
+	// Share link se rechaza por contrato: nunca llama a GrantLinkPermission,
+	// no persiste share ni fila anyone administrada.
+	if _, err := svc.Share(ctx, owner, n.ID, group, "link"); err == nil {
+		t.Fatal("link share must be rejected")
+	} else if code := serviceCode(t, err); code != "invalid_access_mode" {
+		t.Fatalf("link share code = %q, want invalid_access_mode", code)
+	}
+	if shares, _ := svc.shared.ListByNote(ctx, n.ID); len(shares) != 0 {
+		t.Fatalf("rejected link share must not persist: %+v", shares)
+	}
+	// El share restricted persiste in_sync sin tocar anyone ni GrantLinkPermission.
+	sh, err := svc.Share(ctx, owner, n.ID, group, "restricted")
 	if err != nil || sh == nil {
-		t.Fatalf("link share must persist without granting Drive anyone: %v %v", sh, err)
+		t.Fatalf("restricted share must persist: %v %v", sh, err)
 	}
 	if sh.PermissionSyncStatus != model.PermissionSyncInSync {
-		t.Fatalf("link share must be in_sync: %+v", sh)
+		t.Fatalf("restricted share must be in_sync: %+v", sh)
 	}
 	if len(d.LinkGrantCalls) != linkGrantsAfterPublicFailure {
-		t.Fatalf("link share must never call GrantLinkPermission: before=%d after=%v", linkGrantsAfterPublicFailure, d.LinkGrantCalls)
+		t.Fatalf("restricted share must never call GrantLinkPermission: before=%d after=%v", linkGrantsAfterPublicFailure, d.LinkGrantCalls)
 	}
 	rows, _ := svc.shared.ListManagedPermissions(ctx, n.ID)
 	if len(rows) != 0 {
-		t.Fatalf("link share must not persist managed permissions: %+v", rows)
+		t.Fatalf("restricted share without member emails must not persist managed permissions: %+v", rows)
 	}
 	if d.HasAnyonePermission(*n.ExternalFileID) {
-		t.Fatal("link share must not leave anyone/reader on the Drive file")
+		t.Fatal("restricted share must not leave anyone/reader on the Drive file")
 	}
 	shares, _ := svc.shared.ListByNote(ctx, n.ID)
-	if len(shares) != 1 || shares[0].PermissionSyncStatus != model.PermissionSyncInSync {
-		t.Fatalf("share link must persist in_sync: %+v", shares)
+	if len(shares) != 1 || shares[0].AccessMode != "restricted" || shares[0].PermissionSyncStatus != model.PermissionSyncInSync {
+		t.Fatalf("restricted share must persist in_sync: %+v", shares)
 	}
 }
 

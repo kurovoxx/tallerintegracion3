@@ -128,9 +128,9 @@ func TestDeletedLastMemberGroupRemovesOnlyThatGroupShares(t *testing.T) {
 
 	owned, _ := svc.Create(ctx, owner, "owner note", nil, "private", stringPtr("keep"), "")
 	foreign, _ := svc.Create(ctx, other, "foreign note", nil, "private", stringPtr("keep"), "")
-	_, _ = svc.Share(ctx, owner, owned.ID, removedGroup, "link")
-	_, _ = svc.Share(ctx, owner, owned.ID, survivingGroup, "link")
-	_, _ = svc.Share(ctx, other, foreign.ID, removedGroup, "link")
+	_, _ = svc.Share(ctx, owner, owned.ID, removedGroup, "restricted")
+	_, _ = svc.Share(ctx, owner, owned.ID, survivingGroup, "restricted")
+	_, _ = svc.Share(ctx, other, foreign.ID, removedGroup, "restricted")
 
 	svc.SetAccountDeletionRepository(&accountDeletionStoreFake{})
 	status := svc.UnshareAccountGroup(ctx, owner, removedGroup, true)
