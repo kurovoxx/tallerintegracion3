@@ -92,7 +92,8 @@ class _CoursesScreenState extends State<CoursesScreen> {
   bool _isLoading = true;
   bool _hasError = false;
 
-  String _searchQuery = '';
+  final TextEditingController _searchCtrl = TextEditingController();
+  String get _searchQuery => _searchCtrl.text;
   String _statusFilter =
       'Cursando'; // Todos | Cursando | Pendiente | Finalizado
 
@@ -124,6 +125,7 @@ class _CoursesScreenState extends State<CoursesScreen> {
   @override
   void dispose() {
     CoursesService.instance.removeListener(_handleCoursesChanged);
+    _searchCtrl.dispose();
     if (widget.api == null) _academicApi.dispose();
     super.dispose();
   }
@@ -911,7 +913,8 @@ class _CoursesScreenState extends State<CoursesScreen> {
         _searchQuery.isNotEmpty || _statusFilter != 'Todos los estados';
 
     final search = TextField(
-      onChanged: (v) => setState(() => _searchQuery = v),
+      controller: _searchCtrl,
+      onChanged: (_) => setState(() {}),
       style: TextStyle(
         fontWeight: FontWeight.w700,
         fontSize: 13,
@@ -969,7 +972,7 @@ class _CoursesScreenState extends State<CoursesScreen> {
             icon: Icons.filter_alt_off_rounded,
             variant: NeobrutalistButtonVariant.secondary,
             onPressed: () => setState(() {
-              _searchQuery = '';
+              _searchCtrl.clear();
               _statusFilter = 'Cursando';
             }),
           )
@@ -1135,7 +1138,7 @@ class _CoursesScreenState extends State<CoursesScreen> {
               icon: Icons.filter_alt_off_rounded,
               variant: NeobrutalistButtonVariant.secondary,
               onPressed: () => setState(() {
-                _searchQuery = '';
+                _searchCtrl.clear();
                 _statusFilter = 'Cursando';
               }),
             ),
@@ -1456,42 +1459,38 @@ class _CourseDetailScreenState extends State<CourseDetailScreen> {
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.stretch,
                       children: [
-                        Row(
+                        NeobrutalistTitleRow(
+                          gap: AppDimens.spaceMd,
                           crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Expanded(
-                              child: Column(
-                                crossAxisAlignment: CrossAxisAlignment.start,
-                                children: [
-                                  Text(
-                                    '${course['code']} · ${course['credits']} CRÉDITOS',
-                                    style: TextStyle(
-                                      fontWeight: FontWeight.w900,
-                                      fontSize: 11,
-                                      color: AppColors.mutedStrong,
-                                      letterSpacing: 0.6,
-                                    ),
-                                  ),
-                                  const SizedBox(height: AppDimens.spaceXs),
-                                  Text(
-                                    name.toUpperCase(),
-                                    style: TextStyle(
-                                      fontWeight: FontWeight.w900,
-                                      fontSize: isCompact ? 19 : 24,
-                                      color: AppColors.text,
-                                      letterSpacing: -0.4,
-                                      height: 1.1,
-                                    ),
-                                  ),
-                                ],
+                          trailing: _CourseStatusBadge(
+                            status: course['status'] as String,
+                            isAlert: course['requisite_alert'] == true,
+                          ),
+                          title: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text(
+                                '${course['code']} · ${course['credits']} CRÉDITOS',
+                                style: TextStyle(
+                                  fontWeight: FontWeight.w900,
+                                  fontSize: 11,
+                                  color: AppColors.mutedStrong,
+                                  letterSpacing: 0.6,
+                                ),
                               ),
-                            ),
-                            const SizedBox(width: AppDimens.spaceMd),
-                            _CourseStatusBadge(
-                              status: course['status'] as String,
-                              isAlert: course['requisite_alert'] == true,
-                            ),
-                          ],
+                              const SizedBox(height: AppDimens.spaceXs),
+                              Text(
+                                name.toUpperCase(),
+                                style: TextStyle(
+                                  fontWeight: FontWeight.w900,
+                                  fontSize: isCompact ? 19 : 24,
+                                  color: AppColors.text,
+                                  letterSpacing: -0.4,
+                                  height: 1.1,
+                                ),
+                              ),
+                            ],
+                          ),
                         ),
                         const SizedBox(height: AppDimens.spaceLg),
                         Wrap(
@@ -1535,9 +1534,8 @@ class _CourseDetailScreenState extends State<CourseDetailScreen> {
                           const SizedBox(height: AppDimens.spaceLg),
                           Align(
                             alignment: Alignment.centerLeft,
-                            child: Wrap(
+                            child: NeobrutalistButtonGroup(
                               spacing: AppDimens.spaceMd,
-                              runSpacing: AppDimens.spaceSm,
                               children: [
                                 if (widget.onEdit != null)
                                   NeobrutalistButton(
@@ -1722,17 +1720,19 @@ class _CourseProgressBar extends StatelessWidget {
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         Row(
-          mainAxisAlignment: MainAxisAlignment.spaceBetween,
           children: [
-            Text(
-              label,
-              style: TextStyle(
-                fontWeight: FontWeight.w900,
-                fontSize: 11,
-                letterSpacing: 0.6,
-                color: AppColors.mutedStrong,
+            Expanded(
+              child: Text(
+                label,
+                style: TextStyle(
+                  fontWeight: FontWeight.w900,
+                  fontSize: 11,
+                  letterSpacing: 0.6,
+                  color: AppColors.mutedStrong,
+                ),
               ),
             ),
+            const SizedBox(width: AppDimens.spaceSm),
             Text(
               '$percent%',
               style: TextStyle(
@@ -1917,40 +1917,35 @@ class _CourseCard extends StatelessWidget {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Row(
+          NeobrutalistTitleRow(
             crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      (course['name'] as String).toUpperCase(),
-                      maxLines: 2,
-                      overflow: TextOverflow.ellipsis,
-                      style: TextStyle(
-                        fontWeight: FontWeight.w900,
-                        fontSize: 14.5,
-                        color: AppColors.text,
-                        height: 1.15,
-                        letterSpacing: -0.2,
-                      ),
-                    ),
-                    const SizedBox(height: AppDimens.spaceXs),
-                    Text(
-                      '${course['code']} · ${course['credits']} créditos',
-                      style: TextStyle(
-                        fontWeight: FontWeight.w800,
-                        fontSize: 11,
-                        color: AppColors.mutedStrong,
-                      ),
-                    ),
-                  ],
+            trailing: _CourseStatusBadge(status: status, isAlert: isAlert),
+            title: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  (course['name'] as String).toUpperCase(),
+                  maxLines: 2,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    fontWeight: FontWeight.w900,
+                    fontSize: 14.5,
+                    color: AppColors.text,
+                    height: 1.15,
+                    letterSpacing: -0.2,
+                  ),
                 ),
-              ),
-              const SizedBox(width: AppDimens.spaceSm),
-              _CourseStatusBadge(status: status, isAlert: isAlert),
-            ],
+                const SizedBox(height: AppDimens.spaceXs),
+                Text(
+                  '${course['code']} · ${course['credits']} créditos',
+                  style: TextStyle(
+                    fontWeight: FontWeight.w800,
+                    fontSize: 11,
+                    color: AppColors.mutedStrong,
+                  ),
+                ),
+              ],
+            ),
           ),
           const SizedBox(height: AppDimens.spaceMd),
           _CourseMeta(icon: Icons.person_rounded, text: professor),
@@ -2321,6 +2316,7 @@ class _CourseDialogState extends State<_CourseDialog> {
     return showDialog<bool>(
       context: context,
       builder: (ctx) => AlertDialog(
+        insetPadding: const EdgeInsets.all(AppDimens.spaceXl),
         backgroundColor: AppColors.surface,
         shape: RoundedRectangleBorder(
           borderRadius: BorderRadius.circular(AppDimens.radius),
@@ -2353,7 +2349,7 @@ class _CourseDialogState extends State<_CourseDialog> {
             color: AppColors.text,
           ),
         ),
-        actions: [
+        actions: neobrutalistDialogActions(ctx, [
           NeobrutalistButton(
             label: 'Cancelar',
             variant: NeobrutalistButtonVariant.secondary,
@@ -2364,7 +2360,7 @@ class _CourseDialogState extends State<_CourseDialog> {
             variant: NeobrutalistButtonVariant.danger,
             onPressed: () => Navigator.of(ctx).pop(true),
           ),
-        ],
+        ]),
       ),
     );
   }
@@ -2745,12 +2741,7 @@ class _CourseDialogState extends State<_CourseDialog> {
   Widget build(BuildContext context) {
     return Material(
       type: MaterialType.transparency,
-      child: AlertDialog(
-        backgroundColor: AppColors.surface,
-        shape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.circular(AppDimens.radius),
-          side: BorderSide(color: AppColors.outline, width: 3),
-        ),
+      child: NeobrutalistFormDialog(
         title: Text(
           _isEditing
               ? 'EDITAR CURSO'
@@ -3004,34 +2995,19 @@ class _CourseDialogState extends State<_CourseDialog> {
           ),
         ),
         actions: [
-          TextButton(
+          NeobrutalistButton(
+            label: 'Cancelar',
+            variant: NeobrutalistButtonVariant.secondary,
             onPressed: () => Navigator.of(context).pop(),
-            child: Text(
-              'CANCELAR',
-              style: TextStyle(
-                fontWeight: FontWeight.w800,
-                color: AppColors.muted,
-              ),
-            ),
           ),
-          ElevatedButton(
+          NeobrutalistButton(
+            label: _isEditing
+                ? 'Guardar cambios'
+                : (_pickFromCurriculum ? 'Agregar curso' : 'Crear ramo'),
+            variant: NeobrutalistButtonVariant.accent,
             onPressed: _pickFromCurriculum && widget.curriculumSubjects!.isEmpty
                 ? null
                 : _submit,
-            style: ElevatedButton.styleFrom(
-              backgroundColor: AppColors.accentYellow,
-              foregroundColor: AppColors.text,
-              side: BorderSide(color: AppColors.outline, width: 2),
-              shape: RoundedRectangleBorder(
-                borderRadius: BorderRadius.circular(AppDimens.radius),
-              ),
-            ),
-            child: Text(
-              _isEditing
-                  ? 'GUARDAR CAMBIOS'
-                  : (_pickFromCurriculum ? 'AGREGAR CURSO' : 'CREAR RAMO'),
-              style: const TextStyle(fontWeight: FontWeight.w900),
-            ),
           ),
         ],
       ),
@@ -3275,12 +3251,7 @@ class _SchedulePickerDialogState extends State<_SchedulePickerDialog> {
   Widget build(BuildContext context) {
     return Material(
       type: MaterialType.transparency,
-      child: AlertDialog(
-        backgroundColor: AppColors.surface,
-        shape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.circular(AppDimens.radius),
-          side: BorderSide(color: AppColors.outline, width: 3),
-        ),
+      child: NeobrutalistFormDialog(
         title: Text(
           'SELECCIONAR HORARIO/SALA',
           style: TextStyle(
@@ -3503,15 +3474,10 @@ class _SchedulePickerDialogState extends State<_SchedulePickerDialog> {
           ),
         ),
         actions: [
-          TextButton(
+          NeobrutalistButton(
+            label: 'Cancelar',
+            variant: NeobrutalistButtonVariant.secondary,
             onPressed: () => Navigator.of(context).pop(),
-            child: Text(
-              'CANCELAR',
-              style: TextStyle(
-                fontWeight: FontWeight.w800,
-                color: AppColors.muted,
-              ),
-            ),
           ),
           NeobrutalistButton(
             label: 'LISTO',

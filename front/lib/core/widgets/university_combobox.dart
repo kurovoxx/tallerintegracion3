@@ -206,6 +206,13 @@ class _UniversityComboboxState extends State<UniversityCombobox> {
             textEditingController: _searchController,
             focusNode: _searchFocus,
             displayStringForOption: (o) => o.label,
+            // El teclado en pantalla deja el campo pegado a él: la lista se
+            // abre hacia donde haya lugar, para no taparlo.
+            optionsViewOpenDirection: switch (Theme.of(context).platform) {
+              TargetPlatform.android ||
+              TargetPlatform.iOS => OptionsViewOpenDirection.mostSpace,
+              _ => OptionsViewOpenDirection.down,
+            },
             optionsBuilder: _buildOptions,
             onSelected: _onSelected,
             fieldViewBuilder: (context, controller, focusNode, onSubmit) {
@@ -280,96 +287,91 @@ class _OptionsPanel extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final highlighted = AutocompleteHighlightedOption.of(context);
-    return Align(
-      alignment: Alignment.topLeft,
-      child: Padding(
-        padding: const EdgeInsets.only(top: 4),
-        child: Material(
-          color: AppColors.surface,
-          child: Container(
-            width: width,
-            constraints: const BoxConstraints(maxHeight: 280),
-            decoration: BoxDecoration(
-              color: AppColors.surface,
-              border: Border.all(
-                color: AppColors.outline,
-                width: AppDimens.borderWidth,
-              ),
-              boxShadow: [AppShadows.hard4],
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 4),
+      child: Material(
+        color: AppColors.surface,
+        child: Container(
+          width: width,
+          constraints: const BoxConstraints(maxHeight: 280),
+          decoration: BoxDecoration(
+            color: AppColors.surface,
+            border: Border.all(
+              color: AppColors.outline,
+              width: AppDimens.borderWidth,
             ),
-            child: ListView.builder(
-              padding: EdgeInsets.zero,
-              shrinkWrap: true,
-              itemCount: options.length,
-              itemBuilder: (context, index) {
-                final option = options[index];
-                final u = option.university;
-                return InkWell(
-                  key: ValueKey('university-option-${u?.acronym ?? 'other'}'),
-                  onTap: () => onSelected(option),
-                  child: Container(
-                    color: index == highlighted
-                        ? AppColors.accentYellow
-                        : Colors.transparent,
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 14,
-                      vertical: 10,
-                    ),
-                    child: Row(
-                      children: [
-                        Icon(
-                          u == null
-                              ? Icons.edit_note_rounded
-                              : Icons.school_rounded,
-                          size: 18,
-                          color: index == highlighted
-                              ? AppColors.onAccent
-                              : AppColors.text,
-                        ),
-                        const SizedBox(width: 10),
-                        Expanded(
-                          child: Text(
-                            u == null
-                                ? 'Otra (escribir mi institución)'
-                                : u.name,
-                            style: TextStyle(
-                              fontWeight: FontWeight.w700,
-                              fontSize: 13,
-                              color: index == highlighted
-                                  ? AppColors.onAccent
-                                  : AppColors.text,
-                            ),
-                          ),
-                        ),
-                        if (u != null)
-                          Container(
-                            padding: const EdgeInsets.symmetric(
-                              horizontal: 6,
-                              vertical: 2,
-                            ),
-                            decoration: BoxDecoration(
-                              color: AppColors.bg,
-                              border: Border.all(
-                                color: AppColors.outline,
-                                width: 1.5,
-                              ),
-                            ),
-                            child: Text(
-                              u.acronym,
-                              style: TextStyle(
-                                fontSize: 10,
-                                fontWeight: FontWeight.w900,
-                                color: AppColors.text,
-                                letterSpacing: 0.4,
-                              ),
-                            ),
-                          ),
-                      ],
-                    ),
+            boxShadow: [AppShadows.hard4],
+          ),
+          child: ListView.builder(
+            padding: EdgeInsets.zero,
+            shrinkWrap: true,
+            itemCount: options.length,
+            itemBuilder: (context, index) {
+              final option = options[index];
+              final u = option.university;
+              return InkWell(
+                key: ValueKey('university-option-${u?.acronym ?? 'other'}'),
+                onTap: () => onSelected(option),
+                child: Container(
+                  color: index == highlighted
+                      ? AppColors.accentYellow
+                      : Colors.transparent,
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 14,
+                    vertical: 10,
                   ),
-                );
-              },
-            ),
+                  child: Row(
+                    children: [
+                      Icon(
+                        u == null
+                            ? Icons.edit_note_rounded
+                            : Icons.school_rounded,
+                        size: 18,
+                        color: index == highlighted
+                            ? AppColors.onAccent
+                            : AppColors.text,
+                      ),
+                      const SizedBox(width: 10),
+                      Expanded(
+                        child: Text(
+                          u == null ? 'Otra (escribir mi institución)' : u.name,
+                          style: TextStyle(
+                            fontWeight: FontWeight.w700,
+                            fontSize: 13,
+                            color: index == highlighted
+                                ? AppColors.onAccent
+                                : AppColors.text,
+                          ),
+                        ),
+                      ),
+                      if (u != null)
+                        Container(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 6,
+                            vertical: 2,
+                          ),
+                          decoration: BoxDecoration(
+                            color: AppColors.bg,
+                            border: Border.all(
+                              color: AppColors.outline,
+                              width: 1.5,
+                            ),
+                          ),
+                          child: Text(
+                            u.acronym,
+                            style: TextStyle(
+                              fontSize: 10,
+                              fontWeight: FontWeight.w900,
+                              color: AppColors.text,
+                              letterSpacing: 0.4,
+                            ),
+                          ),
+                        ),
+                    ],
+                  ),
+                ),
+              );
+            },
           ),
         ),
       ),

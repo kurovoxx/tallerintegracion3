@@ -1,3 +1,5 @@
+import 'dart:math' as math;
+
 import 'package:flutter/material.dart';
 
 import '../../core/models/social_models.dart';
@@ -161,6 +163,8 @@ class _GroupPermissionSwitchState extends State<GroupPermissionSwitch> {
         ),
         child: Row(
           mainAxisSize: MainAxisSize.min,
+          // En el menú, que los estira a lo ancho, los switch quedan alineados.
+          mainAxisAlignment: MainAxisAlignment.spaceBetween,
           children: [
             Flexible(
               child: Text(
@@ -255,7 +259,8 @@ class _PermissionsPanelState extends State<_PermissionsPanel> {
   @override
   Widget build(BuildContext context) {
     return SizedBox(
-      width: 300,
+      // En pantallas de 320 px el menú no debe salirse por la derecha.
+      width: math.min(300, MediaQuery.sizeOf(context).width - 56),
       child: FutureBuilder<GroupMemberDefaults>(
         future: _defaults,
         builder: (context, snapshot) {

@@ -999,6 +999,37 @@ void main() {
       expect(_quotaLabel(tester), '20 / 20 preguntas disponibles');
     });
 
+    for (final (size, keyboard) in [
+      (const Size(800, 360), 236.0),
+      // Con la barra de estado y las sugerencias del teclado quedan 77 dp.
+      (const Size(800, 360), 283.0),
+      // Android avisa por un instante un teclado casi completo al girar.
+      (const Size(412, 915), 793.0),
+    ]) {
+      final room = size.height - keyboard;
+      testWidgets('con $room dp libres se ve la pregunta al escribirla', (
+        tester,
+      ) async {
+        await _pumpScreen(tester, FakeTutorBackend(), size: size);
+        addTearDown(tester.view.resetViewInsets);
+        final input = find.byKey(const Key('note-tutor-input'));
+        await tester.tap(input);
+        tester.view.viewInsets = FakeViewPadding(bottom: keyboard);
+        await tester.pumpAndSettle();
+        await tester.enterText(input, 'uno\ndos\ntres\ncuatro\ncinco\nseis');
+        await tester.pumpAndSettle();
+
+        expect(tester.takeException(), isNull);
+        final area = tester.getRect(input);
+        expect(area.top, greaterThanOrEqualTo(0));
+        expect(area.bottom, lessThanOrEqualTo(room));
+        expect(
+          find.byKey(const Key('note-tutor-send')).hitTestable(),
+          findsOneWidget,
+        );
+      });
+    }
+
     testWidgets('móvil: cuota compacta sin desbordes', (tester) async {
       final b = FakeTutorBackend()..quotaRemaining = 7;
       await _pumpScreen(tester, b, size: const Size(360, 740));

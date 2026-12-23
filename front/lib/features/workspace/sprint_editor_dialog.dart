@@ -248,6 +248,39 @@ class _SprintEditorDialogState extends State<SprintEditorDialog> {
     final filtered = _filteredMembers;
     final total = widget.availableMembers.length;
     final selectedCount = _selectedIds.length;
+    final search = TextField(
+      key: const Key('sprint-member-search'),
+      controller: _memberSearch,
+      onChanged: (_) => setState(() {}),
+      style: TextStyle(
+        fontSize: 13,
+        fontWeight: FontWeight.w700,
+        color: AppColors.text,
+      ),
+      decoration: appInputDecoration('Buscar integrante').copyWith(
+        fillColor: AppColors.surface,
+        isDense: true,
+        contentPadding: const EdgeInsets.symmetric(
+          horizontal: 10,
+          vertical: 10,
+        ),
+        prefixIcon: Icon(
+          Icons.search_rounded,
+          size: 17,
+          color: AppColors.mutedStrong,
+        ),
+      ),
+    );
+    final selectAll = _PickerActionButton(
+      key: const Key('sprint-members-all'),
+      label: 'TODOS',
+      onTap: () => _selectVisible(true),
+    );
+    final selectNone = _PickerActionButton(
+      key: const Key('sprint-members-none'),
+      label: 'NINGUNO',
+      onTap: () => _selectVisible(false),
+    );
 
     return Column(
       mainAxisSize: MainAxisSize.min,
@@ -277,48 +310,32 @@ class _SprintEditorDialogState extends State<SprintEditorDialog> {
                     bottom: BorderSide(color: AppColors.outline, width: 1.5),
                   ),
                 ),
-                child: Row(
-                  children: [
-                    Expanded(
-                      child: TextField(
-                        key: const Key('sprint-member-search'),
-                        controller: _memberSearch,
-                        onChanged: (_) => setState(() {}),
-                        style: TextStyle(
-                          fontSize: 13,
-                          fontWeight: FontWeight.w700,
-                          color: AppColors.text,
-                        ),
-                        decoration: appInputDecoration('Buscar integrante')
-                            .copyWith(
-                              fillColor: AppColors.surface,
-                              isDense: true,
-                              contentPadding: const EdgeInsets.symmetric(
-                                horizontal: 10,
-                                vertical: 10,
-                              ),
-                              prefixIcon: Icon(
-                                Icons.search_rounded,
-                                size: 17,
-                                color: AppColors.mutedStrong,
-                              ),
-                            ),
+                // En el celular el buscador va arriba: junto a los dos botones
+                // quedaba en «Busc…».
+                child: context.isCompact
+                    ? Column(
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        children: [
+                          search,
+                          const SizedBox(height: 8),
+                          Row(
+                            children: [
+                              Expanded(child: selectAll),
+                              const SizedBox(width: 8),
+                              Expanded(child: selectNone),
+                            ],
+                          ),
+                        ],
+                      )
+                    : Row(
+                        children: [
+                          Expanded(child: search),
+                          const SizedBox(width: 8),
+                          selectAll,
+                          const SizedBox(width: 4),
+                          selectNone,
+                        ],
                       ),
-                    ),
-                    const SizedBox(width: 8),
-                    _PickerActionButton(
-                      key: const Key('sprint-members-all'),
-                      label: 'TODOS',
-                      onTap: () => _selectVisible(true),
-                    ),
-                    const SizedBox(width: 4),
-                    _PickerActionButton(
-                      key: const Key('sprint-members-none'),
-                      label: 'NINGUNO',
-                      onTap: () => _selectVisible(false),
-                    ),
-                  ],
-                ),
               ),
               ConstrainedBox(
                 constraints: const BoxConstraints(maxHeight: 220),
@@ -472,7 +489,10 @@ class _PickerActionButtonState extends State<_PickerActionButton> {
         behavior: HitTestBehavior.opaque,
         onTap: widget.onTap,
         child: Container(
-          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 8),
+          padding: EdgeInsets.symmetric(
+            horizontal: 8,
+            vertical: context.isCompact ? 13 : 8,
+          ),
           decoration: BoxDecoration(
             color: _hovered ? AppColors.surfaceLow : AppColors.surface,
             border: Border.all(color: AppColors.outline, width: 1.5),
@@ -480,6 +500,7 @@ class _PickerActionButtonState extends State<_PickerActionButton> {
           ),
           child: Text(
             widget.label,
+            textAlign: TextAlign.center,
             style: TextStyle(
               fontSize: 10.5,
               fontWeight: FontWeight.w900,

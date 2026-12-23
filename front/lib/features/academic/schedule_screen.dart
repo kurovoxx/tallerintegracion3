@@ -1250,21 +1250,26 @@ class _ScheduleScreenState extends State<ScheduleScreen> {
   Widget _buildContent() {
     final breakpoint = context.breakpoint;
     final compact = breakpoint == AppBreakpoint.compact;
+    final scrollsAll = context.scrollsWholePage;
+    final padding = EdgeInsets.fromLTRB(
+      compact ? AppDimens.spaceLg : AppDimens.spaceXl,
+      AppDimens.spaceXl,
+      compact ? AppDimens.spaceLg : AppDimens.spaceXl,
+      AppDimens.spaceHero,
+    );
     return MaxWidthContainer(
       maxWidth: AppDimens.contentMaxWidth,
-      padding: EdgeInsets.fromLTRB(
-        compact ? AppDimens.spaceLg : AppDimens.spaceXl,
-        AppDimens.spaceXl,
-        compact ? AppDimens.spaceLg : AppDimens.spaceXl,
-        AppDimens.spaceHero,
-      ),
+      // En el celular el margen va dentro del scroll: el contenido llega al
+      // borde inferior y no se recortan las sombras.
+      padding: scrollsAll ? EdgeInsets.zero : padding,
       child: SingleChildScrollView(
+        padding: scrollsAll ? padding : EdgeInsets.zero,
         physics: const BouncingScrollPhysics(),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
             _buildHeader(breakpoint),
-            const SizedBox(height: AppDimens.spaceSm),
+            SizedBox(height: compact ? AppDimens.spaceLg : AppDimens.spaceSm),
             _buildControlDeck(breakpoint),
             const SizedBox(height: AppDimens.spaceLg),
             if (_isLoading)
@@ -1333,7 +1338,18 @@ class _ScheduleScreenState extends State<ScheduleScreen> {
           ),
           Padding(
             padding: const EdgeInsets.all(AppDimens.spaceMd),
-            child: compact ? _buildCompactControls() : _buildWideControls(),
+            child: LayoutBuilder(
+              builder: (context, box) {
+                // Lo que miden los botones de vista y zoom, más el texto o al
+                // menos tres días por fila. Con menos, todo en una columna.
+                final minWidth = _viewMode == _ViewMode.byDay ? 780 : 620;
+                final stacked =
+                    compact ||
+                    (breakpoint == AppBreakpoint.medium &&
+                        (context.hasLargeText || box.maxWidth < minWidth));
+                return stacked ? _buildCompactControls() : _buildWideControls();
+              },
+            ),
           ),
         ],
       ),
@@ -1353,7 +1369,7 @@ class _ScheduleScreenState extends State<ScheduleScreen> {
         const SizedBox(width: AppDimens.spaceLg),
         Expanded(
           child: _viewMode == _ViewMode.byDay
-              ? _buildDaySelector(scrollable: false, compact: false)
+              ? _buildDaySelector(compact: false)
               : Text(
                   _viewMode == _ViewMode.month
                       ? 'Calendario · ${_monthLabel(_displayedMonth)}'
@@ -1379,33 +1395,29 @@ class _ScheduleScreenState extends State<ScheduleScreen> {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        Wrap(
-          spacing: AppDimens.spaceSm,
-          runSpacing: AppDimens.spaceSm,
-          children: [
-            _buildViewChip(
-              _ViewMode.fullWeek,
-              'Semana',
-              Icons.calendar_view_week_rounded,
-              compact: true,
-            ),
-            _buildViewChip(
-              _ViewMode.byDay,
-              'Por día',
-              Icons.calendar_today_rounded,
-              compact: true,
-            ),
-            _buildViewChip(
-              _ViewMode.month,
-              'Mes',
-              Icons.calendar_month_rounded,
-              compact: true,
-            ),
-          ],
-        ),
+        _chipRow([
+          _buildViewChip(
+            _ViewMode.fullWeek,
+            'Semana',
+            Icons.calendar_view_week_rounded,
+            compact: true,
+          ),
+          _buildViewChip(
+            _ViewMode.byDay,
+            'Por día',
+            Icons.calendar_today_rounded,
+            compact: true,
+          ),
+          _buildViewChip(
+            _ViewMode.month,
+            'Mes',
+            Icons.calendar_month_rounded,
+            compact: true,
+          ),
+        ]),
         const SizedBox(height: AppDimens.spaceMd),
         if (_viewMode == _ViewMode.byDay) ...[
-          _buildDaySelector(scrollable: true, compact: true),
+          _buildDaySelector(compact: true),
           const SizedBox(height: AppDimens.spaceMd),
         ],
         if (_viewMode != _ViewMode.month) _buildZoomBar(expand: true),
@@ -1449,37 +1461,45 @@ class _ScheduleScreenState extends State<ScheduleScreen> {
     );
   }
 
-  Widget _buildDaySelector({required bool scrollable, required bool compact}) {
-    final days = _displayedDays;
+  /// En compacto, toda la semana a la vista en una fila de celdas iguales (día
+  /// arriba, fecha abajo): antes el día activo podía quedar fuera de pantalla.
+  Widget _buildDaySelector({required bool compact}) {
+    final twoLines = compact && !context.hasLargeText;
     final chips = <Widget>[
-      for (final day in days)
+      for (final day in _displayedDays)
         _MatrixChip(
-          label: '${_kWeekDayLabels[day]} ${_dateLabelFor(day)}',
+          key: ValueKey('schedule-day-$day'),
+          label: twoLines
+              ? _kWeekDayLabels[day]
+              : '${_kWeekDayLabels[day]} ${_dateLabelFor(day)}',
+          caption: twoLines ? _dateLabelFor(day) : null,
           active: _selectedDay == day,
           compact: compact,
           highlight: day == _todayPostgres,
           onTap: () => _selectDay(day),
         ),
     ];
+    return compact
+        ? _chipRow(chips, spacing: AppDimens.spaceXs)
+        : _chipWrap(chips);
+  }
 
-    if (!scrollable) {
-      return Wrap(
-        spacing: AppDimens.spaceSm,
-        runSpacing: AppDimens.spaceSm,
-        children: chips,
-      );
-    }
-    return SingleChildScrollView(
-      scrollDirection: Axis.horizontal,
-      physics: const BouncingScrollPhysics(),
-      child: Row(
-        children: [
-          for (final chip in chips) ...[
-            chip,
-            const SizedBox(width: AppDimens.spaceSm),
-          ],
+  Widget _chipWrap(List<Widget> chips) => Wrap(
+    spacing: AppDimens.spaceSm,
+    runSpacing: AppDimens.spaceSm,
+    children: chips,
+  );
+
+  /// Chips de igual ancho en una fila; con texto ampliado, en varias.
+  Widget _chipRow(List<Widget> chips, {double spacing = AppDimens.spaceSm}) {
+    if (context.hasLargeText) return _chipWrap(chips);
+    return Row(
+      children: [
+        for (var i = 0; i < chips.length; i++) ...[
+          if (i > 0) SizedBox(width: spacing),
+          Expanded(child: chips[i]),
         ],
-      ),
+      ],
     );
   }
 
@@ -1524,13 +1544,16 @@ class _ScheduleScreenState extends State<ScheduleScreen> {
             borderRadius: BorderRadius.circular(AppDimens.radius),
             boxShadow: AppShadows.badge,
           ),
-          child: Text(
-            '$percentage%',
-            style: TextStyle(
-              fontFamily: 'monospace',
-              fontSize: 11.5,
-              fontWeight: FontWeight.w900,
-              color: AppColors.text,
+          child: FittedBox(
+            fit: BoxFit.scaleDown,
+            child: Text(
+              '$percentage%',
+              style: TextStyle(
+                fontFamily: 'monospace',
+                fontSize: 11.5,
+                fontWeight: FontWeight.w900,
+                color: AppColors.text,
+              ),
             ),
           ),
         ),
@@ -1896,6 +1919,10 @@ class _ScheduleScreenState extends State<ScheduleScreen> {
     }
 
     final selectedEvents = _eventsForCalendarDate(_selectedCalendarDate);
+    // En el celular el calendario llega a los bordes del panel: así caben los
+    // 7 días (46 × 56 en 360 px) sin dejar el domingo fuera de la vista.
+    final compact = context.isCompact;
+    final gridLine = BorderSide(color: AppColors.outline, width: 1.5);
     return Container(
       decoration: _panelDecoration,
       child: Column(
@@ -1923,70 +1950,76 @@ class _ScheduleScreenState extends State<ScheduleScreen> {
           ),
           Padding(
             padding: const EdgeInsets.all(AppDimens.spaceMd),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
+            child: Row(
               children: [
-                Row(
-                  children: [
-                    NeobrutalistIconButton(
-                      icon: Icons.chevron_left_rounded,
-                      tooltip: 'Mes anterior',
-                      onPressed: () => _changeCalendarMonth(-1),
-                    ),
-                    Expanded(
-                      child: Text(
-                        _monthLabel(_displayedMonth).toUpperCase(),
-                        textAlign: TextAlign.center,
-                        style: TextStyle(
-                          color: AppColors.text,
-                          fontSize: 16,
-                          fontWeight: FontWeight.w900,
-                          letterSpacing: 0.6,
-                        ),
-                      ),
-                    ),
-                    NeobrutalistButton(
-                      label: 'Hoy',
-                      variant: NeobrutalistButtonVariant.accent,
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: AppDimens.spaceMd,
-                        vertical: AppDimens.spaceSm,
-                      ),
-                      onPressed: _showCalendarToday,
-                    ),
-                    const SizedBox(width: AppDimens.spaceSm),
-                    NeobrutalistIconButton(
-                      icon: Icons.chevron_right_rounded,
-                      tooltip: 'Mes siguiente',
-                      onPressed: () => _changeCalendarMonth(1),
-                    ),
-                  ],
+                NeobrutalistIconButton(
+                  icon: Icons.chevron_left_rounded,
+                  tooltip: 'Mes anterior',
+                  onPressed: () => _changeCalendarMonth(-1),
                 ),
-                const SizedBox(height: AppDimens.spaceMd),
-                LayoutBuilder(
-                  builder: (context, constraints) {
-                    final calendarWidth = math.max(
-                      constraints.maxWidth,
-                      7 * 48.0,
-                    );
-                    return SingleChildScrollView(
-                      scrollDirection: Axis.horizontal,
-                      physics: const BouncingScrollPhysics(),
-                      child: SizedBox(
-                        width: calendarWidth,
-                        child: Column(
-                          children: [
-                            Row(
-                              children: [
-                                for (final label in _kMonthWeekDayLabels)
-                                  Expanded(
-                                    child: Padding(
-                                      padding: const EdgeInsets.symmetric(
-                                        vertical: 6,
-                                      ),
+                Expanded(
+                  child: Text(
+                    _monthLabel(_displayedMonth).toUpperCase(),
+                    textAlign: TextAlign.center,
+                    style: TextStyle(
+                      color: AppColors.text,
+                      fontSize: 16,
+                      fontWeight: FontWeight.w900,
+                      letterSpacing: 0.6,
+                    ),
+                  ),
+                ),
+                NeobrutalistButton(
+                  label: 'Hoy',
+                  variant: NeobrutalistButtonVariant.accent,
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: AppDimens.spaceMd,
+                    vertical: AppDimens.spaceSm,
+                  ),
+                  onPressed: _showCalendarToday,
+                ),
+                const SizedBox(width: AppDimens.spaceSm),
+                NeobrutalistIconButton(
+                  icon: Icons.chevron_right_rounded,
+                  tooltip: 'Mes siguiente',
+                  onPressed: () => _changeCalendarMonth(1),
+                ),
+              ],
+            ),
+          ),
+          Padding(
+            padding: EdgeInsets.symmetric(
+              horizontal: compact ? 0 : AppDimens.spaceMd,
+            ),
+            child: LayoutBuilder(
+              builder: (context, constraints) {
+                final calendarWidth = math.max(
+                  constraints.maxWidth,
+                  7 * (compact ? 40.0 : 48.0),
+                );
+                return SingleChildScrollView(
+                  scrollDirection: Axis.horizontal,
+                  physics: const BouncingScrollPhysics(),
+                  child: SizedBox(
+                    width: calendarWidth,
+                    child: Column(
+                      children: [
+                        // Siete columnas angostas: con texto más grande los
+                        // días se tocarían o quedarían de tamaños distintos.
+                        MediaQuery.withClampedTextScaling(
+                          maxScaleFactor: 1.4,
+                          child: Row(
+                            children: [
+                              for (final label in _kMonthWeekDayLabels)
+                                Expanded(
+                                  child: Padding(
+                                    padding: const EdgeInsets.symmetric(
+                                      vertical: 6,
+                                    ),
+                                    child: FittedBox(
+                                      fit: BoxFit.scaleDown,
                                       child: Text(
                                         label.toUpperCase(),
-                                        textAlign: TextAlign.center,
                                         style: TextStyle(
                                           color: AppColors.text,
                                           fontSize: 10.5,
@@ -1996,23 +2029,34 @@ class _ScheduleScreenState extends State<ScheduleScreen> {
                                       ),
                                     ),
                                   ),
-                              ],
-                            ),
-                            Table(
-                              defaultColumnWidth: const FlexColumnWidth(),
-                              border: TableBorder.all(
-                                color: AppColors.outline,
-                                width: 1.5,
-                              ),
-                              children: rows,
-                            ),
-                          ],
+                                ),
+                            ],
+                          ),
                         ),
-                      ),
-                    );
-                  },
-                ),
-                const SizedBox(height: AppDimens.spaceMd),
+                        Table(
+                          defaultColumnWidth: const FlexColumnWidth(),
+                          border: TableBorder(
+                            top: gridLine,
+                            bottom: gridLine,
+                            left: compact ? BorderSide.none : gridLine,
+                            right: compact ? BorderSide.none : gridLine,
+                            horizontalInside: gridLine,
+                            verticalInside: gridLine,
+                          ),
+                          children: rows,
+                        ),
+                      ],
+                    ),
+                  ),
+                );
+              },
+            ),
+          ),
+          Padding(
+            padding: const EdgeInsets.all(AppDimens.spaceMd),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
                 _buildCalendarLegend(),
                 const SizedBox(height: AppDimens.spaceLg),
                 Divider(
@@ -3578,25 +3622,28 @@ class _SheetHeader extends StatelessWidget {
       ),
       child: Row(
         children: [
-          Container(
-            padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 3),
-            decoration: BoxDecoration(
-              color: AppColors.surface,
-              border: Border.all(color: AppColors.outline, width: 1.5),
-              borderRadius: BorderRadius.circular(AppDimens.radiusChip),
-            ),
-            child: Text(
-              index.toUpperCase(),
-              style: TextStyle(
-                fontFamily: 'monospace',
-                fontSize: 9.5,
-                fontWeight: FontWeight.w900,
-                letterSpacing: 0.8,
-                color: AppColors.text,
+          // Con texto ampliado se omite el código: el título va antes.
+          if (!(context.isCompact && context.hasLargeText)) ...[
+            Container(
+              padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 3),
+              decoration: BoxDecoration(
+                color: AppColors.surface,
+                border: Border.all(color: AppColors.outline, width: 1.5),
+                borderRadius: BorderRadius.circular(AppDimens.radiusChip),
+              ),
+              child: Text(
+                index.toUpperCase(),
+                style: TextStyle(
+                  fontFamily: 'monospace',
+                  fontSize: 9.5,
+                  fontWeight: FontWeight.w900,
+                  letterSpacing: 0.8,
+                  color: AppColors.text,
+                ),
               ),
             ),
-          ),
-          const SizedBox(width: AppDimens.spaceSm),
+            const SizedBox(width: AppDimens.spaceSm),
+          ],
           if (icon != null) ...[
             Icon(icon, size: 15, color: AppColors.text),
             const SizedBox(width: AppDimens.spaceXs),
@@ -3604,7 +3651,7 @@ class _SheetHeader extends StatelessWidget {
           Expanded(
             child: Text(
               title.toUpperCase(),
-              maxLines: 1,
+              maxLines: context.isCompact ? 2 : 1,
               overflow: TextOverflow.ellipsis,
               style: TextStyle(
                 fontSize: 12.5,
@@ -3707,8 +3754,10 @@ class _SheetStamp extends StatelessWidget {
 // 2 px, sombra 'hard2' y estado activo en AppColors.accentYellow.
 class _MatrixChip extends StatefulWidget {
   const _MatrixChip({
+    super.key,
     required this.label,
     required this.active,
+    this.caption,
     this.icon,
     this.onTap,
     this.compact = false,
@@ -3716,6 +3765,9 @@ class _MatrixChip extends StatefulWidget {
   });
 
   final String label;
+
+  /// Segunda línea bajo la etiqueta (la fecha, en las celdas de día).
+  final String? caption;
   final bool active;
   final IconData? icon;
   final VoidCallback? onTap;
@@ -3734,6 +3786,15 @@ class _MatrixChipState extends State<_MatrixChip> {
   Widget build(BuildContext context) {
     final interactive = widget.onTap != null;
     final pressed = _pressed && interactive;
+    final dot = Container(
+      width: 7,
+      height: 7,
+      decoration: BoxDecoration(
+        color: widget.active ? AppColors.errorDeep : AppColors.error,
+        border: Border.all(color: AppColors.outline, width: 1),
+        borderRadius: BorderRadius.circular(2),
+      ),
+    );
 
     return Semantics(
       button: true,
@@ -3760,9 +3821,13 @@ class _MatrixChipState extends State<_MatrixChip> {
               pressed ? AppShadows.offsetBadge.dy : 0,
               0,
             ),
+            // En compacto el alto es cómodo para el dedo.
+            constraints: BoxConstraints(minHeight: widget.compact ? 44 : 0),
             padding: EdgeInsets.symmetric(
-              horizontal: widget.compact ? 9 : 13,
-              vertical: widget.compact ? 8 : 10,
+              horizontal: widget.caption != null
+                  ? 2
+                  : (widget.compact ? 5 : 13),
+              vertical: widget.compact ? 6 : 10,
             ),
             decoration: BoxDecoration(
               color: widget.active
@@ -3779,33 +3844,51 @@ class _MatrixChipState extends State<_MatrixChip> {
               mainAxisSize: MainAxisSize.min,
               mainAxisAlignment: MainAxisAlignment.center,
               children: [
-                if (widget.highlight) ...[
-                  Container(
-                    width: 7,
-                    height: 7,
-                    decoration: BoxDecoration(
-                      color: widget.active
-                          ? AppColors.errorDeep
-                          : AppColors.error,
-                      border: Border.all(color: AppColors.outline, width: 1),
-                      borderRadius: BorderRadius.circular(2),
-                    ),
-                  ),
+                if (widget.highlight && widget.caption == null) ...[
+                  dot,
                   const SizedBox(width: 5),
                 ],
                 if (widget.icon != null) ...[
                   Icon(widget.icon, size: 14, color: AppColors.text),
                   const SizedBox(width: 6),
                 ],
-                Text(
-                  widget.label.toUpperCase(),
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: TextStyle(
-                    fontSize: widget.compact ? 10.5 : 11.5,
-                    fontWeight: FontWeight.w900,
-                    letterSpacing: 0.6,
-                    color: AppColors.text,
+                Flexible(
+                  child: FittedBox(
+                    fit: BoxFit.scaleDown,
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Text(
+                          widget.label.toUpperCase(),
+                          maxLines: 1,
+                          style: TextStyle(
+                            fontSize: widget.compact ? 10.5 : 11.5,
+                            fontWeight: FontWeight.w900,
+                            letterSpacing: 0.6,
+                            color: AppColors.text,
+                          ),
+                        ),
+                        if (widget.caption != null)
+                          Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              if (widget.highlight) ...[
+                                dot,
+                                const SizedBox(width: 3),
+                              ],
+                              Text(
+                                widget.caption!,
+                                maxLines: 1,
+                                style: TextStyle(
+                                  fontSize: 13,
+                                  fontWeight: FontWeight.w900,
+                                  color: AppColors.text,
+                                ),
+                              ),
+                            ],
+                          ),
+                      ],
+                    ),
                   ),
                 ),
               ],

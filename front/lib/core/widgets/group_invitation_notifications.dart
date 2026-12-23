@@ -213,9 +213,7 @@ class _GroupInvitationNotificationsState
               ),
             ),
             const SizedBox(height: AppDimens.spaceSm),
-            Wrap(
-              spacing: AppDimens.spaceSm,
-              runSpacing: AppDimens.spaceSm,
+            NeobrutalistButtonGroup(
               children: [
                 NeobrutalistButton(
                   label: 'Aceptar',

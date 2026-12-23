@@ -92,6 +92,10 @@ class _MainShellState extends State<MainShell> {
   late int _selectedIndex;
   bool _isCollapsed = false;
   final GlobalKey<ScaffoldState> _scaffoldKey = GlobalKey<ScaffoldState>();
+
+  /// Al girar el celular el menú pasa de cajón a barra lateral: con la misma
+  /// clave, la página conserva lo escrito, la posición y la pestaña abierta.
+  final GlobalKey _canvasKey = GlobalKey();
   final GlobalKey<AllNotesScreenState> _notesKey =
       GlobalKey<AllNotesScreenState>();
 
@@ -453,15 +457,22 @@ class _MainShellState extends State<MainShell> {
     return Scaffold(
       key: _scaffoldKey,
       backgroundColor: AppColors.bg,
-      appBar: _buildAppBar(isDesktop: isDesktop),
+      appBar: context.isShort && context.keyboardLeavesNoRoom
+          ? null
+          : _buildAppBar(isDesktop: isDesktop),
       drawer: isDesktop ? null : _buildDrawer(),
       // El FAB de creación es contextual: solo en la pestaña de Notas.
       floatingActionButton: isCompact && _selectedIndex == _notesIndex
           ? NeobrutalistFab(tooltip: 'Nueva Nota', onPressed: _openNoteDialog)
           : null,
-      body: _buildBody(
-        isDesktop: isDesktop,
-        showRail: breakpoint == AppBreakpoint.medium,
+      body: SafeArea(
+        left: false,
+        right: false,
+        bottom: false,
+        child: _buildBody(
+          isDesktop: isDesktop,
+          showRail: breakpoint == AppBreakpoint.medium,
+        ),
       ),
     );
   }
@@ -522,15 +533,18 @@ class _MainShellState extends State<MainShell> {
           ),
           const SizedBox(width: AppDimens.spaceSm),
           Flexible(
-            child: Text(
-              'SIGMA ACADEMY',
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-              style: TextStyle(
-                fontWeight: FontWeight.w900,
-                fontSize: 16,
-                color: AppColors.appBarFg,
-                letterSpacing: -0.5,
+            // En pantallas angostas el nombre se achica en vez de cortarse.
+            child: FittedBox(
+              fit: BoxFit.scaleDown,
+              child: Text(
+                'SIGMA ACADEMY',
+                maxLines: 1,
+                style: TextStyle(
+                  fontWeight: FontWeight.w900,
+                  fontSize: 16,
+                  color: AppColors.appBarFg,
+                  letterSpacing: -0.5,
+                ),
               ),
             ),
           ),
@@ -576,6 +590,9 @@ class _MainShellState extends State<MainShell> {
     final width = collapsed
         ? AppDimens.sidebarCollapsed
         : AppDimens.sidebarExpanded;
+    // Con el celular acostado la cámara queda de este lado: la barra reserva
+    // ese espacio y la página no lo vuelve a descontar.
+    final cutout = MediaQuery.paddingOf(context).left;
 
     return Row(
       crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -583,7 +600,7 @@ class _MainShellState extends State<MainShell> {
         AnimatedContainer(
           duration: AppMotion.expand,
           curve: AppMotion.shell,
-          width: width,
+          width: width + cutout,
           decoration: BoxDecoration(
             color: AppColors.surface,
             border: Border(
@@ -595,15 +612,28 @@ class _MainShellState extends State<MainShell> {
             // Hard-edge sin blur: el borde de tinta proyecta sombra sólida.
             boxShadow: <BoxShadow>[AppShadows.hardRight],
           ),
-          child: _buildSidebarContent(isCollapsed: collapsed),
+          child: SafeArea(
+            top: false,
+            right: false,
+            child: _buildSidebarContent(isCollapsed: collapsed),
+          ),
         ),
-        Expanded(child: _buildCanvas()),
+        Expanded(
+          child: Builder(
+            builder: (context) => MediaQuery.removePadding(
+              context: context,
+              removeLeft: true,
+              child: _buildCanvas(),
+            ),
+          ),
+        ),
       ],
     );
   }
 
   Widget _buildCanvas() {
     return MaxWidthContainer(
+      key: _canvasKey,
       padding: EdgeInsets.zero,
       child: _pages[_selectedIndex],
     );
@@ -624,14 +654,34 @@ class _MainShellState extends State<MainShell> {
   }
 
   Widget _buildSidebarContent({required bool isCollapsed}) {
+    final footer = <Widget>[
+      Divider(
+        color: AppColors.border,
+        thickness: AppDimens.borderWidth,
+        height: 1,
+      ),
+      _buildProfileFooter(isCollapsed: isCollapsed),
+    ];
+    // Con el celular acostado el perfil va al final de la lista: fijo, le
+    // quitaba al menú un tercio del alto.
+    final footerInList = context.isShort;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: <Widget>[
         Expanded(
           child: ListView.builder(
             padding: const EdgeInsets.symmetric(vertical: AppDimens.spaceSm),
-            itemCount: _navItems.length,
+            itemCount: _navItems.length + (footerInList ? 1 : 0),
             itemBuilder: (BuildContext context, int index) {
+              if (index == _navItems.length) {
+                return Padding(
+                  padding: const EdgeInsets.only(top: AppDimens.spaceSm),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: footer,
+                  ),
+                );
+              }
               final item = _navItems[index];
               final isSelected = item.pageIndex == _selectedIndex;
               final showSectionHeader =
@@ -670,12 +720,7 @@ class _MainShellState extends State<MainShell> {
             },
           ),
         ),
-        Divider(
-          color: AppColors.border,
-          thickness: AppDimens.borderWidth,
-          height: 1,
-        ),
-        _buildProfileFooter(isCollapsed: isCollapsed),
+        if (!footerInList) ...footer,
       ],
     );
   }

@@ -62,8 +62,9 @@ Future<void> _pumpChat(
   WidgetTester tester, {
   required SocialService service,
   required StreamChatConnector connector,
+  Size size = const Size(1280, 900),
 }) async {
-  tester.view.physicalSize = const Size(1280, 900);
+  tester.view.physicalSize = size;
   tester.view.devicePixelRatio = 1.0;
   addTearDown(tester.view.resetPhysicalSize);
   addTearDown(tester.view.resetDevicePixelRatio);
@@ -131,6 +132,43 @@ void main() {
     expect(session.sent, ['Enterado']);
     expect(tester.takeException(), isNull);
   });
+
+  // Lo que queda para el chat en un celular con el teclado abierto.
+  for (final (name, size) in [
+    ('acostado', const Size(800, 100)),
+    ('parado', const Size(360, 280)),
+  ]) {
+    testWidgets('celular $name con teclado: se puede escribir y enviar un '
+        'mensaje de varias líneas', (tester) async {
+      final payload = base64Url.encode(
+        utf8.encode(jsonEncode({'user_id': 'u1', 'exp': 9999999999})),
+      );
+      await SessionManager.saveSession('h.$payload.f', {'id': 'u1'});
+      addTearDown(SessionManager.clear);
+      final session = _FakeSession();
+      await _pumpChat(
+        tester,
+        service: _socialFor(_tokenBody, 200),
+        connector: _connectorFor(() async => session),
+        size: size,
+      );
+
+      final field = find.byType(TextField);
+      expect(field.hitTestable(), findsOneWidget);
+      expect(tester.getRect(field).height, greaterThan(36));
+
+      final text = [for (var i = 1; i <= 8; i++) 'línea $i'].join('\n');
+      await tester.enterText(field, text);
+      await tester.pumpAndSettle();
+      expect(tester.takeException(), isNull);
+      expect(tester.getRect(field).bottom, lessThanOrEqualTo(size.height));
+
+      await tester.tap(find.byIcon(Icons.send_rounded));
+      await tester.pumpAndSettle();
+      expect(session.sent, [text]);
+      expect(tester.takeException(), isNull);
+    });
+  }
 
   testWidgets('fallo del SDK al leer canal muestra estado humano', (
     tester,

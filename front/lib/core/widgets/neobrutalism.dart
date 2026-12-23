@@ -4,6 +4,8 @@
 // Ver .skills/flutter_neobrutalism_ui.md (sección 4) para las reglas de uso:
 // sombras duras con blurRadius 0, bordes de tinta, radios 0 (chips 4-6) y
 // microinteracciones mecánicas de hundimiento.
+import 'dart:math' as math;
+
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
@@ -28,6 +30,28 @@ extension AppBreakpointContext on BuildContext {
   bool get isMedium => breakpoint == AppBreakpoint.medium;
   bool get isExpanded => breakpoint == AppBreakpoint.expanded;
   bool get isDesktop => breakpoint == AppBreakpoint.expanded;
+
+  /// Celular acostado: ancho de tablet, pero con muy poco alto.
+  bool get isShort =>
+      MediaQuery.sizeOf(this).height < AppDimens.breakpointShort;
+
+  /// En el celular, parado o acostado, se desplaza la página (o el diálogo)
+  /// completa: con partes fijas o listas con scroll propio, el contenido casi
+  /// no tendría lugar.
+  bool get scrollsWholePage => isCompact || isShort;
+
+  /// Celular con el teclado abierto y casi sin alto libre: las barras y
+  /// pestañas se esconden para que se vea lo que se escribe.
+  bool get keyboardLeavesNoRoom {
+    final keyboard = MediaQuery.viewInsetsOf(this).bottom;
+    return keyboard > 0 &&
+        scrollsWholePage &&
+        MediaQuery.sizeOf(this).height - keyboard < 400;
+  }
+
+  /// Texto ampliado desde los ajustes del sistema: lo que comparte fila en
+  /// tamaño normal pasa a repartirse en varias.
+  bool get hasLargeText => MediaQuery.textScalerOf(this).scale(1) > 1.3;
 }
 
 // ---------------------------------------------------------------------------
@@ -58,6 +82,128 @@ class MaxWidthContainer extends StatelessWidget {
         constraints: BoxConstraints(maxWidth: maxWidth),
         child: Padding(padding: padding, child: child),
       ),
+    );
+  }
+}
+
+/// Página de cabecera + lista. En el celular la cabecera se desplaza junto con
+/// la lista, para que esta pueda usar toda la pantalla; en las demás queda fija
+/// arriba. Los estados de carga, vacío y error se entregan como
+/// `SliverFillRemaining(hasScrollBody: false)`.
+class HeaderListPage extends StatelessWidget {
+  const HeaderListPage({
+    super.key,
+    required this.header,
+    required this.sliver,
+    required this.padding,
+    this.maxWidth = AppDimens.contentMaxWidth,
+  });
+
+  final Widget header;
+  final Widget sliver;
+  final EdgeInsets padding;
+  final double maxWidth;
+
+  @override
+  Widget build(BuildContext context) {
+    if (context.scrollsWholePage) {
+      // El margen va dentro del scroll: así no recorta las sombras duras ni
+      // deja una franja vacía sobre la barra gestual.
+      return MaxWidthContainer(
+        maxWidth: maxWidth,
+        padding: EdgeInsets.zero,
+        child: CustomScrollView(
+          physics: const BouncingScrollPhysics(),
+          slivers: <Widget>[
+            SliverPadding(
+              padding: padding.copyWith(bottom: 0),
+              sliver: SliverToBoxAdapter(child: header),
+            ),
+            SliverPadding(padding: padding.copyWith(top: 0), sliver: sliver),
+          ],
+        ),
+      );
+    }
+    return MaxWidthContainer(
+      maxWidth: maxWidth,
+      padding: padding,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: <Widget>[
+          header,
+          Expanded(
+            child: CustomScrollView(
+              physics: const BouncingScrollPhysics(),
+              slivers: <Widget>[sliver],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+/// Tarjetas de datos en columnas iguales. En compacto caben todas las que
+/// midan al menos [minTileWidth] y la última fila se estira, sin dejar media
+/// pantalla vacía; en pantallas anchas cada tarjeta conserva su propio ancho.
+class NeobrutalistTileGrid extends StatelessWidget {
+  const NeobrutalistTileGrid({
+    super.key,
+    required this.children,
+    this.minTileWidth = 124,
+    this.columns,
+    this.spacing = AppDimens.spaceMd,
+    this.runSpacing = AppDimens.spaceMd,
+  });
+
+  final List<Widget> children;
+  final double minTileWidth;
+
+  /// Columnas fijas en compacto, para contenido que se achica por sí solo.
+  final int? columns;
+  final double spacing;
+  final double runSpacing;
+
+  @override
+  Widget build(BuildContext context) {
+    if (!context.isCompact) {
+      return Wrap(spacing: spacing, runSpacing: runSpacing, children: children);
+    }
+    // Con texto ampliado cada tarjeta necesita más ancho.
+    final scale = MediaQuery.textScalerOf(context).scale(14) / 14;
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        const gap = AppDimens.spaceMd;
+        final columns =
+            this.columns ??
+            math.max(
+              1,
+              (constraints.maxWidth + gap) ~/ (minTileWidth * scale + gap),
+            );
+        return Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: <Widget>[
+            for (var i = 0; i < children.length; i += columns) ...<Widget>[
+              if (i > 0) const SizedBox(height: gap),
+              IntrinsicHeight(
+                child: Row(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: <Widget>[
+                    for (
+                      var j = i;
+                      j < math.min(i + columns, children.length);
+                      j++
+                    ) ...<Widget>[
+                      if (j > i) const SizedBox(width: gap),
+                      Expanded(child: children[j]),
+                    ],
+                  ],
+                ),
+              ),
+            ],
+          ],
+        );
+      },
     );
   }
 }
@@ -120,6 +266,8 @@ class NeobrutalistButton extends StatefulWidget {
     ),
     this.focusNode,
     this.semanticLabel,
+    this.selected,
+    this.labelLines = 1,
   });
 
   final String label;
@@ -134,9 +282,24 @@ class NeobrutalistButton extends StatefulWidget {
   final FocusNode? focusNode;
   final String? semanticLabel;
 
+  /// Solo para pestañas: anuncia cuál está activa sin depender del color.
+  final bool? selected;
+
+  /// Líneas de la etiqueta. Con 1 (acciones) se achica si no cabe; con más
+  /// (nombres de cursos, grupos o repositorios) baja de línea y se mantiene
+  /// legible.
+  final int labelLines;
+
   @override
   State<NeobrutalistButton> createState() => _NeobrutalistButtonState();
 }
+
+/// Tipografía de la etiqueta; [NeobrutalistButtonGroup] la usa para medirla.
+const TextStyle _buttonLabelStyle = TextStyle(
+  fontSize: 13,
+  fontWeight: FontWeight.w900,
+  letterSpacing: 0.5,
+);
 
 class _NeobrutalistButtonState extends State<NeobrutalistButton> {
   bool _pressed = false;
@@ -227,18 +390,26 @@ class _NeobrutalistButtonState extends State<NeobrutalistButton> {
             const SizedBox(width: AppDimens.spaceSm),
           ],
           Flexible(
-            child: Text(
-              widget.label.toUpperCase(),
-              textAlign: TextAlign.center,
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-              style: TextStyle(
-                fontSize: 13,
-                fontWeight: FontWeight.w900,
-                letterSpacing: 0.5,
-                color: foreground,
-              ),
-            ),
+            // Si no cabe se achica: cortada, la acción deja de entenderse.
+            child: widget.labelLines > 1
+                ? Text(
+                    widget.label.toUpperCase(),
+                    // Con texto ampliado, las líneas que hagan falta.
+                    maxLines: context.hasLargeText ? null : widget.labelLines,
+                    overflow: context.hasLargeText
+                        ? null
+                        : TextOverflow.ellipsis,
+                    textAlign: TextAlign.center,
+                    style: _buttonLabelStyle.copyWith(color: foreground),
+                  )
+                : FittedBox(
+                    fit: BoxFit.scaleDown,
+                    child: Text(
+                      widget.label.toUpperCase(),
+                      maxLines: 1,
+                      style: _buttonLabelStyle.copyWith(color: foreground),
+                    ),
+                  ),
           ),
           if (widget.trailing != null) ...<Widget>[
             const SizedBox(width: AppDimens.spaceSm),
@@ -251,6 +422,7 @@ class _NeobrutalistButtonState extends State<NeobrutalistButton> {
     return Semantics(
       button: true,
       enabled: _enabled,
+      selected: widget.selected,
       label: widget.semanticLabel ?? widget.label,
       child: MouseRegion(
         cursor: _enabled
@@ -283,6 +455,169 @@ class _NeobrutalistButtonState extends State<NeobrutalistButton> {
           ),
         ),
       ),
+    );
+  }
+}
+
+/// Grupo de botones o pestañas. En compacto cada fila ocupa todo el ancho, sin
+/// botones «en escalera» ni etiquetas cortadas: para entrar en una sola fila
+/// ajusta primero el margen interno y luego quita los íconos; si aun así no
+/// caben (muchos botones o texto al 200 %) usa varias filas. En pantallas
+/// anchas es un [Wrap] normal, salvo que [fill] pida repartir igual.
+class NeobrutalistButtonGroup extends StatelessWidget {
+  const NeobrutalistButtonGroup({
+    super.key,
+    required this.children,
+    this.fill,
+    this.spacing = AppDimens.spaceSm,
+    this.minHeight = 0,
+  });
+
+  /// Pestañas: respetan el área táctil mínima de la guía (48 dp).
+  const NeobrutalistButtonGroup.tabs({
+    super.key,
+    required this.children,
+    this.fill,
+    this.spacing = AppDimens.spaceSm,
+  }) : minHeight = kMinInteractiveDimension;
+
+  final List<NeobrutalistButton> children;
+  final bool? fill;
+  final double spacing;
+  final double minHeight;
+
+  /// De la versión más cómoda a la más ajustada: (con ícono, margen lateral).
+  static const List<(bool, double)> _densities = <(bool, double)>[
+    (true, AppDimens.spaceLg),
+    (true, AppDimens.spaceMd),
+    (true, AppDimens.spaceSm),
+    (false, AppDimens.spaceMd),
+    (false, AppDimens.spaceSm),
+  ];
+
+  @override
+  Widget build(BuildContext context) {
+    if (!(fill ?? context.isCompact)) {
+      return Wrap(
+        spacing: spacing,
+        runSpacing: AppDimens.spaceSm,
+        children: children,
+      );
+    }
+    final touchHeight = context.isCompact ? minHeight : 0.0;
+    final direction = Directionality.of(context);
+    final labels = <double>[
+      for (final button in children)
+        TextPainter.computeMaxIntrinsicWidth(
+          text: TextSpan(
+            text: button.label.toUpperCase(),
+            style: DefaultTextStyle.of(context).style.merge(_buttonLabelStyle),
+          ),
+          textDirection: direction,
+          textScaler: MediaQuery.textScalerOf(context),
+        ).ceilToDouble(),
+    ];
+
+    // Nunca agranda el margen que el botón ya traía.
+    double side(NeobrutalistButton button, double limit) =>
+        math.min(limit, button.padding.resolve(direction).left);
+    double naturalWidth(int i, (bool, double) density) {
+      final (icons, limit) = density;
+      final button = children[i];
+      return labels[i] +
+          2 * (side(button, limit) + button.borderWidth) +
+          (icons && button.icon != null ? 16 + AppDimens.spaceSm : 0);
+    }
+
+    Widget row(List<int> indexes, (bool, double) density, double maxWidth) {
+      final (icons, limit) = density;
+      final natural = <double>[
+        for (final i in indexes) naturalWidth(i, density),
+      ];
+      final available = maxWidth - spacing * (indexes.length - 1);
+      final share = available / indexes.length;
+      final free = available - natural.reduce((a, b) => a + b);
+      // Partes iguales si caben; si no, cada una lo suyo más el sobrante.
+      final equal = natural.every((width) => width <= share);
+      return Row(
+        children: <Widget>[
+          for (var k = 0; k < indexes.length; k++) ...<Widget>[
+            if (k > 0) SizedBox(width: spacing),
+            Expanded(
+              flex: equal
+                  ? 1
+                  : ((natural[k] + free / indexes.length) * 100).round(),
+              child: ConstrainedBox(
+                constraints: BoxConstraints(minHeight: touchHeight),
+                child: _fitted(
+                  children[indexes[k]],
+                  icons: icons,
+                  side: side(children[indexes[k]], limit),
+                  direction: direction,
+                ),
+              ),
+            ),
+          ],
+        ],
+      );
+    }
+
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final maxWidth = constraints.maxWidth;
+        final all = <int>[for (var i = 0; i < children.length; i++) i];
+        double total(List<int> indexes, (bool, double) density) =>
+            indexes.fold<double>(
+              spacing * (indexes.length - 1),
+              (sum, i) => sum + naturalWidth(i, density),
+            );
+        for (final density in _densities) {
+          if (total(all, density) <= maxWidth) {
+            return row(all, density, maxWidth);
+          }
+        }
+        const density = (true, AppDimens.spaceMd);
+        final rows = <List<int>>[];
+        for (final i in all) {
+          if (rows.isNotEmpty &&
+              total(<int>[...rows.last, i], density) <= maxWidth) {
+            rows.last.add(i);
+          } else {
+            rows.add(<int>[i]);
+          }
+        }
+        return Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: <Widget>[
+            for (var r = 0; r < rows.length; r++) ...<Widget>[
+              if (r > 0) const SizedBox(height: AppDimens.spaceSm),
+              row(rows[r], density, maxWidth),
+            ],
+          ],
+        );
+      },
+    );
+  }
+
+  static Widget _fitted(
+    NeobrutalistButton button, {
+    required bool icons,
+    required double side,
+    required TextDirection direction,
+  }) {
+    final padding = button.padding.resolve(direction);
+    return NeobrutalistButton(
+      key: button.key,
+      label: button.label,
+      icon: icons ? button.icon : null,
+      variant: button.variant,
+      expand: true,
+      borderWidth: button.borderWidth,
+      padding: padding.copyWith(left: side, right: side),
+      focusNode: button.focusNode,
+      semanticLabel: button.semanticLabel,
+      selected: button.selected,
+      onPressed: button.onPressed,
     );
   }
 }
@@ -628,8 +963,104 @@ class NeobrutalistDialog extends StatelessWidget {
   /// `Expanded`/`Flexible` y gestionar su propio scroll interno.
   final bool expandContent;
 
+  /// Pie del diálogo. En pantallas anchas va alineado a la derecha y baja de
+  /// línea si no cabe; en el celular los botones se reparten la fila completa.
+  Widget _buildFooter(BuildContext context, List<Widget> children) {
+    final buttons = children.whereType<NeobrutalistButton>().toList();
+    return Padding(
+      padding: const EdgeInsets.all(AppDimens.spaceLg),
+      child: context.isCompact && buttons.length == children.length
+          ? NeobrutalistButtonGroup(
+              spacing: AppDimens.spaceMd,
+              children: buttons,
+            )
+          : Wrap(
+              alignment: WrapAlignment.end,
+              spacing: AppDimens.spaceMd,
+              runSpacing: AppDimens.spaceSm,
+              children: children,
+            ),
+    );
+  }
+
+  /// Alto (con texto normal) bajo el cual el título y los botones dejan de
+  /// caber fijos junto al contenido: teclado abierto con texto ampliado o
+  /// celular horizontal.
+  static const double _minFixedHeight = 236;
+
   @override
   Widget build(BuildContext context) {
+    final divider = Divider(
+      color: AppColors.border,
+      thickness: AppDimens.borderWidth,
+      height: 1,
+    );
+    final header = <Widget>[
+      Padding(
+        padding: onClose == null
+            ? const EdgeInsets.fromLTRB(20, 18, 20, 14)
+            : const EdgeInsets.fromLTRB(20, 12, 12, 12),
+        child: Row(
+          children: <Widget>[
+            Expanded(
+              child: Text(
+                title.toUpperCase(),
+                style: TextStyle(
+                  fontSize: 15,
+                  fontWeight: FontWeight.w900,
+                  letterSpacing: 0.6,
+                  color: AppColors.text,
+                ),
+              ),
+            ),
+            if (onClose != null) ...<Widget>[
+              const SizedBox(width: AppDimens.spaceSm),
+              NeobrutalistIconButton(
+                key: const Key('dialog-close'),
+                icon: Icons.close_rounded,
+                tooltip: 'Cerrar',
+                size: 32,
+                iconSize: 18,
+                onPressed: onClose,
+              ),
+            ],
+          ],
+        ),
+      ),
+      divider,
+    ];
+    final footerButtons = actions != null && actions!.isNotEmpty
+        ? actions!
+        : <Widget>[
+            if (cancelLabel != null)
+              NeobrutalistButton(
+                label: cancelLabel!,
+                variant: NeobrutalistButtonVariant.secondary,
+                onPressed: () => Navigator.of(context).pop(),
+              ),
+            if (confirmLabel != null)
+              NeobrutalistButton(
+                label: confirmLabel!,
+                variant: confirmVariant,
+                onPressed: onConfirm == null
+                    ? null
+                    : () {
+                        onConfirm!.call();
+                        if (closeOnConfirm) {
+                          Navigator.of(context).pop();
+                        }
+                      },
+              ),
+          ];
+    final footer = <Widget>[
+      if (footerButtons.isNotEmpty) ...<Widget>[
+        divider,
+        _buildFooter(context, footerButtons),
+      ],
+    ];
+    final minFixedHeight =
+        _minFixedHeight * MediaQuery.textScalerOf(context).scale(1);
+
     return ConstrainedBox(
       constraints: BoxConstraints(maxWidth: maxWidth),
       child: Container(
@@ -642,115 +1073,49 @@ class NeobrutalistDialog extends StatelessWidget {
           borderRadius: BorderRadius.circular(AppDimens.radius),
           boxShadow: AppShadows.dialog,
         ),
-        child: Column(
-          mainAxisSize: expandContent ? MainAxisSize.max : MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: <Widget>[
-            Padding(
-              padding: onClose == null
-                  ? const EdgeInsets.fromLTRB(20, 18, 20, 14)
-                  : const EdgeInsets.fromLTRB(20, 12, 12, 12),
-              child: Row(
-                children: <Widget>[
+        child: LayoutBuilder(
+          builder: (context, constraints) {
+            // Sin alto suficiente, título y botones se desplazan con el
+            // contenido en vez de taparlo.
+            final scrollsAll =
+                !expandContent && constraints.maxHeight < minFixedHeight;
+            return Column(
+              mainAxisSize: expandContent ? MainAxisSize.max : MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: <Widget>[
+                if (!scrollsAll) ...header,
+                if (expandContent)
                   Expanded(
-                    child: Text(
-                      title.toUpperCase(),
-                      style: TextStyle(
-                        fontSize: 15,
-                        fontWeight: FontWeight.w900,
-                        letterSpacing: 0.6,
-                        color: AppColors.text,
+                    child: Padding(
+                      padding: const EdgeInsets.all(20),
+                      child: content,
+                    ),
+                  )
+                else
+                  // Las claves conservan el foco del formulario cuando el
+                  // teclado hace cambiar de una disposición a la otra.
+                  Flexible(
+                    key: const ValueKey<String>('dialog-scroll'),
+                    child: SingleChildScrollView(
+                      child: Column(
+                        mainAxisSize: MainAxisSize.min,
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        children: <Widget>[
+                          if (scrollsAll) ...header,
+                          Padding(
+                            key: const ValueKey<String>('dialog-content'),
+                            padding: const EdgeInsets.all(20),
+                            child: content,
+                          ),
+                          if (scrollsAll) ...footer,
+                        ],
                       ),
                     ),
                   ),
-                  if (onClose != null) ...<Widget>[
-                    const SizedBox(width: AppDimens.spaceSm),
-                    NeobrutalistIconButton(
-                      key: const Key('dialog-close'),
-                      icon: Icons.close_rounded,
-                      tooltip: 'Cerrar',
-                      size: 32,
-                      iconSize: 18,
-                      onPressed: onClose,
-                    ),
-                  ],
-                ],
-              ),
-            ),
-            Divider(
-              color: AppColors.border,
-              thickness: AppDimens.borderWidth,
-              height: 1,
-            ),
-            if (expandContent)
-              Expanded(
-                child: Padding(
-                  padding: const EdgeInsets.all(20),
-                  child: content,
-                ),
-              )
-            else
-              Flexible(
-                child: SingleChildScrollView(
-                  padding: const EdgeInsets.all(20),
-                  child: content,
-                ),
-              ),
-            if (actions != null && actions!.isNotEmpty) ...<Widget>[
-              Divider(
-                color: AppColors.border,
-                thickness: AppDimens.borderWidth,
-                height: 1,
-              ),
-              Padding(
-                padding: const EdgeInsets.all(AppDimens.spaceLg),
-                child: Wrap(
-                  alignment: WrapAlignment.end,
-                  spacing: AppDimens.spaceMd,
-                  runSpacing: AppDimens.spaceSm,
-                  children: actions!,
-                ),
-              ),
-            ] else if (confirmLabel != null || cancelLabel != null) ...<Widget>[
-              Divider(
-                color: AppColors.border,
-                thickness: AppDimens.borderWidth,
-                height: 1,
-              ),
-              Padding(
-                padding: const EdgeInsets.all(AppDimens.spaceLg),
-                // Wrap alineado a la derecha: igual que el Row cuando caben,
-                // pero en pantallas angostas o con texto ampliado las acciones
-                // bajan de línea en vez de desbordar.
-                child: Wrap(
-                  alignment: WrapAlignment.end,
-                  spacing: AppDimens.spaceMd,
-                  runSpacing: AppDimens.spaceSm,
-                  children: <Widget>[
-                    if (cancelLabel != null)
-                      NeobrutalistButton(
-                        label: cancelLabel!,
-                        variant: NeobrutalistButtonVariant.secondary,
-                        onPressed: () => Navigator.of(context).pop(),
-                      ),
-                    if (confirmLabel != null)
-                      NeobrutalistButton(
-                        label: confirmLabel!,
-                        variant: confirmVariant,
-                        onPressed: onConfirm == null
-                            ? null
-                            : () {
-                                onConfirm!.call();
-                                if (closeOnConfirm) {
-                                  Navigator.of(context).pop();
-                                }
-                              },
-                      ),
-                  ],
-                ),
-              ),
-            ],
-          ],
+                if (!scrollsAll) ...footer,
+              ],
+            );
+          },
         ),
       ),
     );
@@ -762,19 +1127,209 @@ Future<T?> showNeobrutalistDialog<T>({
   required BuildContext context,
   required Widget dialog,
   bool barrierDismissible = true,
-  EdgeInsets insetPadding = const EdgeInsets.all(AppDimens.spaceXl),
+  EdgeInsets? insetPadding,
+  List<ChangeNotifier> controllers = const <ChangeNotifier>[],
 }) {
   return showDialog<T>(
     context: context,
     barrierDismissible: barrierDismissible,
     barrierColor: AppColors.scrim,
-    builder: (_) => Dialog(
+    builder: (context) => Dialog(
       backgroundColor: Colors.transparent,
       elevation: 0,
-      insetPadding: insetPadding,
-      child: dialog,
+      insetPadding:
+          insetPadding ??
+          EdgeInsets.symmetric(
+            horizontal: AppDimens.spaceXl,
+            // Con el celular acostado, todo el alto es para el contenido.
+            vertical: context.isShort ? AppDimens.spaceSm : AppDimens.spaceXl,
+          ),
+      // El teclado ya sube animado. Con la demora propia del diálogo, el campo
+      // se acomodaba antes de que este se achicara y quedaba oculto.
+      insetAnimationDuration: Duration.zero,
+      child: DialogControllers(controllers: controllers, child: dialog),
     ),
   );
+}
+
+/// [AlertDialog] para formularios cortos. Con el celular acostado o con texto
+/// ampliado, el título y los botones se desplazan junto a los campos: fijos, el
+/// teclado no dejaba lugar para lo que se escribe.
+class NeobrutalistFormDialog extends StatefulWidget {
+  const NeobrutalistFormDialog({
+    super.key,
+    required this.title,
+    required this.content,
+    required this.actions,
+  });
+
+  final Widget title;
+  final Widget content;
+  final List<NeobrutalistButton> actions;
+
+  @override
+  State<NeobrutalistFormDialog> createState() => _NeobrutalistFormDialogState();
+}
+
+class _NeobrutalistFormDialogState extends State<NeobrutalistFormDialog> {
+  /// Al girar el celular cambia la disposición: el formulario se conserva.
+  final GlobalKey _contentKey = GlobalKey();
+
+  @override
+  Widget build(BuildContext context) {
+    final buttons = neobrutalistDialogActions(context, widget.actions);
+    final content = KeyedSubtree(key: _contentKey, child: widget.content);
+    final shape = RoundedRectangleBorder(
+      borderRadius: BorderRadius.circular(AppDimens.radius),
+      side: BorderSide(color: AppColors.outline, width: 3),
+    );
+    final scrollsAll =
+        context.isShort || (context.isCompact && context.hasLargeText);
+    if (!scrollsAll) {
+      return AlertDialog(
+        insetPadding: const EdgeInsets.all(AppDimens.spaceXl),
+        backgroundColor: AppColors.surface,
+        shape: shape,
+        title: widget.title,
+        content: content,
+        actions: buttons,
+      );
+    }
+    return Dialog(
+      insetPadding: EdgeInsets.symmetric(
+        horizontal: AppDimens.spaceXl,
+        vertical: context.isShort ? AppDimens.spaceSm : AppDimens.spaceXl,
+      ),
+      insetAnimationDuration: Duration.zero,
+      constraints: const BoxConstraints(minWidth: 280, maxWidth: 560),
+      backgroundColor: AppColors.surface,
+      shape: shape,
+      child: SingleChildScrollView(
+        padding: const EdgeInsets.all(AppDimens.spaceXl),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: <Widget>[
+            Semantics(namesRoute: true, child: widget.title),
+            const SizedBox(height: AppDimens.spaceLg),
+            content,
+            const SizedBox(height: AppDimens.spaceXl),
+            Wrap(
+              alignment: WrapAlignment.end,
+              spacing: AppDimens.spaceSm,
+              runSpacing: AppDimens.spaceSm,
+              children: buttons,
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+/// Libera [controllers] cuando el diálogo ya no está en pantalla. Al cerrarlo
+/// es muy pronto: la animación de salida todavía usa sus campos de texto.
+class DialogControllers extends StatefulWidget {
+  const DialogControllers({
+    super.key,
+    required this.controllers,
+    required this.child,
+  });
+
+  final List<ChangeNotifier> controllers;
+  final Widget child;
+
+  @override
+  State<DialogControllers> createState() => _DialogControllersState();
+}
+
+class _DialogControllersState extends State<DialogControllers> {
+  @override
+  void dispose() {
+    for (final controller in widget.controllers) {
+      controller.dispose();
+    }
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => widget.child;
+}
+
+/// Acciones de un [AlertDialog]: en el celular los botones se reparten la fila
+/// completa (uno por fila con texto ampliado), porque apilados quedaban pegados
+/// entre sí. No usa [NeobrutalistButtonGroup]: [AlertDialog] mide tamaños
+/// intrínsecos y un [LayoutBuilder] no los admite.
+List<Widget> neobrutalistDialogActions(
+  BuildContext context,
+  List<NeobrutalistButton> buttons,
+) {
+  if (!context.isCompact) return buttons;
+  final stacked = context.hasLargeText;
+  Widget fitted(NeobrutalistButton button) => NeobrutalistButtonGroup._fitted(
+    button,
+    icons: stacked,
+    side: AppDimens.spaceSm,
+    direction: Directionality.of(context),
+  );
+  return <Widget>[
+    SizedBox(
+      width: double.maxFinite,
+      child: Flex(
+        direction: stacked ? Axis.vertical : Axis.horizontal,
+        mainAxisSize: MainAxisSize.min,
+        spacing: AppDimens.spaceMd,
+        children: <Widget>[
+          for (final button in buttons)
+            if (stacked)
+              fitted(button)
+            else
+              // Más ancho para la etiqueta más larga.
+              Expanded(flex: button.label.length + 4, child: fitted(button)),
+        ],
+      ),
+    ),
+  ];
+}
+
+/// Título con un distintivo o una acción a la derecha. Con texto ampliado lo
+/// de la derecha baja de línea, para no partir el título a mitad de palabra.
+class NeobrutalistTitleRow extends StatelessWidget {
+  const NeobrutalistTitleRow({
+    super.key,
+    required this.title,
+    this.trailing,
+    this.gap = AppDimens.spaceSm,
+    this.crossAxisAlignment = CrossAxisAlignment.center,
+  });
+
+  final Widget title;
+  final Widget? trailing;
+  final double gap;
+
+  /// Alineación vertical entre ambos cuando comparten línea.
+  final CrossAxisAlignment crossAxisAlignment;
+
+  @override
+  Widget build(BuildContext context) {
+    if (trailing != null && context.hasLargeText) {
+      return Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: <Widget>[
+          title,
+          const SizedBox(height: AppDimens.spaceSm),
+          trailing!,
+        ],
+      );
+    }
+    return Row(
+      crossAxisAlignment: crossAxisAlignment,
+      children: <Widget>[
+        Expanded(child: title),
+        if (trailing != null) ...<Widget>[SizedBox(width: gap), trailing!],
+      ],
+    );
+  }
 }
 
 /// Tarjeta rígida neobrutalista: borde de tinta de 2 px, radio 0, sombra dura
@@ -822,21 +1377,17 @@ class NeobrutalistCard extends StatelessWidget {
           if (title != null) ...<Widget>[
             Padding(
               padding: const EdgeInsets.fromLTRB(16, 14, 16, 12),
-              child: Row(
-                children: <Widget>[
-                  Expanded(
-                    child: Text(
-                      title!.toUpperCase(),
-                      style: TextStyle(
-                        fontSize: 13,
-                        fontWeight: FontWeight.w900,
-                        letterSpacing: 0.6,
-                        color: AppColors.text,
-                      ),
-                    ),
+              child: NeobrutalistTitleRow(
+                title: Text(
+                  title!.toUpperCase(),
+                  style: TextStyle(
+                    fontSize: 13,
+                    fontWeight: FontWeight.w900,
+                    letterSpacing: 0.6,
+                    color: AppColors.text,
                   ),
-                  ?trailing,
-                ],
+                ),
+                trailing: trailing,
               ),
             ),
             Divider(
@@ -1296,6 +1847,30 @@ class NeobrutalistPopupRow extends StatelessWidget {
     final secondaryColor = selected
         ? AppColors.navSelectedFg.withValues(alpha: 0.85)
         : AppColors.mutedStrong;
+    final name = Text(
+      uppercase ? label.toUpperCase() : label,
+      maxLines: 1,
+      overflow: TextOverflow.ellipsis,
+      style: TextStyle(
+        fontSize: 12.5,
+        fontWeight: selected ? FontWeight.w900 : FontWeight.w800,
+        letterSpacing: uppercase ? 0.3 : 0,
+        color: foreground,
+      ),
+    );
+    final detail = subtitle == null || subtitle!.trim().isEmpty
+        ? null
+        : Text(
+            subtitle!,
+            style: TextStyle(
+              fontSize: 11.5,
+              fontWeight: FontWeight.w600,
+              color: secondaryColor,
+              fontFeatures: const <FontFeature>[FontFeature.tabularFigures()],
+            ),
+          );
+    // En el celular el detalle va debajo: al lado dejaba el nombre cortado.
+    final stacked = detail != null && context.isCompact;
 
     return Container(
       constraints: const BoxConstraints(minHeight: 44),
@@ -1320,29 +1895,17 @@ class NeobrutalistPopupRow extends StatelessWidget {
             const SizedBox(width: AppDimens.spaceSm + 2),
           ],
           Expanded(
-            child: Text(
-              uppercase ? label.toUpperCase() : label,
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-              style: TextStyle(
-                fontSize: 12.5,
-                fontWeight: selected ? FontWeight.w900 : FontWeight.w800,
-                letterSpacing: uppercase ? 0.3 : 0,
-                color: foreground,
-              ),
-            ),
+            child: stacked
+                ? Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    mainAxisSize: MainAxisSize.min,
+                    children: <Widget>[name, const SizedBox(height: 2), detail],
+                  )
+                : name,
           ),
-          if (subtitle != null && subtitle!.trim().isNotEmpty) ...<Widget>[
+          if (detail != null && !stacked) ...<Widget>[
             const SizedBox(width: AppDimens.spaceSm),
-            Text(
-              subtitle!,
-              style: TextStyle(
-                fontSize: 11.5,
-                fontWeight: FontWeight.w600,
-                color: secondaryColor,
-                fontFeatures: const <FontFeature>[FontFeature.tabularFigures()],
-              ),
-            ),
+            detail,
           ],
           if (selected) ...<Widget>[
             const SizedBox(width: AppDimens.spaceSm),

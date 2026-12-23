@@ -485,7 +485,8 @@ class _AttendanceScreenState extends State<AttendanceScreen> {
                 border: Border(top: BorderSide(color: AppColors.outline, width: AppDimens.borderWidth)),
                 borderRadius: BorderRadius.vertical(top: Radius.circular(AppDimens.radius * 2)),
               ),
-              padding: const EdgeInsets.fromLTRB(20, 14, 20, 20),
+              // Suma la barra del sistema: con la de tres botones tapaba GUARDAR.
+              padding: EdgeInsets.fromLTRB(20, 14, 20, 20 + MediaQuery.paddingOf(ctx2).bottom),
               child: SingleChildScrollView(
                 child: Column(
                   mainAxisSize: MainAxisSize.min,
@@ -925,8 +926,8 @@ class _AttendanceScreenState extends State<AttendanceScreen> {
                 decoration: BoxDecoration(border: Border(top: BorderSide(color: AppColors.outline, width: 2))),
                 child: Row(
                   children: [
-                    Text('Mostrando ${filteredAbsences.take(8).length} de ${filteredAbsences.length} registros', style: TextStyle(fontWeight: FontWeight.w700, fontSize: 11, color: AppColors.muted)),
-                    const Spacer(),
+                    Expanded(child: Text('Mostrando ${filteredAbsences.take(8).length} de ${filteredAbsences.length} registros', style: TextStyle(fontWeight: FontWeight.w700, fontSize: 11, color: AppColors.muted))),
+                    const SizedBox(width: 8),
                     _PageButton(icon: Icons.chevron_left_rounded, enabled: false, onTap: () {}),
                     const SizedBox(width: 4),
                     _PageButton(label: '1', active: true, onTap: () {}),
@@ -972,9 +973,8 @@ class _AttendanceScreenState extends State<AttendanceScreen> {
                           const SizedBox(height: 2),
                           Text('${s['code']} · ${s['total_classes'] == null ? 'Sin config.' : '${s['total_classes']} clases'} · Mín ${minPct.round()}%', style: TextStyle(fontWeight: FontWeight.w700, fontSize: 11, color: AppColors.muted)),
                           const SizedBox(height: 6),
-                          Row(children: [
+                          Wrap(spacing: 8, runSpacing: 4, crossAxisAlignment: WrapCrossAlignment.center, children: [
                             Container(width: 90, height: 8, decoration: BoxDecoration(border: Border.all(color: AppColors.outline, width: 1.5)), child: pct == null ? Container(color: AppColors.muted.withOpacity(0.2)) : FractionallySizedBox(alignment: Alignment.centerLeft, widthFactor: (pct / 100).clamp(0, 1), child: Container(color: isCrit ? AppColors.error : AppColors.accentYellow))),
-                            const SizedBox(width: 8),
                             Text(pct == null ? 'No configurado' : '${pct.round()}% asistencia', style: TextStyle(fontWeight: FontWeight.w900, fontSize: 12, color: pct == null ? AppColors.muted : (isCrit ? AppColors.error : AppColors.text))),
                           ]),
                           if (remaining != null)
@@ -1470,6 +1470,17 @@ class _MobileAbsenceCard extends StatelessWidget {
   Widget build(BuildContext context) {
     final dd = date.day.toString().padLeft(2, '0');
     final mm = date.month.toString().padLeft(2, '0');
+    final day = Container(
+      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+      decoration: BoxDecoration(color: AppColors.bg, border: Border.all(color: AppColors.outline, width: 1.5), borderRadius: BorderRadius.circular(4)),
+      child: Text('$dd/$mm', style: TextStyle(fontWeight: FontWeight.w900, fontSize: 12, color: AppColors.text)),
+    );
+    final status = Container(
+      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+      decoration: BoxDecoration(color: justified ? AppColors.infoTint : AppColors.errorTint, border: Border.all(color: AppColors.outline, width: 1.5), borderRadius: BorderRadius.circular(4)),
+      child: Text(justified ? 'JUSTIFICADA' : 'INJUSTIFICADA', textAlign: TextAlign.center, style: TextStyle(fontSize: 10, fontWeight: FontWeight.w900, color: AppColors.text)),
+    );
+    final action = Text(justified ? 'Ver' : 'Justificar →', style: TextStyle(fontWeight: FontWeight.w800, fontSize: 11, color: justified ? AppColors.text : AppColors.accentBlue, decoration: TextDecoration.underline));
     return InkWell(
       borderRadius: BorderRadius.circular(AppDimens.radius),
       onTap: onTap,
@@ -1482,27 +1493,13 @@ class _MobileAbsenceCard extends StatelessWidget {
           boxShadow: [AppShadows.hard3],
         ),
         child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            Row(
-              children: [
-                Container(
-                  padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
-                  decoration: BoxDecoration(color: AppColors.bg, border: Border.all(color: AppColors.outline, width: 1.5), borderRadius: BorderRadius.circular(4)),
-                  child: Text('$dd/$mm', style: TextStyle(fontWeight: FontWeight.w900, fontSize: 12, color: AppColors.text)),
-                ),
-                const SizedBox(width: 8),
-                Expanded(
-                  child: Container(
-                    padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
-                    decoration: BoxDecoration(color: justified ? AppColors.infoTint : AppColors.errorTint, border: Border.all(color: AppColors.outline, width: 1.5), borderRadius: BorderRadius.circular(4)),
-                    child: Text(justified ? 'JUSTIFICADA' : 'INJUSTIFICADA', textAlign: TextAlign.center, style: TextStyle(fontSize: 10, fontWeight: FontWeight.w900, color: AppColors.text)),
-                  ),
-                ),
-                const SizedBox(width: 8),
-                Text(justified ? 'Ver' : 'Justificar →', style: TextStyle(fontWeight: FontWeight.w800, fontSize: 11, color: justified ? AppColors.text : AppColors.accentBlue, decoration: TextDecoration.underline)),
-              ],
-            ),
+            // Con texto ampliado el estado no cabe entre la fecha y la acción.
+            if (context.hasLargeText)
+              Wrap(spacing: 8, runSpacing: 8, crossAxisAlignment: WrapCrossAlignment.center, children: [day, status, action])
+            else
+              Row(children: [day, const SizedBox(width: 8), Expanded(child: status), const SizedBox(width: 8), action]),
             const SizedBox(height: 10),
             Text(subjectName, style: TextStyle(fontWeight: FontWeight.w900, fontSize: 13, color: AppColors.text)),
             const SizedBox(height: 4),

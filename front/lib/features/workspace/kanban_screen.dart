@@ -4,6 +4,8 @@
 // sellos de prioridad, etiquetas engrapadas y arrastre con feedback rígido.
 // Consume tokens de core/theme/app_theme.dart y core/widgets/neobrutalism.dart.
 
+import 'dart:math' as math;
+
 import 'package:flutter/material.dart';
 
 import '../../core/common_widgets.dart';
@@ -108,6 +110,10 @@ _ColumnPlateStyle _plateStyleFor(String title) {
   }
 }
 
+/// Botones de las fichas en el celular: los 26–30 px de escritorio eran muy
+/// chicos para el dedo.
+const double _kCompactTouchSize = 40;
+
 class KanbanScreen extends StatefulWidget {
   const KanbanScreen({super.key, this.groupId, SocialService? service})
     : _serviceOverride = service;
@@ -134,7 +140,7 @@ class _KanbanScreenState extends State<KanbanScreen>
   List<TodoTask> _realDone = const [];
   bool _creatingReal = false;
 
-  final PageController _pageController = PageController();
+  PageController _pageController = PageController();
   int _selectedColumn = 0;
 
   @override
@@ -142,6 +148,18 @@ class _KanbanScreenState extends State<KanbanScreen>
     super.initState();
     _social = widget._serviceOverride ?? SocialService();
     if (_isRealGroup) _loadReal();
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    // Al girar el celular se desarman las páginas: las próximas parten en la
+    // columna elegida y no en la primera.
+    if (!context.isCompact && _pageController.hasClients) {
+      final previous = _pageController;
+      WidgetsBinding.instance.addPostFrameCallback((_) => previous.dispose());
+      _pageController = PageController(initialPage: _selectedColumn);
+    }
   }
 
   bool get _isRealGroup {
@@ -261,6 +279,7 @@ class _KanbanScreenState extends State<KanbanScreen>
     GroupMember? selected;
     final ok = await showNeobrutalistDialog<bool>(
       context: context,
+      controllers: [ctrl],
       dialog: NeobrutalistDialog(
         title: 'NUEVA TAREA',
         confirmLabel: 'Crear',
@@ -312,7 +331,6 @@ class _KanbanScreenState extends State<KanbanScreen>
       ),
     );
     final title = ctrl.text.trim();
-    ctrl.dispose();
     if (ok != true || !mounted) return;
     if (title.isEmpty) return;
     setState(() => _creatingReal = true);
@@ -352,6 +370,7 @@ class _KanbanScreenState extends State<KanbanScreen>
     String next = status;
     final ok = await showNeobrutalistDialog<bool>(
       context: context,
+      controllers: [ctrl],
       dialog: NeobrutalistDialog(
         title: 'EDITAR TAREA',
         confirmLabel: 'Guardar',
@@ -393,7 +412,6 @@ class _KanbanScreenState extends State<KanbanScreen>
       ),
     );
     final newTitle = ctrl.text.trim();
-    ctrl.dispose();
     if (ok != true || !mounted) return;
     if (newTitle.isEmpty) return;
     try {
@@ -712,7 +730,6 @@ class _KanbanScreenState extends State<KanbanScreen>
 
   @override
   Widget build(BuildContext context) {
-    final breakpoint = context.breakpoint;
     return Scaffold(
       backgroundColor: AppColors.bg,
       body: SafeArea(
@@ -721,22 +738,12 @@ class _KanbanScreenState extends State<KanbanScreen>
           children: [
             if (!_isRealGroup) ...[
               _buildRealPanel(),
-              Expanded(
-                child: breakpoint == AppBreakpoint.compact
-                    ? _buildCompactBoard()
-                    : _buildWideBoard(
-                        expanded: breakpoint == AppBreakpoint.expanded,
-                      ),
-              ),
+              Expanded(child: _buildBoard()),
             ] else ...[
               Expanded(
                 child: _loadingReal || _realError != null
                     ? _buildRealLists()
-                    : breakpoint == AppBreakpoint.compact
-                    ? _buildCompactBoard()
-                    : _buildWideBoard(
-                        expanded: breakpoint == AppBreakpoint.expanded,
-                      ),
+                    : _buildBoard(),
               ),
             ],
           ],
@@ -854,6 +861,47 @@ class _KanbanScreenState extends State<KanbanScreen>
   // Layout
   // ---------------------------------------------------------------------------
 
+  Widget _buildBoard() {
+    if (context.isCompact) return _buildCompactBoard();
+    if (context.isShort) return _buildShortBoard();
+    return _buildWideBoard(expanded: context.isExpanded);
+  }
+
+  /// Celular acostado: se desplaza la página completa y cada columna mide lo
+  /// que ocupan sus fichas. Con el título fijo no quedaba lugar para ninguna.
+  Widget _buildShortBoard() {
+    return SingleChildScrollView(
+      padding: const EdgeInsets.symmetric(vertical: AppDimens.spaceLg),
+      physics: const BouncingScrollPhysics(),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Padding(
+            padding: const EdgeInsets.symmetric(horizontal: AppDimens.spaceLg),
+            child: _buildBoardHeader(compact: true),
+          ),
+          SingleChildScrollView(
+            scrollDirection: Axis.horizontal,
+            physics: const BouncingScrollPhysics(),
+            // El margen va dentro del scroll: así no recorta las sombras.
+            padding: const EdgeInsets.all(AppDimens.spaceLg),
+            child: Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              spacing: AppDimens.spaceMd,
+              children: [
+                for (var i = 0; i < _columns.length; i++)
+                  SizedBox(
+                    width: 328,
+                    child: _buildColumn(i, fitsContent: true),
+                  ),
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
   Widget _buildWideBoard({required bool expanded}) {
     return MaxWidthContainer(
       maxWidth: AppDimens.contentMaxWidth,
@@ -878,51 +926,88 @@ class _KanbanScreenState extends State<KanbanScreen>
     );
   }
 
+  /// Al bajar por las fichas primero se va el título, y la columna gana ese
+  /// alto: fijo, en un celular bajo dejaba una sola ficha a la vista.
   Widget _buildCompactBoard() {
-    return Padding(
-      padding: const EdgeInsets.fromLTRB(
-        AppDimens.spaceLg,
-        AppDimens.spaceXl,
-        AppDimens.spaceLg,
-        0,
-      ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          _buildBoardHeader(compact: true),
-          const SizedBox(height: AppDimens.spaceLg),
-          _buildCompactTabs(),
-          const SizedBox(height: AppDimens.spaceLg),
-          Expanded(
-            child: PageView.builder(
-              controller: _pageController,
-              physics: const BouncingScrollPhysics(),
-              onPageChanged: (index) => setState(() => _selectedColumn = index),
-              itemCount: _columns.length,
-              itemBuilder: (context, index) {
-                final column = _columns[index];
-                return Padding(
-                  padding: const EdgeInsets.only(bottom: AppDimens.spaceLg),
-                  child: _KanbanColumn(
-                    column: column,
-                    onAdd: () => _openNewTaskSheet(column),
-                    onAcceptTask: (task) =>
-                        _moveTask(task, _columnOf(task), column),
-                    onMoveLeft: index > 0
-                        ? (task) => _moveTask(task, column, _columns[index - 1])
-                        : null,
-                    onMoveRight: index < _columns.length - 1
-                        ? (task) => _moveTask(task, column, _columns[index + 1])
-                        : null,
-                    onMenu: _cardMenu,
-                    dragEnabled: !_showingRealBoard,
-                  ),
-                );
-              },
-            ),
+    const side = EdgeInsets.symmetric(horizontal: AppDimens.spaceLg);
+    const gap = SizedBox(height: AppDimens.spaceLg);
+    const halfGap = SizedBox(height: AppDimens.spaceSm);
+    // Con texto ampliado las pestañas ocupan varias filas: se van con el título.
+    final large = context.hasLargeText;
+    final tabs = Padding(padding: side, child: _buildCompactTabs());
+    // Alto para la placa y parte de una ficha aunque el título llene la vista.
+    final minHeight = 120 * MediaQuery.textScalerOf(context).scale(1);
+    return NestedScrollView(
+      headerSliverBuilder: (context, _) => [
+        SliverToBoxAdapter(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              const SizedBox(height: AppDimens.spaceXl),
+              Padding(padding: side, child: _buildBoardHeader(compact: true)),
+              halfGap,
+              if (large) ...[halfGap, tabs, halfGap],
+            ],
           ),
-        ],
+        ),
+      ],
+      body: LayoutBuilder(
+        builder: (context, box) {
+          final height = math.max(box.maxHeight, minHeight);
+          return OverflowBox(
+            alignment: Alignment.topCenter,
+            minHeight: height,
+            maxHeight: height,
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                halfGap,
+                if (!large) ...[tabs, gap],
+                Expanded(child: _buildColumnPages()),
+              ],
+            ),
+          );
+        },
       ),
+    );
+  }
+
+  Widget _buildColumnPages() {
+    return PageView.builder(
+      controller: _pageController,
+      physics: const BouncingScrollPhysics(),
+      onPageChanged: (index) => setState(() => _selectedColumn = index),
+      itemCount: _columns.length,
+      itemBuilder: (context, index) {
+        return Padding(
+          // Margen por página: el PageView recortaba la sombra.
+          padding: const EdgeInsets.fromLTRB(
+            AppDimens.spaceLg,
+            0,
+            AppDimens.spaceLg,
+            AppDimens.spaceLg,
+          ),
+          child: _buildColumn(index),
+        );
+      },
+    );
+  }
+
+  Widget _buildColumn(int index, {bool fitsContent = false}) {
+    final column = _columns[index];
+    return _KanbanColumn(
+      column: column,
+      onAdd: () => _openNewTaskSheet(column),
+      onAcceptTask: (task) => _moveTask(task, _columnOf(task), column),
+      onMoveLeft: index > 0
+          ? (task) => _moveTask(task, column, _columns[index - 1])
+          : null,
+      onMoveRight: index < _columns.length - 1
+          ? (task) => _moveTask(task, column, _columns[index + 1])
+          : null,
+      onMenu: _cardMenu,
+      dragEnabled: !_showingRealBoard,
+      fitsContent: fitsContent,
     );
   }
 
@@ -936,20 +1021,7 @@ class _KanbanScreenState extends State<KanbanScreen>
               padding: const EdgeInsets.symmetric(
                 horizontal: AppDimens.spaceXs + 2,
               ),
-              child: _KanbanColumn(
-                column: _columns[i],
-                onAdd: () => _openNewTaskSheet(_columns[i]),
-                onAcceptTask: (task) =>
-                    _moveTask(task, _columnOf(task), _columns[i]),
-                onMoveLeft: i > 0
-                    ? (task) => _moveTask(task, _columns[i], _columns[i - 1])
-                    : null,
-                onMoveRight: i < _columns.length - 1
-                    ? (task) => _moveTask(task, _columns[i], _columns[i + 1])
-                    : null,
-                onMenu: _cardMenu,
-                dragEnabled: !_showingRealBoard,
-              ),
+              child: _buildColumn(i),
             ),
           ),
       ],
@@ -968,20 +1040,7 @@ class _KanbanScreenState extends State<KanbanScreen>
               padding: EdgeInsets.only(
                 right: i == _columns.length - 1 ? 0 : AppDimens.spaceMd,
               ),
-              child: _KanbanColumn(
-                column: _columns[i],
-                onAdd: () => _openNewTaskSheet(_columns[i]),
-                onAcceptTask: (task) =>
-                    _moveTask(task, _columnOf(task), _columns[i]),
-                onMoveLeft: i > 0
-                    ? (task) => _moveTask(task, _columns[i], _columns[i - 1])
-                    : null,
-                onMoveRight: i < _columns.length - 1
-                    ? (task) => _moveTask(task, _columns[i], _columns[i + 1])
-                    : null,
-                onMenu: _cardMenu,
-                dragEnabled: !_showingRealBoard,
-              ),
+              child: _buildColumn(i),
             ),
           ),
       ],
@@ -1045,24 +1104,39 @@ class _KanbanScreenState extends State<KanbanScreen>
   }
 
   Widget _buildCompactTabs() {
-    return Wrap(
-      spacing: AppDimens.spaceSm,
-      runSpacing: AppDimens.spaceSm,
+    // Las tres columnas en una fila; con texto ampliado, en las que hagan falta.
+    final large = context.hasLargeText;
+    final chips = [
+      for (var i = 0; i < _columns.length; i++)
+        _BoardTabChip(
+          label: '${_columns[i].title} (${_columns[i].tasks.length})',
+          style: _plateStyleFor(_columns[i].title),
+          active: _selectedColumn == i,
+          fill: !large,
+          onTap: () {
+            setState(() => _selectedColumn = i);
+            _pageController.animateToPage(
+              i,
+              duration: AppMotion.expand,
+              curve: AppMotion.standard,
+            );
+          },
+        ),
+    ];
+    if (large) {
+      return Wrap(
+        spacing: AppDimens.spaceSm,
+        runSpacing: AppDimens.spaceSm,
+        children: chips,
+      );
+    }
+    return Row(
       children: [
-        for (var i = 0; i < _columns.length; i++)
-          _BoardTabChip(
-            label: '${_columns[i].title} (${_columns[i].tasks.length})',
-            style: _plateStyleFor(_columns[i].title),
-            active: _selectedColumn == i,
-            onTap: () {
-              setState(() => _selectedColumn = i);
-              _pageController.animateToPage(
-                i,
-                duration: AppMotion.expand,
-                curve: AppMotion.standard,
-              );
-            },
-          ),
+        for (var i = 0; i < chips.length; i++) ...[
+          if (i > 0) const SizedBox(width: AppDimens.spaceSm),
+          // Ancho según el largo de la etiqueta, para no achicar ninguna.
+          Expanded(flex: chips[i].label.length, child: chips[i]),
+        ],
       ],
     );
   }
@@ -1081,6 +1155,7 @@ class _KanbanColumn extends StatelessWidget {
     this.onMoveRight,
     this.onMenu,
     this.dragEnabled = true,
+    this.fitsContent = false,
   });
 
   final _KanbanColumnData column;
@@ -1093,6 +1168,9 @@ class _KanbanColumn extends StatelessWidget {
   /// Sin drag en modo real (el movimiento es explícito por flechas/menú
   /// con PATCH): evita duplicados y fichas flotantes.
   final bool dragEnabled;
+
+  /// Mide lo que ocupan sus fichas, sin scroll propio.
+  final bool fitsContent;
 
   @override
   Widget build(BuildContext context) {
@@ -1111,18 +1189,30 @@ class _KanbanColumn extends StatelessWidget {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          _buildPlateHeader(style),
-          Expanded(child: _buildDropZone(context)),
+          _buildPlateHeader(
+            style,
+            showCode: !context.hasLargeText,
+            compact: context.scrollsWholePage,
+          ),
+          if (fitsContent)
+            _buildDropZone(context)
+          else
+            Expanded(child: _buildDropZone(context)),
         ],
       ),
     );
   }
 
-  Widget _buildPlateHeader(_ColumnPlateStyle style) {
+  /// Con texto ampliado se omite el código: el nombre de la columna va antes.
+  Widget _buildPlateHeader(
+    _ColumnPlateStyle style, {
+    required bool showCode,
+    required bool compact,
+  }) {
     return Container(
-      padding: const EdgeInsets.symmetric(
+      padding: EdgeInsets.symmetric(
         horizontal: AppDimens.spaceMd,
-        vertical: 10,
+        vertical: compact ? 6 : 10,
       ),
       decoration: BoxDecoration(
         color: style.color,
@@ -1137,8 +1227,10 @@ class _KanbanColumn extends StatelessWidget {
         children: [
           Icon(style.icon, size: 16, color: style.foreground),
           const SizedBox(width: AppDimens.spaceSm),
-          _PlateCodeTag(code: column.code, background: AppColors.surface),
-          const SizedBox(width: AppDimens.spaceSm),
+          if (showCode) ...[
+            _PlateCodeTag(code: column.code, background: AppColors.surface),
+            const SizedBox(width: AppDimens.spaceSm),
+          ],
           Expanded(
             child: Text(
               column.title.toUpperCase(),
@@ -1158,7 +1250,7 @@ class _KanbanColumn extends StatelessWidget {
           NeobrutalistIconButton(
             icon: Icons.add_rounded,
             tooltip: 'Agregar ficha',
-            size: 30,
+            size: compact ? _kCompactTouchSize : 30,
             onPressed: onAdd,
           ),
         ],
@@ -1170,9 +1262,16 @@ class _KanbanColumn extends StatelessWidget {
     final content = Stack(
       children: [
         if (column.tasks.isEmpty)
-          const Positioned.fill(child: _EmptyPlate())
+          fitsContent
+              ? const Padding(
+                  padding: EdgeInsets.symmetric(vertical: AppDimens.spaceXl),
+                  child: _EmptyPlate(),
+                )
+              : const Positioned.fill(child: _EmptyPlate())
         else
           ListView.builder(
+            shrinkWrap: fitsContent,
+            physics: fitsContent ? const NeverScrollableScrollPhysics() : null,
             padding: const EdgeInsets.fromLTRB(
               AppDimens.spaceSm + 2,
               AppDimens.spaceSm + 2,
@@ -1288,10 +1387,54 @@ class _TaskCardState extends State<_TaskCard> {
   bool _pressed = false;
   bool _hovered = false;
 
+  /// Menú de la ficha real o, si solo se puede arrastrar, su indicador.
+  Widget _buildMenu({required bool compact}) {
+    if (!widget.task.isReal || widget.onMenu == null) {
+      return Icon(
+        Icons.drag_indicator_rounded,
+        size: 15,
+        color: AppColors.muted,
+      );
+    }
+    final icon = Icon(
+      Icons.more_vert_rounded,
+      size: compact ? 20 : 15,
+      color: AppColors.mutedStrong,
+    );
+    return InkWell(
+      onTap: widget.onMenu,
+      borderRadius: BorderRadius.circular(12),
+      child: compact
+          ? SizedBox(
+              width: _kCompactTouchSize,
+              height: _kCompactTouchSize,
+              child: Align(alignment: Alignment.centerRight, child: icon),
+            )
+          : Padding(padding: const EdgeInsets.all(2), child: icon),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final dragging = widget.dragging;
     final pressed = _pressed && !dragging;
+    final compact = context.scrollsWholePage;
+    final menu = _buildMenu(compact: compact);
+    final title = Text(
+      widget.task.title,
+      style: TextStyle(
+        fontWeight: FontWeight.w800,
+        fontSize: 13,
+        height: 1.25,
+        color: AppColors.text,
+      ),
+    );
+    // En el celular, sin etiquetas, el menú comparte la fila del título en vez
+    // de gastar una casi vacía.
+    final menuBesideTitle =
+        compact &&
+        widget.task.priority == null &&
+        widget.task.subject.trim().isEmpty;
 
     final List<BoxShadow> shadow;
     if (dragging) {
@@ -1335,69 +1478,59 @@ class _TaskCardState extends State<_TaskCard> {
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              Row(
-                children: [
-                  if (widget.task.priority != null)
-                    _PrioritySticker(priority: widget.task.priority!),
-                  if (widget.task.priority != null) const Spacer(),
-                  if (widget.task.priority == null) const Spacer(),
-                  if (widget.task.subject.trim().isNotEmpty) ...[
-                    _PlateCodeTag(
-                      code: widget.task.subject,
-                      background: AppColors.bg,
-                    ),
-                    const SizedBox(width: AppDimens.spaceSm),
+              if (menuBesideTitle)
+                Row(
+                  children: [
+                    Expanded(child: title),
+                    menu,
                   ],
-                  if (widget.task.isReal && widget.onMenu != null)
-                    InkWell(
-                      onTap: widget.onMenu,
-                      borderRadius: BorderRadius.circular(12),
-                      child: Padding(
-                        padding: EdgeInsets.all(2),
-                        child: Icon(
-                          Icons.more_vert_rounded,
-                          size: 15,
-                          color: AppColors.mutedStrong,
-                        ),
+                )
+              else ...[
+                Row(
+                  children: [
+                    if (widget.task.priority != null)
+                      _PrioritySticker(priority: widget.task.priority!),
+                    if (widget.task.priority != null) const Spacer(),
+                    if (widget.task.priority == null) const Spacer(),
+                    if (widget.task.subject.trim().isNotEmpty) ...[
+                      _PlateCodeTag(
+                        code: widget.task.subject,
+                        background: AppColors.bg,
                       ),
-                    )
-                  else
-                    Icon(
-                      Icons.drag_indicator_rounded,
-                      size: 15,
-                      color: AppColors.muted,
-                    ),
-                ],
-              ),
-              const SizedBox(height: AppDimens.spaceSm),
-              Text(
-                widget.task.title,
-                style: TextStyle(
-                  fontWeight: FontWeight.w800,
-                  fontSize: 13,
-                  height: 1.25,
-                  color: AppColors.text,
+                      const SizedBox(width: AppDimens.spaceSm),
+                    ],
+                    menu,
+                  ],
                 ),
-              ),
-              const SizedBox(height: 10),
+                const SizedBox(height: AppDimens.spaceSm),
+                title,
+              ],
+              SizedBox(height: menuBesideTitle ? AppDimens.spaceXs : 10),
               Row(
                 children: [
-                  Flexible(child: _AssigneeSticker(name: widget.task.assignee)),
-                  const Spacer(),
+                  Expanded(
+                    child: Align(
+                      alignment: Alignment.centerLeft,
+                      child: _AssigneeSticker(name: widget.task.assignee),
+                    ),
+                  ),
+                  const SizedBox(width: AppDimens.spaceSm),
                   if (widget.onMoveLeft != null) ...[
                     NeobrutalistIconButton(
                       icon: Icons.arrow_back_rounded,
                       tooltip: 'Mover a columna anterior',
-                      size: 26,
+                      size: compact ? _kCompactTouchSize : 26,
                       onPressed: widget.onMoveLeft,
                     ),
-                    const SizedBox(width: AppDimens.spaceXs),
+                    SizedBox(
+                      width: compact ? AppDimens.spaceSm : AppDimens.spaceXs,
+                    ),
                   ],
                   if (widget.onMoveRight != null)
                     NeobrutalistIconButton(
                       icon: Icons.arrow_forward_rounded,
                       tooltip: 'Mover a columna siguiente',
-                      size: 26,
+                      size: compact ? _kCompactTouchSize : 26,
                       onPressed: widget.onMoveRight,
                     ),
                 ],
@@ -1524,12 +1657,15 @@ class _AssigneeSticker extends StatelessWidget {
               border: Border.all(color: AppColors.outline, width: 1.5),
               borderRadius: BorderRadius.circular(2),
             ),
-            child: Text(
-              initial,
-              style: TextStyle(
-                fontSize: 9,
-                fontWeight: FontWeight.w900,
-                color: AppColors.text,
+            child: FittedBox(
+              fit: BoxFit.scaleDown,
+              child: Text(
+                initial,
+                style: TextStyle(
+                  fontSize: 9,
+                  fontWeight: FontWeight.w900,
+                  color: AppColors.text,
+                ),
               ),
             ),
           ),
@@ -1666,12 +1802,16 @@ class _BoardTabChip extends StatefulWidget {
     required this.style,
     required this.active,
     required this.onTap,
+    this.fill = false,
   });
 
   final String label;
   final _ColumnPlateStyle style;
   final bool active;
   final VoidCallback onTap;
+
+  /// Ocupa el ancho asignado, sin ícono y con alto cómodo para el dedo.
+  final bool fill;
 
   @override
   State<_BoardTabChip> createState() => _BoardTabChipState();
@@ -1709,7 +1849,11 @@ class _BoardTabChipState extends State<_BoardTabChip> {
               _pressed ? AppShadows.offsetBadge.dy : 0,
               0,
             ),
-            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 7),
+            constraints: BoxConstraints(minHeight: widget.fill ? 44 : 0),
+            padding: EdgeInsets.symmetric(
+              horizontal: widget.fill ? 5 : 10,
+              vertical: 7,
+            ),
             decoration: BoxDecoration(
               color: background,
               border: Border.all(
@@ -1721,20 +1865,25 @@ class _BoardTabChipState extends State<_BoardTabChip> {
             ),
             child: Row(
               mainAxisSize: MainAxisSize.min,
+              mainAxisAlignment: MainAxisAlignment.center,
               children: [
-                if (widget.active) ...[
+                if (widget.active && !widget.fill) ...[
                   Icon(widget.style.icon, size: 13, color: foreground),
                   const SizedBox(width: AppDimens.spaceXs + 2),
                 ],
-                Text(
-                  widget.label.toUpperCase(),
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: TextStyle(
-                    fontSize: 10,
-                    fontWeight: FontWeight.w900,
-                    letterSpacing: 0.6,
-                    color: foreground,
+                Flexible(
+                  child: FittedBox(
+                    fit: BoxFit.scaleDown,
+                    child: Text(
+                      widget.label.toUpperCase(),
+                      maxLines: 1,
+                      style: TextStyle(
+                        fontSize: 10,
+                        fontWeight: FontWeight.w900,
+                        letterSpacing: 0.6,
+                        color: foreground,
+                      ),
+                    ),
                   ),
                 ),
               ],

@@ -393,11 +393,12 @@ void main() {
 
     final outerList = find.byWidgetPredicate(
       (widget) =>
-          widget is ListView && widget.scrollDirection == Axis.horizontal,
+          widget is SingleChildScrollView &&
+          widget.scrollDirection == Axis.horizontal,
     );
     expect(outerList, findsOneWidget);
     expect(
-      tester.widget<ListView>(outerList).physics,
+      tester.widget<SingleChildScrollView>(outerList).physics,
       isA<BouncingScrollPhysics>(),
     );
 
@@ -415,6 +416,35 @@ void main() {
     expect(position.pixels, greaterThan(0));
     expect(tester.takeException(), isNull);
   });
+
+  for (final (name, size) in [
+    ('parado', const Size(360, 640)),
+    ('acostado', const Size(800, 360)),
+  ]) {
+    testWidgets('en el movil $name la pagina baja al arrastrar sobre un '
+        'semestre', (tester) async {
+      // Cada semestre tenía su propio scroll vertical: se quedaba con el gesto
+      // y no se podía llegar al resto de la malla.
+      await pumpCurriculum(tester, size);
+
+      final title = find.text('SEMESTRE 1');
+      final area = tester.getRect(title);
+      if (area.bottom + 60 > size.height) {
+        // Acostado, primero hay que pasar la cabecera.
+        await tester.dragFrom(const Offset(200, 100), const Offset(0, -160));
+        await tester.pumpAndSettle();
+      }
+      final before = tester.getTopLeft(title).dy;
+      await tester.dragFrom(
+        tester.getCenter(title) + const Offset(0, 60),
+        const Offset(0, -160),
+      );
+      await tester.pumpAndSettle();
+
+      expect(tester.getTopLeft(title).dy, lessThan(before - 100));
+      expect(tester.takeException(), isNull);
+    });
+  }
 
   testWidgets('telefono angosto conserva la fila con scroll sin desbordes', (
     tester,

@@ -107,6 +107,12 @@ class _CareerComboboxState extends State<CareerCombobox> {
   @override
   Widget build(BuildContext context) {
     final suggestions = _suggestions;
+    // En el celular el campo sube lo justo para que el teclado no deje ocultas
+    // las sugerencias.
+    final below =
+        suggestions.isNotEmpty && context.isCompact && !context.isShort
+        ? 160.0
+        : 20.0;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       mainAxisSize: MainAxisSize.min,
@@ -120,6 +126,7 @@ class _CareerComboboxState extends State<CareerCombobox> {
             controller: widget.controller,
             textInputAction: TextInputAction.next,
             inputFormatters: [LengthLimitingTextInputFormatter(200)],
+            scrollPadding: EdgeInsets.fromLTRB(20, 20, 20, below),
             style: TextStyle(
               fontWeight: FontWeight.w700,
               fontSize: 14,
@@ -156,6 +163,7 @@ class _CareerComboboxState extends State<CareerCombobox> {
                   NeobrutalistButton(
                     key: ValueKey('career-suggestion-${suggestions[i]}'),
                     label: suggestions[i],
+                    labelLines: 3,
                     variant: NeobrutalistButtonVariant.secondary,
                     padding: const EdgeInsets.symmetric(
                       horizontal: AppDimens.spaceSm,

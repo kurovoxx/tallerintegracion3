@@ -292,37 +292,42 @@ class _DayCell extends StatelessWidget {
               width: isToday ? AppDimens.borderWidthThick : 1.5,
             ),
           ),
-          child: Stack(
-            children: [
-              Center(
-                child: Text(
-                  '${day.day}',
-                  style: TextStyle(
-                    fontWeight: hasEvaluations || isToday
-                        ? FontWeight.w900
-                        : FontWeight.w700,
-                    fontSize: 13,
-                    color: foreground,
-                  ),
-                ),
-              ),
-              if (hasEvaluations)
-                Positioned(
-                  right: 3,
-                  top: 2,
+          // La celda no crece con el texto: más grande, el contador se montaba
+          // sobre el número.
+          child: MediaQuery.withClampedTextScaling(
+            maxScaleFactor: 1.4,
+            child: Stack(
+              children: [
+                Center(
                   child: Text(
-                    '$count',
-                    key: ValueKey(
-                      'evaluations-calendar-count-${formatIsoDate(day)}',
-                    ),
+                    '${day.day}',
                     style: TextStyle(
-                      fontWeight: FontWeight.w900,
-                      fontSize: 9,
+                      fontWeight: hasEvaluations || isToday
+                          ? FontWeight.w900
+                          : FontWeight.w700,
+                      fontSize: 13,
                       color: foreground,
                     ),
                   ),
                 ),
-            ],
+                if (hasEvaluations)
+                  Positioned(
+                    right: 3,
+                    top: 2,
+                    child: Text(
+                      '$count',
+                      key: ValueKey(
+                        'evaluations-calendar-count-${formatIsoDate(day)}',
+                      ),
+                      style: TextStyle(
+                        fontWeight: FontWeight.w900,
+                        fontSize: 9,
+                        color: foreground,
+                      ),
+                    ),
+                  ),
+              ],
+            ),
           ),
         ),
       ),
@@ -603,12 +608,23 @@ class _ScheduleEvaluationDialogState extends State<ScheduleEvaluationDialog> {
   @override
   Widget build(BuildContext context) {
     final canSubmit = _createNew || _picked != null;
-    return AlertDialog(
-      backgroundColor: AppColors.surface,
-      shape: RoundedRectangleBorder(
-        borderRadius: BorderRadius.circular(AppDimens.radius),
-        side: BorderSide(color: AppColors.outline, width: 3),
-      ),
+    final assignExisting = NeobrutalistButton(
+      key: const ValueKey('schedule-mode-existing'),
+      label: 'Asignar existente',
+      variant: _createNew
+          ? NeobrutalistButtonVariant.secondary
+          : NeobrutalistButtonVariant.primary,
+      onPressed: () => setState(() => _createNew = false),
+    );
+    final createNew = NeobrutalistButton(
+      key: const ValueKey('schedule-mode-new'),
+      label: 'Nueva evaluación',
+      variant: _createNew
+          ? NeobrutalistButtonVariant.primary
+          : NeobrutalistButtonVariant.secondary,
+      onPressed: () => setState(() => _createNew = true),
+    );
+    return NeobrutalistFormDialog(
       title: Text(
         'PROGRAMAR · ${formatLongDayEs(widget.day).toUpperCase()}',
         style: TextStyle(
@@ -627,28 +643,23 @@ class _ScheduleEvaluationDialogState extends State<ScheduleEvaluationDialog> {
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
                 if (widget.undated.isNotEmpty) ...[
-                  Wrap(
-                    spacing: AppDimens.spaceSm,
-                    runSpacing: AppDimens.spaceSm,
-                    children: [
-                      NeobrutalistButton(
-                        key: const ValueKey('schedule-mode-existing'),
-                        label: 'Asignar existente',
-                        variant: _createNew
-                            ? NeobrutalistButtonVariant.secondary
-                            : NeobrutalistButtonVariant.primary,
-                        onPressed: () => setState(() => _createNew = false),
-                      ),
-                      NeobrutalistButton(
-                        key: const ValueKey('schedule-mode-new'),
-                        label: 'Nueva evaluación',
-                        variant: _createNew
-                            ? NeobrutalistButtonVariant.primary
-                            : NeobrutalistButtonVariant.secondary,
-                        onPressed: () => setState(() => _createNew = true),
-                      ),
-                    ],
-                  ),
+                  // En el celular no caben uno al lado del otro: van apilados y
+                  // del mismo ancho.
+                  if (context.isCompact)
+                    Column(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        assignExisting,
+                        const SizedBox(height: AppDimens.spaceSm),
+                        createNew,
+                      ],
+                    )
+                  else
+                    Wrap(
+                      spacing: AppDimens.spaceSm,
+                      runSpacing: AppDimens.spaceSm,
+                      children: [assignExisting, createNew],
+                    ),
                   const SizedBox(height: AppDimens.spaceMd),
                 ],
                 if (!_createNew) ...[

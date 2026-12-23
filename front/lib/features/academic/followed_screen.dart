@@ -168,6 +168,7 @@ class _FollowedScreenState extends State<FollowedScreen> {
               for (final group in adminGroups) ...[
                 NeobrutalistButton(
                   label: group.name,
+                  labelLines: 3,
                   icon: Icons.groups_rounded,
                   variant: NeobrutalistButtonVariant.secondary,
                   expand: true,
@@ -209,23 +210,22 @@ class _FollowedScreenState extends State<FollowedScreen> {
     return Scaffold(
       backgroundColor: AppColors.bg,
       body: SafeArea(
-        child: MaxWidthContainer(
-          maxWidth: AppDimens.contentMaxWidth,
+        child: HeaderListPage(
           padding: EdgeInsets.fromLTRB(
             compact ? AppDimens.spaceLg : AppDimens.spaceXl,
             AppDimens.spaceXl,
             compact ? AppDimens.spaceLg : AppDimens.spaceXl,
-            0,
+            compact ? AppDimens.spaceLg : 0,
           ),
-          child: Column(
+          header: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: <Widget>[
               _header(),
               const SizedBox(height: AppDimens.spaceLg),
               _profileSearchCard(),
-              Expanded(child: _body()),
             ],
           ),
+          sliver: _body(),
         ),
       ),
     );
@@ -254,7 +254,23 @@ class _FollowedScreenState extends State<FollowedScreen> {
     );
   }
 
+  /// Lista como sliver; carga, error y vacío van centrados en lo que queda.
   Widget _body() {
+    final status = _status();
+    if (status != null) {
+      return SliverFillRemaining(hasScrollBody: false, child: status);
+    }
+    return SliverPadding(
+      padding: EdgeInsets.all(context.isCompact ? 0 : AppDimens.spaceMd),
+      sliver: SliverList.builder(
+        itemCount: _following.length,
+        itemBuilder: (_, i) => _followedCard(_following[i]),
+      ),
+    );
+  }
+
+  /// Carga, error o lista vacía; null cuando hay perfiles que mostrar.
+  Widget? _status() {
     if (_loading) {
       return const Center(child: CircularProgressIndicator());
     }
@@ -308,15 +324,23 @@ class _FollowedScreenState extends State<FollowedScreen> {
         ),
       );
     }
-    return ListView.builder(
-      padding: const EdgeInsets.all(AppDimens.spaceMd),
-      itemCount: _following.length,
-      itemBuilder: (_, i) => _followedCard(_following[i]),
-    );
+    return null;
   }
 
   Widget _followedCard(FollowedUser u) {
     final busy = _busyUserId == u.userId;
+    final invite = _action(
+      _loadingMyGroups && busy ? 'Cargando…' : 'Invitar',
+      Icons.group_add_rounded,
+      NeobrutalistButtonVariant.accent,
+      busy ? null : () => _inviteToGroup(u),
+    );
+    final unfollow = _action(
+      'Dejar de seguir',
+      Icons.person_remove_rounded,
+      NeobrutalistButtonVariant.secondary,
+      busy ? null : () => _toggleUnfollow(u),
+    );
     return Padding(
       padding: const EdgeInsets.only(bottom: AppDimens.spaceMd),
       child: NeobrutalistCard(
@@ -360,29 +384,23 @@ class _FollowedScreenState extends State<FollowedScreen> {
               ],
             ),
             const SizedBox(height: AppDimens.spaceMd),
-            Wrap(
-              spacing: AppDimens.spaceSm,
-              runSpacing: AppDimens.spaceSm,
-              children: <Widget>[
+            NeobrutalistButtonGroup(
+              children: <NeobrutalistButton>[
                 _action(
                   'Ver perfil',
                   Icons.person_rounded,
                   NeobrutalistButtonVariant.secondary,
                   () => _openProfile(u),
                 ),
-                const SizedBox(width: AppDimens.spaceSm),
-                _action(
-                  'Dejar de seguir',
-                  Icons.person_remove_rounded,
-                  NeobrutalistButtonVariant.secondary,
-                  busy ? null : () => _toggleUnfollow(u),
-                ),
-                _action(
-                  _loadingMyGroups && busy ? 'Cargando grupos' : 'Invitar',
-                  Icons.group_add_rounded,
-                  NeobrutalistButtonVariant.accent,
-                  busy ? null : () => _inviteToGroup(u),
-                ),
+                // En el celular «Dejar de seguir» va al final: es la más larga
+                // y ocupa su propia fila.
+                if (context.isCompact) ...[
+                  invite,
+                  unfollow,
+                ] else ...[
+                  unfollow,
+                  invite,
+                ],
               ],
             ),
           ],
@@ -420,7 +438,7 @@ class _FollowedScreenState extends State<FollowedScreen> {
     );
   }
 
-  Widget _action(
+  NeobrutalistButton _action(
     String label,
     IconData icon,
     NeobrutalistButtonVariant variant,
@@ -521,7 +539,10 @@ class _FollowedScreenState extends State<FollowedScreen> {
     );
 
     return Padding(
-      padding: const EdgeInsets.all(AppDimens.spaceMd),
+      // En compacto, alineado con la cabecera y las tarjetas.
+      padding: context.isCompact
+          ? const EdgeInsets.only(bottom: AppDimens.spaceXl)
+          : const EdgeInsets.all(AppDimens.spaceMd),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
@@ -562,7 +583,9 @@ class _FollowedScreenState extends State<FollowedScreen> {
             ),
             decoration:
                 appInputDecoration(
-                  'Ingresa el código del perfil que deseas buscar',
+                  context.isCompact
+                      ? 'Código del perfil'
+                      : 'Ingresa el código del perfil que deseas buscar',
                 ).copyWith(
                   prefixIcon: Icon(
                     Icons.person_search_rounded,

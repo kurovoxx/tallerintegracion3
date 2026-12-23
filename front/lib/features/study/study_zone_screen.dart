@@ -562,33 +562,39 @@ class _StudyZoneScreenState extends State<StudyZoneScreen> {
       overlayChildBuilder: (context) => _buildFocusOverlay(),
       child: ColoredBox(
         color: AppColors.bg,
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: <Widget>[
-            _buildHeader(),
-            if (_activeTimer != null) _buildSessionBar(),
-            Expanded(
-              child: IndexedStack(
-                index: _tab,
-                children: <Widget>[_buildTimerTab(), _buildFlashcardsTab()],
+        child: SafeArea(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: <Widget>[
+              // En el celular la cabecera se desplaza con cada pestaña (fija,
+              // ocupaba media pantalla); la sesión en curso sigue a la vista.
+              if (!context.scrollsWholePage) _buildHeader(),
+              if (_activeTimer != null) _buildSessionBar(),
+              Expanded(
+                child: IndexedStack(
+                  index: _tab,
+                  children: <Widget>[_buildTimerTab(), _buildFlashcardsTab()],
+                ),
               ),
-            ),
-          ],
+            ],
+          ),
         ),
       ),
     );
   }
 
+  double get _sideMargin =>
+      context.isCompact ? AppDimens.spaceLg : AppDimens.spaceXl;
+
   Widget _buildHeader() {
-    final compact = context.breakpoint == AppBreakpoint.compact;
+    final compact = context.isCompact;
     final timers = _timers.length;
     final sets = _sets.length;
-    final horizontal = compact ? AppDimens.spaceLg : AppDimens.spaceXl;
     return Padding(
       padding: EdgeInsets.fromLTRB(
-        horizontal,
+        _sideMargin,
         compact ? AppDimens.spaceLg : AppDimens.spaceXl,
-        horizontal,
+        _sideMargin,
         AppDimens.spaceMd,
       ),
       child: SectionHeroHeader(
@@ -623,6 +629,7 @@ class _StudyZoneScreenState extends State<StudyZoneScreen> {
             variant: _tab == 0
                 ? NeobrutalistButtonVariant.primary
                 : NeobrutalistButtonVariant.secondary,
+            selected: _tab == 0,
             onPressed: () => setState(() => _tab = 0),
           ),
           NeobrutalistButton(
@@ -635,6 +642,7 @@ class _StudyZoneScreenState extends State<StudyZoneScreen> {
             variant: _tab == 1
                 ? NeobrutalistButtonVariant.primary
                 : NeobrutalistButtonVariant.secondary,
+            selected: _tab == 1,
             onPressed: () => setState(() => _tab = 1),
           ),
         ],
@@ -648,10 +656,10 @@ class _StudyZoneScreenState extends State<StudyZoneScreen> {
         ? 'Sesión express'
         : (_onBreak ? 'Descanso' : 'Concentración');
     return Container(
-      margin: const EdgeInsets.fromLTRB(
-        AppDimens.spaceXl,
-        0,
-        AppDimens.spaceXl,
+      margin: EdgeInsets.fromLTRB(
+        _sideMargin,
+        context.isCompact ? AppDimens.spaceMd : 0,
+        _sideMargin,
         AppDimens.spaceMd,
       ),
       padding: const EdgeInsets.all(AppDimens.spaceMd),
@@ -701,10 +709,8 @@ class _StudyZoneScreenState extends State<StudyZoneScreen> {
               ),
             ],
           ),
-          Wrap(
-            spacing: AppDimens.spaceSm,
-            runSpacing: AppDimens.spaceSm,
-            children: <Widget>[
+          NeobrutalistButtonGroup(
+            children: <NeobrutalistButton>[
               NeobrutalistButton(
                 label: _running ? 'Pausar' : 'Reanudar',
                 icon: _running ? Icons.pause_rounded : Icons.play_arrow_rounded,
@@ -775,15 +781,18 @@ class _StudyZoneScreenState extends State<StudyZoneScreen> {
                         ),
                       ),
                       const SizedBox(height: AppDimens.spaceMd),
-                      Text(
-                        _fmtClock(_remainingSeconds),
-                        textAlign: TextAlign.center,
-                        style: TextStyle(
-                          fontSize: 96,
-                          fontWeight: FontWeight.w900,
-                          letterSpacing: 2,
-                          color: AppColors.text,
-                          height: 1,
+                      FittedBox(
+                        fit: BoxFit.scaleDown,
+                        child: Text(
+                          _fmtClock(_remainingSeconds),
+                          maxLines: 1,
+                          style: TextStyle(
+                            fontSize: 96,
+                            fontWeight: FontWeight.w900,
+                            letterSpacing: 2,
+                            color: AppColors.text,
+                            height: 1,
+                          ),
                         ),
                       ),
                       const SizedBox(height: AppDimens.spaceMd),
@@ -872,11 +881,11 @@ class _StudyZoneScreenState extends State<StudyZoneScreen> {
       0,
       (sum, s) => sum + s.completedFocusSeconds,
     );
-    return SingleChildScrollView(
-      padding: const EdgeInsets.fromLTRB(
-        AppDimens.spaceXl,
+    final content = Padding(
+      padding: EdgeInsets.fromLTRB(
+        _sideMargin,
         0,
-        AppDimens.spaceXl,
+        _sideMargin,
         AppDimens.spaceXl,
       ),
       child: Column(
@@ -886,30 +895,26 @@ class _StudyZoneScreenState extends State<StudyZoneScreen> {
             _ErrorBox(message: _timersError!, onRetry: _loadTimers),
             const SizedBox(height: AppDimens.spaceLg),
           ],
-          Row(
-            children: <Widget>[
-              Expanded(
-                child: Text(
-                  'TEMPORIZADORES',
-                  style: TextStyle(
-                    fontSize: 13,
-                    fontWeight: FontWeight.w900,
-                    letterSpacing: 0.7,
-                    color: AppColors.text,
-                  ),
-                ),
+          NeobrutalistTitleRow(
+            title: Text(
+              'TEMPORIZADORES',
+              style: TextStyle(
+                fontSize: 13,
+                fontWeight: FontWeight.w900,
+                letterSpacing: 0.7,
+                color: AppColors.text,
               ),
-              NeobrutalistButton(
-                label: 'Nuevo',
-                icon: Icons.add_rounded,
-                variant: NeobrutalistButtonVariant.accent,
-                padding: const EdgeInsets.symmetric(
-                  horizontal: AppDimens.spaceMd,
-                  vertical: AppDimens.spaceSm,
-                ),
-                onPressed: () => _openTimerEditor(),
+            ),
+            trailing: NeobrutalistButton(
+              label: 'Nuevo',
+              icon: Icons.add_rounded,
+              variant: NeobrutalistButtonVariant.accent,
+              padding: const EdgeInsets.symmetric(
+                horizontal: AppDimens.spaceMd,
+                vertical: AppDimens.spaceSm,
               ),
-            ],
+              onPressed: () => _openTimerEditor(),
+            ),
           ),
           const SizedBox(height: AppDimens.spaceMd),
           LayoutBuilder(
@@ -969,9 +974,8 @@ class _StudyZoneScreenState extends State<StudyZoneScreen> {
           const SizedBox(height: AppDimens.spaceXl),
           NeobrutalistCard(
             backgroundColor: AppColors.surface,
-            child: Wrap(
+            child: NeobrutalistTileGrid(
               spacing: AppDimens.spaceXl,
-              runSpacing: AppDimens.spaceMd,
               children: <Widget>[
                 _StatBlock(
                   label: 'HOY',
@@ -1049,32 +1053,40 @@ class _StudyZoneScreenState extends State<StudyZoneScreen> {
         ],
       ),
     );
+    return SingleChildScrollView(
+      child: context.scrollsWholePage
+          ? Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: <Widget>[_buildHeader(), content],
+            )
+          : content,
+    );
   }
 
   Widget _buildFlashcardsTab() {
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: <Widget>[
-        Padding(
-          padding: const EdgeInsets.fromLTRB(
-            AppDimens.spaceXl,
-            AppDimens.spaceSm,
-            AppDimens.spaceXl,
-            AppDimens.spaceMd,
+    final filters = Padding(
+      padding: EdgeInsets.fromLTRB(
+        _sideMargin,
+        AppDimens.spaceSm,
+        _sideMargin,
+        AppDimens.spaceMd,
+      ),
+      child: Wrap(
+        spacing: AppDimens.spaceMd,
+        runSpacing: AppDimens.spaceSm,
+        crossAxisAlignment: WrapCrossAlignment.center,
+        children: <Widget>[
+          SizedBox(
+            width: context.isCompact ? double.infinity : 280,
+            child: TextField(
+              controller: _searchCtrl,
+              onChanged: _onSearchChanged,
+              decoration: appInputDecoration('Buscar set…'),
+            ),
           ),
-          child: Wrap(
+          NeobrutalistButtonGroup(
             spacing: AppDimens.spaceMd,
-            runSpacing: AppDimens.spaceSm,
-            crossAxisAlignment: WrapCrossAlignment.center,
-            children: <Widget>[
-              SizedBox(
-                width: 280,
-                child: TextField(
-                  controller: _searchCtrl,
-                  onChanged: _onSearchChanged,
-                  decoration: appInputDecoration('Buscar set…'),
-                ),
-              ),
+            children: <NeobrutalistButton>[
               NeobrutalistButton(
                 label: _filterSubjectId == null
                     ? 'Todos los cursos'
@@ -1091,42 +1103,71 @@ class _StudyZoneScreenState extends State<StudyZoneScreen> {
               ),
             ],
           ),
+        ],
+      ),
+    );
+    if (context.scrollsWholePage) {
+      return RefreshIndicator(
+        onRefresh: _loadSets,
+        child: CustomScrollView(
+          slivers: <Widget>[
+            SliverToBoxAdapter(child: _buildHeader()),
+            SliverToBoxAdapter(child: filters),
+            _buildSetsSliver(),
+          ],
         ),
-        Expanded(child: _buildSetsBody()),
+      );
+    }
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: <Widget>[
+        filters,
+        Expanded(
+          child: RefreshIndicator(
+            onRefresh: _loadSets,
+            child: CustomScrollView(slivers: <Widget>[_buildSetsSliver()]),
+          ),
+        ),
       ],
     );
   }
 
-  Widget _buildSetsBody() {
+  Widget _buildSetsSliver() {
     if (_loadingSets && _sets.isEmpty) {
-      return const Center(child: CircularProgressIndicator());
+      return const SliverFillRemaining(
+        hasScrollBody: false,
+        child: Center(child: CircularProgressIndicator()),
+      );
     }
     if (_setsError != null && _sets.isEmpty) {
-      return Padding(
-        padding: const EdgeInsets.all(AppDimens.spaceXl),
-        child: _ErrorBox(message: _setsError!, onRetry: _loadSets),
+      return SliverPadding(
+        padding: EdgeInsets.all(_sideMargin),
+        sliver: SliverToBoxAdapter(
+          child: _ErrorBox(message: _setsError!, onRetry: _loadSets),
+        ),
       );
     }
     if (_sets.isEmpty) {
-      return Padding(
-        padding: const EdgeInsets.all(AppDimens.spaceXl),
-        child: _EmptyBox(
-          icon: Icons.style_rounded,
-          title: 'Aún no tienes sets de flashcards',
-          message:
-              'Crea un set, agrega tarjetas con Markdown o LaTeX y estudia con repetición espaciada.',
+      return SliverPadding(
+        padding: EdgeInsets.all(_sideMargin),
+        sliver: const SliverToBoxAdapter(
+          child: _EmptyBox(
+            icon: Icons.style_rounded,
+            title: 'Aún no tienes sets de flashcards',
+            message:
+                'Crea un set, agrega tarjetas con Markdown o LaTeX y estudia con repetición espaciada.',
+          ),
         ),
       );
     }
-    return RefreshIndicator(
-      onRefresh: _loadSets,
-      child: ListView.separated(
-        padding: const EdgeInsets.fromLTRB(
-          AppDimens.spaceXl,
-          0,
-          AppDimens.spaceXl,
-          AppDimens.spaceXl,
-        ),
+    return SliverPadding(
+      padding: EdgeInsets.fromLTRB(
+        _sideMargin,
+        0,
+        _sideMargin,
+        AppDimens.spaceXl,
+      ),
+      sliver: SliverList.separated(
         itemCount: _sets.length,
         separatorBuilder: (_, _) => const SizedBox(height: AppDimens.spaceLg),
         itemBuilder: (context, index) {
@@ -1278,6 +1319,26 @@ class _TimerEditDialogState extends State<_TimerEditDialog> {
     Navigator.of(context).pop(_TimerDraft(name, focus, brk));
   }
 
+  Widget _minutesField(
+    String label,
+    TextEditingController controller,
+    String hint,
+  ) {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      mainAxisSize: MainAxisSize.min,
+      children: <Widget>[
+        AppFieldLabel(label),
+        const SizedBox(height: 4),
+        TextField(
+          controller: controller,
+          keyboardType: TextInputType.number,
+          decoration: appInputDecoration(hint),
+        ),
+      ],
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     return NeobrutalistDialog(
@@ -1296,39 +1357,18 @@ class _TimerEditDialogState extends State<_TimerEditDialog> {
             decoration: appInputDecoration('Ej. Pomodoro de tarde'),
           ),
           const SizedBox(height: AppDimens.spaceMd),
-          Row(
-            children: <Widget>[
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: <Widget>[
-                    const AppFieldLabel('FOCO (MIN)'),
-                    const SizedBox(height: 4),
-                    TextField(
-                      controller: _focus,
-                      keyboardType: TextInputType.number,
-                      decoration: appInputDecoration('25'),
-                    ),
-                  ],
-                ),
-              ),
-              const SizedBox(width: AppDimens.spaceMd),
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: <Widget>[
-                    const AppFieldLabel('DESCANSO (MIN)'),
-                    const SizedBox(height: 4),
-                    TextField(
-                      controller: _break,
-                      keyboardType: TextInputType.number,
-                      decoration: appInputDecoration('5'),
-                    ),
-                  ],
-                ),
-              ),
-            ],
-          ),
+          if (context.isCompact && context.hasLargeText) ...<Widget>[
+            _minutesField('FOCO (MIN)', _focus, '25'),
+            const SizedBox(height: AppDimens.spaceMd),
+            _minutesField('DESCANSO (MIN)', _break, '5'),
+          ] else
+            Row(
+              children: <Widget>[
+                Expanded(child: _minutesField('FOCO (MIN)', _focus, '25')),
+                const SizedBox(width: AppDimens.spaceMd),
+                Expanded(child: _minutesField('DESCANSO (MIN)', _break, '5')),
+              ],
+            ),
           if (_error != null) ...<Widget>[
             const SizedBox(height: AppDimens.spaceMd),
             Text(
@@ -1467,10 +1507,11 @@ class _TimerCard extends StatelessWidget {
             ],
           ),
           const SizedBox(height: AppDimens.spaceMd),
-          Row(
+          Wrap(
+            spacing: AppDimens.spaceSm,
+            runSpacing: AppDimens.spaceSm,
             children: <Widget>[
               _SmallPill(label: 'FOCO ${timer.focusMinutes} MIN'),
-              const SizedBox(width: AppDimens.spaceSm),
               _SmallPill(label: 'DESCANSO ${timer.breakMinutes} MIN'),
             ],
           ),
@@ -1662,12 +1703,22 @@ class _SetEditorDialogState extends State<_SetEditorDialog> {
     Navigator.of(context).pop(_SetDraft(name, _subjectId, _cards));
   }
 
+  Widget _buildCard(int i) => _CardDraftTile(
+    index: i,
+    card: _cards[i],
+    onEdit: () => _editCard(i),
+    onDelete: () => _removeCard(i),
+  );
+
   @override
   Widget build(BuildContext context) {
+    // En el celular se desplaza todo el formulario: con el teclado abierto no
+    // queda alto para una lista con su propio scroll.
+    final scrollsAll = context.scrollsWholePage;
     return NeobrutalistDialog(
       title: widget.existing == null ? 'Nuevo set' : 'Editar set',
       maxWidth: 860,
-      expandContent: true,
+      expandContent: !scrollsAll,
       content: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: <Widget>[
@@ -1678,29 +1729,25 @@ class _SetEditorDialogState extends State<_SetEditorDialog> {
             decoration: appInputDecoration('Ej. Anatomía · Sistema óseo'),
           ),
           const SizedBox(height: AppDimens.spaceMd),
-          Row(
-            children: <Widget>[
-              Expanded(
-                child: Text(
-                  'Curso: ${widget.subjectName(_subjectId)}',
-                  style: TextStyle(
-                    fontSize: 13,
-                    fontWeight: FontWeight.w800,
-                    color: AppColors.text,
-                  ),
-                ),
+          NeobrutalistTitleRow(
+            title: Text(
+              'Curso: ${widget.subjectName(_subjectId)}',
+              style: TextStyle(
+                fontSize: 13,
+                fontWeight: FontWeight.w800,
+                color: AppColors.text,
               ),
-              NeobrutalistButton(
-                label: 'Elegir curso',
-                icon: Icons.school_rounded,
-                variant: NeobrutalistButtonVariant.secondary,
-                padding: const EdgeInsets.symmetric(
-                  horizontal: AppDimens.spaceMd,
-                  vertical: AppDimens.spaceSm,
-                ),
-                onPressed: _pickSubject,
+            ),
+            trailing: NeobrutalistButton(
+              label: 'Elegir curso',
+              icon: Icons.school_rounded,
+              variant: NeobrutalistButtonVariant.secondary,
+              padding: const EdgeInsets.symmetric(
+                horizontal: AppDimens.spaceMd,
+                vertical: AppDimens.spaceSm,
               ),
-            ],
+              onPressed: _pickSubject,
+            ),
           ),
           if (_error != null) ...<Widget>[
             const SizedBox(height: AppDimens.spaceSm),
@@ -1714,55 +1761,50 @@ class _SetEditorDialogState extends State<_SetEditorDialog> {
             ),
           ],
           const SizedBox(height: AppDimens.spaceLg),
-          Row(
-            children: <Widget>[
-              Expanded(
-                child: Text(
-                  'TARJETAS (${_cards.length})',
-                  style: TextStyle(
-                    fontSize: 12,
-                    fontWeight: FontWeight.w900,
-                    letterSpacing: 0.6,
-                    color: AppColors.text,
-                  ),
-                ),
+          NeobrutalistTitleRow(
+            title: Text(
+              'TARJETAS (${_cards.length})',
+              style: TextStyle(
+                fontSize: 12,
+                fontWeight: FontWeight.w900,
+                letterSpacing: 0.6,
+                color: AppColors.text,
               ),
-              NeobrutalistButton(
-                label: 'Agregar tarjeta',
-                icon: Icons.add_rounded,
-                variant: NeobrutalistButtonVariant.accent,
-                padding: const EdgeInsets.symmetric(
-                  horizontal: AppDimens.spaceMd,
-                  vertical: AppDimens.spaceSm,
-                ),
-                onPressed: () => _editCard(),
+            ),
+            trailing: NeobrutalistButton(
+              label: 'Agregar tarjeta',
+              icon: Icons.add_rounded,
+              variant: NeobrutalistButtonVariant.accent,
+              padding: const EdgeInsets.symmetric(
+                horizontal: AppDimens.spaceMd,
+                vertical: AppDimens.spaceSm,
               ),
-            ],
+              onPressed: () => _editCard(),
+            ),
           ),
           const SizedBox(height: AppDimens.spaceSm),
-          Expanded(
-            child: _cards.isEmpty
-                ? const _EmptyBox(
-                    icon: Icons.style_rounded,
-                    title: 'Set vacío',
-                    message:
-                        'Agrega tu primera tarjeta con texto Markdown/LaTeX y hasta una imagen por lado.',
-                  )
-                : ListView.separated(
-                    itemCount: _cards.length,
-                    separatorBuilder: (_, _) =>
-                        const SizedBox(height: AppDimens.spaceSm),
-                    itemBuilder: (context, i) {
-                      final card = _cards[i];
-                      return _CardDraftTile(
-                        index: i,
-                        card: card,
-                        onEdit: () => _editCard(i),
-                        onDelete: () => _removeCard(i),
-                      );
-                    },
-                  ),
-          ),
+          if (_cards.isEmpty)
+            const _EmptyBox(
+              icon: Icons.style_rounded,
+              title: 'Set vacío',
+              message:
+                  'Agrega tu primera tarjeta con texto Markdown/LaTeX y hasta una imagen por lado.',
+            )
+          else if (scrollsAll)
+            for (var i = 0; i < _cards.length; i++)
+              Padding(
+                padding: EdgeInsets.only(top: i == 0 ? 0 : AppDimens.spaceSm),
+                child: _buildCard(i),
+              )
+          else
+            Expanded(
+              child: ListView.separated(
+                itemCount: _cards.length,
+                separatorBuilder: (_, _) =>
+                    const SizedBox(height: AppDimens.spaceSm),
+                itemBuilder: (context, i) => _buildCard(i),
+              ),
+            ),
         ],
       ),
       confirmLabel: 'Guardar set',
@@ -1968,10 +2010,29 @@ class _CardEditorDialogState extends State<_CardEditorDialog> {
 
   @override
   Widget build(BuildContext context) {
+    // En el celular se desplaza todo el formulario: con el teclado abierto no
+    // queda alto para que el texto estire su propia área.
+    final scrollsAll = context.scrollsWholePage;
+    final sides = <Widget>[
+      _buildSide(
+        side: 'front',
+        controller: _front,
+        hint: 'Anverso (Markdown / LaTeX)',
+        hasImage: _draft.hasFrontImage,
+        localBytes: _draft.frontLocalBytes,
+      ),
+      _buildSide(
+        side: 'back',
+        controller: _back,
+        hint: 'Reverso (Markdown / LaTeX)',
+        hasImage: _draft.hasBackImage,
+        localBytes: _draft.backLocalBytes,
+      ),
+    ];
     return NeobrutalistDialog(
       title: _draft.id == null ? 'Nueva tarjeta' : 'Editar tarjeta',
       maxWidth: 940,
-      expandContent: true,
+      expandContent: !scrollsAll,
       content: DefaultTabController(
         length: 2,
         child: Column(
@@ -1983,9 +2044,20 @@ class _CardEditorDialogState extends State<_CardEditorDialog> {
               indicatorColor: AppColors.accentYellow,
               indicatorWeight: 4,
               labelStyle: TextStyle(fontWeight: FontWeight.w900),
-              tabs: <Widget>[
-                Tab(text: 'ANVERSO'),
-                Tab(text: 'REVERSO'),
+              // Con texto ampliado se achican: cortados no se distinguían.
+              tabs: const <Widget>[
+                Tab(
+                  child: FittedBox(
+                    fit: BoxFit.scaleDown,
+                    child: Text('ANVERSO'),
+                  ),
+                ),
+                Tab(
+                  child: FittedBox(
+                    fit: BoxFit.scaleDown,
+                    child: Text('REVERSO'),
+                  ),
+                ),
               ],
             ),
             const SizedBox(height: AppDimens.spaceSm),
@@ -2001,26 +2073,18 @@ class _CardEditorDialogState extends State<_CardEditorDialog> {
                   ),
                 ),
               ),
-            Expanded(
-              child: TabBarView(
-                children: <Widget>[
-                  _buildSide(
-                    side: 'front',
-                    controller: _front,
-                    hint: 'Anverso (Markdown / LaTeX)',
-                    hasImage: _draft.hasFrontImage,
-                    localBytes: _draft.frontLocalBytes,
-                  ),
-                  _buildSide(
-                    side: 'back',
-                    controller: _back,
-                    hint: 'Reverso (Markdown / LaTeX)',
-                    hasImage: _draft.hasBackImage,
-                    localBytes: _draft.backLocalBytes,
-                  ),
-                ],
-              ),
-            ),
+            if (scrollsAll)
+              Builder(
+                builder: (context) {
+                  final tabs = DefaultTabController.of(context);
+                  return AnimatedBuilder(
+                    animation: tabs,
+                    builder: (_, _) => sides[tabs.index],
+                  );
+                },
+              )
+            else
+              Expanded(child: TabBarView(children: sides)),
           ],
         ),
       ),
@@ -2039,50 +2103,77 @@ class _CardEditorDialogState extends State<_CardEditorDialog> {
     required Uint8List? localBytes,
   }) {
     final uploading = _uploadingSide == side;
+    final scrollsAll = context.scrollsWholePage;
+    final status = Text(
+      hasImage
+          ? 'Imagen ${side == 'front' ? 'del anverso' : 'del reverso'} cargada'
+          : 'Sin imagen (opcional)',
+      style: TextStyle(
+        fontSize: 12,
+        fontWeight: FontWeight.w800,
+        color: AppColors.muted,
+      ),
+    );
+    final imageActions = NeobrutalistButtonGroup(
+      children: <NeobrutalistButton>[
+        NeobrutalistButton(
+          label: uploading
+              ? 'Subiendo…'
+              : (hasImage ? 'Cambiar imagen' : 'Agregar imagen'),
+          icon: Icons.image_rounded,
+          variant: NeobrutalistButtonVariant.secondary,
+          padding: const EdgeInsets.symmetric(
+            horizontal: AppDimens.spaceMd,
+            vertical: AppDimens.spaceXs + 2,
+          ),
+          onPressed: uploading ? null : () => _pickImage(side),
+        ),
+        if (hasImage)
+          NeobrutalistButton(
+            label: 'Quitar',
+            icon: Icons.close_rounded,
+            variant: NeobrutalistButtonVariant.danger,
+            padding: const EdgeInsets.symmetric(
+              horizontal: AppDimens.spaceMd,
+              vertical: AppDimens.spaceXs + 2,
+            ),
+            onPressed: uploading ? null : () => _removeImage(side),
+          ),
+      ],
+    );
+    final editor = MarkdownLiveEditor(
+      key: ValueKey<String>('card-editor-$side'),
+      controller: controller,
+      expand: !scrollsAll,
+      editor: TextField(
+        controller: controller,
+        expands: !scrollsAll,
+        minLines: scrollsAll ? 6 : null,
+        maxLines: null,
+        textAlignVertical: TextAlignVertical.top,
+        keyboardType: TextInputType.multiline,
+        style: TextStyle(fontSize: 15, height: 1.45),
+        decoration: appInputDecoration(hint),
+      ),
+      previewBuilder: (text) => Padding(
+        padding: const EdgeInsets.all(AppDimens.spaceSm),
+        child: NoteMarkdownBody(content: text),
+      ),
+    );
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: <Widget>[
-        Row(
-          children: <Widget>[
-            Expanded(
-              child: Text(
-                hasImage
-                    ? 'Imagen ${side == 'front' ? 'del anverso' : 'del reverso'} cargada'
-                    : 'Sin imagen (opcional)',
-                style: TextStyle(
-                  fontSize: 12,
-                  fontWeight: FontWeight.w800,
-                  color: AppColors.muted,
-                ),
-              ),
-            ),
-            NeobrutalistButton(
-              label: uploading
-                  ? 'Subiendo…'
-                  : (hasImage ? 'Cambiar imagen' : 'Agregar imagen'),
-              icon: Icons.image_rounded,
-              variant: NeobrutalistButtonVariant.secondary,
-              padding: const EdgeInsets.symmetric(
-                horizontal: AppDimens.spaceMd,
-                vertical: AppDimens.spaceXs + 2,
-              ),
-              onPressed: uploading ? null : () => _pickImage(side),
-            ),
-            if (hasImage) ...<Widget>[
-              const SizedBox(width: AppDimens.spaceSm),
-              NeobrutalistButton(
-                label: 'Quitar',
-                icon: Icons.close_rounded,
-                variant: NeobrutalistButtonVariant.danger,
-                padding: const EdgeInsets.symmetric(
-                  horizontal: AppDimens.spaceMd,
-                  vertical: AppDimens.spaceXs + 2,
-                ),
-                onPressed: uploading ? null : () => _removeImage(side),
-              ),
+        if (context.isCompact) ...<Widget>[
+          status,
+          const SizedBox(height: AppDimens.spaceSm),
+          imageActions,
+        ] else
+          Row(
+            children: <Widget>[
+              Expanded(child: status),
+              imageActions,
             ],
-          ],
-        ),
+          ),
         if (hasImage) ...<Widget>[
           const SizedBox(height: AppDimens.spaceSm),
           if (localBytes != null)
@@ -2118,26 +2209,7 @@ class _CardEditorDialogState extends State<_CardEditorDialog> {
             ),
         ],
         const SizedBox(height: AppDimens.spaceSm),
-        Expanded(
-          child: MarkdownLiveEditor(
-            controller: controller,
-            expand: true,
-            editor: TextField(
-              controller: controller,
-              expands: true,
-              minLines: null,
-              maxLines: null,
-              textAlignVertical: TextAlignVertical.top,
-              keyboardType: TextInputType.multiline,
-              style: TextStyle(fontSize: 15, height: 1.45),
-              decoration: appInputDecoration(hint),
-            ),
-            previewBuilder: (text) => Padding(
-              padding: const EdgeInsets.all(AppDimens.spaceSm),
-              child: NoteMarkdownBody(content: text),
-            ),
-          ),
-        ),
+        if (scrollsAll) editor else Expanded(child: editor),
       ],
     );
   }
@@ -2160,6 +2232,14 @@ class _SetCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final compact = context.isCompact;
+    final study = NeobrutalistButton(
+      label: set.dueCount > 0 ? 'Estudiar (${set.dueCount})' : 'Estudiar',
+      icon: Icons.play_arrow_rounded,
+      variant: NeobrutalistButtonVariant.accent,
+      expand: compact,
+      onPressed: onStudy,
+    );
     return NeobrutalistCard(
       backgroundColor: AppColors.surface,
       child: Wrap(
@@ -2200,24 +2280,18 @@ class _SetCard extends StatelessWidget {
               ],
             ),
           ),
-          Wrap(
-            spacing: AppDimens.spaceSm,
-            runSpacing: AppDimens.spaceSm,
-            crossAxisAlignment: WrapCrossAlignment.center,
+          Row(
+            mainAxisSize: compact ? MainAxisSize.max : MainAxisSize.min,
             children: <Widget>[
-              NeobrutalistButton(
-                label: set.dueCount > 0
-                    ? 'Estudiar (${set.dueCount})'
-                    : 'Estudiar',
-                icon: Icons.play_arrow_rounded,
-                variant: NeobrutalistButtonVariant.accent,
-                onPressed: onStudy,
-              ),
+              // En el celular la acción principal ocupa el ancho libre.
+              if (compact) Expanded(child: study) else study,
+              const SizedBox(width: AppDimens.spaceSm),
               NeobrutalistIconButton(
                 icon: Icons.edit_rounded,
                 tooltip: 'Editar set',
                 onPressed: onEdit,
               ),
+              const SizedBox(width: AppDimens.spaceSm),
               NeobrutalistIconButton(
                 icon: Icons.delete_rounded,
                 tooltip: 'Eliminar set',
@@ -2306,35 +2380,48 @@ class _ReviewDialogState extends State<_ReviewDialog> {
 
   @override
   Widget build(BuildContext context) {
+    // Con texto ampliado o el celular acostado, el nombre del set y el botón
+    // del pie (repite la «x») no dejaban lugar para la tarjeta.
+    final largeText = context.isCompact && context.hasLargeText;
     return NeobrutalistDialog(
-      title: 'Estudiar · ${widget.set.name}',
+      // Cada tarjeta empieza desde arriba.
+      key: ValueKey<int>(_index),
+      title: largeText ? 'Estudiar' : 'Estudiar · ${widget.set.name}',
       maxWidth: 840,
-      expandContent: true,
-      cancelLabel: 'Cerrar',
+      expandContent: !_scrollsWithButtons,
+      cancelLabel: largeText || context.isShort ? null : 'Cerrar',
       onClose: () => Navigator.of(context).pop(),
       content: _buildContent(),
     );
   }
+
+  /// Con el celular acostado la tarjeta y los botones se desplazan juntos: con
+  /// los botones fijos, la respuesta quedaba fuera de la vista.
+  bool get _scrollsWithButtons =>
+      context.isShort && !_loading && _error == null && _index < _queue.length;
 
   Widget _buildContent() {
     if (_loading) {
       return const Center(child: CircularProgressIndicator());
     }
     if (_error != null) {
-      return Center(
+      return _CenteredScroll(
         child: _ErrorBox(message: _error!, onRetry: _loadQueue),
       );
     }
     if (_queue.isEmpty) {
-      return _EmptyBox(
+      const empty = _EmptyBox(
         icon: Icons.check_circle_rounded,
         title: 'Todo repasado',
         message:
             'No hay tarjetas pendientes en este set. Vuelve más tarde para repasar las que toquen.',
       );
+      return context.scrollsWholePage
+          ? const _CenteredScroll(child: empty)
+          : empty;
     }
     if (_index >= _queue.length) {
-      return Center(
+      return _CenteredScroll(
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: <Widget>[
@@ -2346,6 +2433,7 @@ class _ReviewDialogState extends State<_ReviewDialog> {
             const SizedBox(height: AppDimens.spaceMd),
             Text(
               '¡Sesión de repaso completada!',
+              textAlign: TextAlign.center,
               style: TextStyle(
                 fontSize: 20,
                 fontWeight: FontWeight.w900,
@@ -2374,6 +2462,93 @@ class _ReviewDialogState extends State<_ReviewDialog> {
       );
     }
     final card = _queue[_index];
+    final ratings = <Widget>[
+      _RatingButton(
+        label: 'Otra vez',
+        hint: '1 min',
+        color: AppColors.subjectCoral,
+        enabled: !_rating,
+        onPressed: () => _rate('again'),
+      ),
+      _RatingButton(
+        label: 'Difícil',
+        hint: '6 min / +20%',
+        color: AppColors.subjectPeach,
+        enabled: !_rating,
+        onPressed: () => _rate('hard'),
+      ),
+      _RatingButton(
+        label: 'Bien',
+        hint: '1 día o ×facilidad',
+        color: AppColors.subjectMint,
+        enabled: !_rating,
+        onPressed: () => _rate('good'),
+      ),
+      _RatingButton(
+        label: 'Fácil',
+        hint: '4 días o ×1.3',
+        color: AppColors.subjectBlue,
+        enabled: !_rating,
+        onPressed: () => _rate('easy'),
+      ),
+    ];
+    final cardView = Container(
+      padding: const EdgeInsets.all(AppDimens.spaceLg),
+      decoration: BoxDecoration(
+        color: AppColors.bg,
+        border: Border.all(
+          color: AppColors.outline,
+          width: AppDimens.borderWidth,
+        ),
+        boxShadow: AppShadows.badge,
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: <Widget>[
+          Text(
+            'ANVERSO',
+            style: TextStyle(
+              fontSize: 11,
+              fontWeight: FontWeight.w900,
+              letterSpacing: 0.8,
+              color: AppColors.muted,
+            ),
+          ),
+          const SizedBox(height: AppDimens.spaceSm),
+          _CardFace(
+            api: widget.api,
+            card: card,
+            side: 'front',
+            content: card.frontContent,
+            hasImage: card.hasFrontImage,
+          ),
+          if (_showBack) ...<Widget>[
+            Divider(
+              height: AppDimens.spaceXl,
+              thickness: AppDimens.borderWidth,
+              color: AppColors.border,
+            ),
+            Text(
+              'REVERSO',
+              style: TextStyle(
+                fontSize: 11,
+                fontWeight: FontWeight.w900,
+                letterSpacing: 0.8,
+                color: AppColors.muted,
+              ),
+            ),
+            const SizedBox(height: AppDimens.spaceSm),
+            _CardFace(
+              api: widget.api,
+              card: card,
+              side: 'back',
+              content: card.backContent,
+              hasImage: card.hasBackImage,
+            ),
+          ],
+        ],
+      ),
+    );
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: <Widget>[
@@ -2394,68 +2569,19 @@ class _ReviewDialogState extends State<_ReviewDialog> {
           ],
         ),
         const SizedBox(height: AppDimens.spaceSm),
-        Expanded(
-          child: SingleChildScrollView(
-            padding: const EdgeInsets.all(AppDimens.spaceLg),
-            child: Container(
-              padding: const EdgeInsets.all(AppDimens.spaceLg),
-              decoration: BoxDecoration(
-                color: AppColors.bg,
-                border: Border.all(
-                  color: AppColors.outline,
-                  width: AppDimens.borderWidth,
-                ),
-                boxShadow: AppShadows.badge,
-              ),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: <Widget>[
-                  Text(
-                    'ANVERSO',
-                    style: TextStyle(
-                      fontSize: 11,
-                      fontWeight: FontWeight.w900,
-                      letterSpacing: 0.8,
-                      color: AppColors.muted,
-                    ),
-                  ),
-                  const SizedBox(height: AppDimens.spaceSm),
-                  _CardFace(
-                    api: widget.api,
-                    card: card,
-                    side: 'front',
-                    content: card.frontContent,
-                    hasImage: card.hasFrontImage,
-                  ),
-                  if (_showBack) ...<Widget>[
-                    Divider(
-                      height: AppDimens.spaceXl,
-                      thickness: AppDimens.borderWidth,
-                      color: AppColors.border,
-                    ),
-                    Text(
-                      'REVERSO',
-                      style: TextStyle(
-                        fontSize: 11,
-                        fontWeight: FontWeight.w900,
-                        letterSpacing: 0.8,
-                        color: AppColors.muted,
-                      ),
-                    ),
-                    const SizedBox(height: AppDimens.spaceSm),
-                    _CardFace(
-                      api: widget.api,
-                      card: card,
-                      side: 'back',
-                      content: card.backContent,
-                      hasImage: card.hasBackImage,
-                    ),
-                  ],
-                ],
-              ),
+        if (_scrollsWithButtons)
+          cardView
+        else
+          Expanded(
+            child: SingleChildScrollView(
+              // En el celular la tarjeta usa todo el ancho (y deja ver su
+              // sombra).
+              padding: context.isCompact
+                  ? const EdgeInsets.only(right: 4, bottom: 4)
+                  : const EdgeInsets.all(AppDimens.spaceLg),
+              child: cardView,
             ),
           ),
-        ),
         const SizedBox(height: AppDimens.spaceMd),
         if (!_showBack)
           NeobrutalistButton(
@@ -2466,41 +2592,15 @@ class _ReviewDialogState extends State<_ReviewDialog> {
             onPressed: () => setState(() => _showBack = true),
           )
         else
-          Wrap(
-            spacing: AppDimens.spaceSm,
-            runSpacing: AppDimens.spaceSm,
-            alignment: WrapAlignment.center,
-            children: <Widget>[
-              _RatingButton(
-                label: 'Otra vez',
-                hint: '1 min',
-                color: AppColors.subjectCoral,
-                enabled: !_rating,
-                onPressed: () => _rate('again'),
-              ),
-              _RatingButton(
-                label: 'Difícil',
-                hint: '6 min / +20%',
-                color: AppColors.subjectPeach,
-                enabled: !_rating,
-                onPressed: () => _rate('hard'),
-              ),
-              _RatingButton(
-                label: 'Bien',
-                hint: '1 día o ×facilidad',
-                color: AppColors.subjectMint,
-                enabled: !_rating,
-                onPressed: () => _rate('good'),
-              ),
-              _RatingButton(
-                label: 'Fácil',
-                hint: '4 días o ×1.3',
-                color: AppColors.subjectBlue,
-                enabled: !_rating,
-                onPressed: () => _rate('easy'),
-              ),
-            ],
-          ),
+          // En el celular, de a dos y del mismo ancho.
+          context.isCompact
+              ? NeobrutalistTileGrid(columns: 2, children: ratings)
+              : Wrap(
+                  spacing: AppDimens.spaceSm,
+                  runSpacing: AppDimens.spaceSm,
+                  alignment: WrapAlignment.center,
+                  children: ratings,
+                ),
       ],
     );
   }
@@ -2539,7 +2639,7 @@ class _RatingButton extends StatelessWidget {
     return InkWell(
       onTap: enabled ? onPressed : null,
       child: Container(
-        constraints: const BoxConstraints(minWidth: 126),
+        constraints: BoxConstraints(minWidth: context.isCompact ? 0 : 126),
         padding: const EdgeInsets.symmetric(
           horizontal: AppDimens.spaceMd,
           vertical: AppDimens.spaceSm,
@@ -2554,21 +2654,32 @@ class _RatingButton extends StatelessWidget {
         ),
         child: Column(
           mainAxisSize: MainAxisSize.min,
+          mainAxisAlignment: MainAxisAlignment.center,
           children: <Widget>[
-            Text(
-              label,
-              style: TextStyle(
-                fontSize: 13,
-                fontWeight: FontWeight.w900,
-                color: AppColors.text,
+            FittedBox(
+              fit: BoxFit.scaleDown,
+              child: Text(
+                label,
+                maxLines: 1,
+                softWrap: false,
+                style: TextStyle(
+                  fontSize: 13,
+                  fontWeight: FontWeight.w900,
+                  color: AppColors.text,
+                ),
               ),
             ),
-            Text(
-              hint,
-              style: TextStyle(
-                fontSize: 10,
-                fontWeight: FontWeight.w700,
-                color: AppColors.muted,
+            FittedBox(
+              fit: BoxFit.scaleDown,
+              child: Text(
+                hint,
+                maxLines: 1,
+                softWrap: false,
+                style: TextStyle(
+                  fontSize: 10,
+                  fontWeight: FontWeight.w700,
+                  color: AppColors.muted,
+                ),
               ),
             ),
           ],
@@ -2786,6 +2897,24 @@ class _SmallPill extends StatelessWidget {
   }
 }
 
+/// Centra [child] y lo deja desplazar cuando no cabe (texto ampliado).
+class _CenteredScroll extends StatelessWidget {
+  const _CenteredScroll({required this.child});
+
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) {
+    return Center(
+      child: SingleChildScrollView(
+        // Espacio para la sombra dura del contenido.
+        padding: const EdgeInsets.only(right: 4, bottom: 4),
+        child: child,
+      ),
+    );
+  }
+}
+
 class _EmptyBox extends StatelessWidget {
   const _EmptyBox({
     required this.icon,
@@ -2942,17 +3071,28 @@ Future<String?> _showSubjectPicker(
               )
             else
               ConstrainedBox(
-                constraints: const BoxConstraints(maxHeight: 340),
+                // En el celular se desplaza el diálogo: una lista con scroll
+                // propio se quedaba con el gesto y tapaba el último curso.
+                constraints: BoxConstraints(
+                  maxHeight: context.scrollsWholePage ? double.infinity : 340,
+                ),
                 child: ListView.separated(
                   shrinkWrap: true,
+                  physics: context.scrollsWholePage
+                      ? const NeverScrollableScrollPhysics()
+                      : null,
                   itemCount: subjects.length,
-                  separatorBuilder: (_, _) =>
-                      const SizedBox(height: AppDimens.spaceXs),
+                  separatorBuilder: (_, _) => SizedBox(
+                    height: context.isCompact
+                        ? AppDimens.spaceSm
+                        : AppDimens.spaceXs,
+                  ),
                   itemBuilder: (context, i) {
                     final s = subjects[i];
                     final selected = selectedId == s.id;
                     return NeobrutalistButton(
                       label: s.name,
+                      labelLines: 3,
                       variant: selected
                           ? NeobrutalistButtonVariant.accent
                           : NeobrutalistButtonVariant.secondary,

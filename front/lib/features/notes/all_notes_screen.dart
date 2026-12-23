@@ -94,6 +94,9 @@ String _newTempNoteId() {
 /// Límite de páginas de GET /notes/me por sincronización (50 × 40 = 2000).
 const int _kMaxNotesPages = 40;
 
+/// Margen final de la lista: el botón flotante no tapa el último apunte.
+const double _kListBottomSpace = 90;
+
 /// Tiempo máximo de espera del POST /notes. El backend crea la fila en PG,
 /// sube el .md a Drive (hasta 15 s con reintentos) y, si es pública, concede
 /// el permiso de enlace (otros 15 s). Cortar antes (antes eran 8 s) dejaba la
@@ -135,6 +138,12 @@ EdgeInsets _noteEditorInset(BuildContext context) {
 /// Alto mínimo útil para que el editor se estire con `Expanded`; con menos
 /// (teclado abierto, ventana muy baja) todo el formulario pasa a hacer scroll.
 const double _noteEditorExpandMinHeight = 640;
+
+/// Espacio para las sombras duras de los botones, que el scroll recortaría.
+const EdgeInsets _shadowRoom = EdgeInsets.only(
+  right: AppDimens.spaceXs,
+  bottom: AppDimens.spaceXs,
+);
 
 class AllNotesScreen extends StatefulWidget {
   const AllNotesScreen({
@@ -2601,9 +2610,10 @@ class AllNotesScreenState extends State<AllNotesScreen> {
   /// la pantalla cuando el texto es largo.
   Future<void> _showMarkdownDialog() async {
     if (_convertedMarkdown == null || !mounted) return;
-    final saved = await showDialog<bool>(
+    final scrollsAll = context.scrollsWholePage;
+    final saved = await showNeobrutalistDialog<bool>(
       context: context,
-      builder: (_) => NeobrutalistDialog(
+      dialog: NeobrutalistDialog(
         title: 'PDF → Markdown',
         cancelLabel: 'Descartar',
         confirmLabel: 'Guardar como apunte',
@@ -2661,10 +2671,16 @@ class AllNotesScreenState extends State<AllNotesScreen> {
               thickness: AppDimens.borderWidth,
               height: 1,
             ),
-            // Scroll propio para el texto largo
+            // Scroll propio para el texto largo. En el celular se desplaza el
+            // diálogo: con dos scrolls el final del texto quedaba tapado.
             ConstrainedBox(
-              constraints: BoxConstraints(maxHeight: 500),
+              constraints: BoxConstraints(
+                maxHeight: scrollsAll ? double.infinity : 500,
+              ),
               child: SingleChildScrollView(
+                physics: scrollsAll
+                    ? const NeverScrollableScrollPhysics()
+                    : null,
                 child: Padding(
                   padding: const EdgeInsets.all(AppDimens.spaceMd),
                   child: SelectableText(
@@ -3021,38 +3037,44 @@ class AllNotesScreenState extends State<AllNotesScreen> {
           context,
         ).deflateSize(MediaQuery.sizeOf(context)).width,
       ),
-      builder: (_) => DraggableScrollableSheet(
-        initialChildSize: 0.95,
-        minChildSize: 0.5,
-        maxChildSize: 1.0,
-        expand: false,
-        builder: (context, scroll) => _NoteDetailSheet(
-          scrollController: scroll,
-          note: opened,
-          isMine: _isMine(opened),
-          isLocalOnly: _syncBadgeFor(opened.id, note: opened) == 'LOCAL',
-          tag: _noteTags[opened.id] ?? 'General',
-          likesCount: _likesCount[opened.id] ?? 0,
-          isLiked: _isLiked[opened.id] ?? false,
-          isSaved: _isSaved[opened.id] ?? false,
-          onTagTap: (tag) => unawaited(_openPublicNotes(initialTag: tag)),
-          resources: _mockResourcesFor(opened.id),
-          onToggleLike: () => _toggleLike(opened),
-          onToggleSave: () => _toggleSave(opened),
-          onShare: () => _shareNote(opened),
-          onFetchRemote: () => _fetchHybridContent(opened),
-          onSaveEdit: (title, content, visibility, tags) =>
-              _saveEditFlow(opened, title, content, visibility, tags),
-          onDelete: () => _deleteFlow(opened),
-          onClone: () => _cloneFlow(opened),
-          pendingSyncOf: _pendingSyncFor,
-          refreshNote: _currentNoteById,
-          repo: _repo,
-          ownerId: _ownerId(),
-          onReopenWith: (fresh) {
-            Navigator.of(context).pop();
-            unawaited(_openNoteViewer(fresh));
-          },
+      builder: (sheetContext) => Padding(
+        // Sin esto, el teclado tapaba lo que se escribe al editar.
+        padding: EdgeInsets.only(
+          bottom: MediaQuery.viewInsetsOf(sheetContext).bottom,
+        ),
+        child: DraggableScrollableSheet(
+          initialChildSize: 0.95,
+          minChildSize: 0.5,
+          maxChildSize: 1.0,
+          expand: false,
+          builder: (context, scroll) => _NoteDetailSheet(
+            scrollController: scroll,
+            note: opened,
+            isMine: _isMine(opened),
+            isLocalOnly: _syncBadgeFor(opened.id, note: opened) == 'LOCAL',
+            tag: _noteTags[opened.id] ?? 'General',
+            likesCount: _likesCount[opened.id] ?? 0,
+            isLiked: _isLiked[opened.id] ?? false,
+            isSaved: _isSaved[opened.id] ?? false,
+            onTagTap: (tag) => unawaited(_openPublicNotes(initialTag: tag)),
+            resources: _mockResourcesFor(opened.id),
+            onToggleLike: () => _toggleLike(opened),
+            onToggleSave: () => _toggleSave(opened),
+            onShare: () => _shareNote(opened),
+            onFetchRemote: () => _fetchHybridContent(opened),
+            onSaveEdit: (title, content, visibility, tags) =>
+                _saveEditFlow(opened, title, content, visibility, tags),
+            onDelete: () => _deleteFlow(opened),
+            onClone: () => _cloneFlow(opened),
+            pendingSyncOf: _pendingSyncFor,
+            refreshNote: _currentNoteById,
+            repo: _repo,
+            ownerId: _ownerId(),
+            onReopenWith: (fresh) {
+              Navigator.of(context).pop();
+              unawaited(_openNoteViewer(fresh));
+            },
+          ),
         ),
       ),
     );
@@ -3101,13 +3123,24 @@ class AllNotesScreenState extends State<AllNotesScreen> {
         autofocus: true,
         child: Scaffold(
           backgroundColor: AppColors.bg,
+          // Abierta desde un curso no está el botón flotante de MainShell.
+          floatingActionButton: widget.showBackButton && context.isCompact
+              ? NeobrutalistFab(
+                  tooltip: 'Nueva Nota',
+                  onPressed: _showCreateForSubject,
+                )
+              : null,
           body: SafeArea(
-            child: Padding(
-              padding: EdgeInsets.symmetric(
-                horizontal: isDesktop ? 32 : 16,
-                vertical: 16,
+            child: HeaderListPage(
+              maxWidth: double.infinity,
+              padding: EdgeInsets.fromLTRB(
+                isDesktop ? 32 : 16,
+                16,
+                isDesktop ? 32 : 16,
+                // En compacto, espacio para el botón flotante de crear.
+                context.isCompact ? _kListBottomSpace : 16,
               ),
-              child: Column(
+              header: Column(
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: <Widget>[
                   _buildHeader(isDesktop),
@@ -3182,9 +3215,9 @@ class AllNotesScreenState extends State<AllNotesScreen> {
                     ),
                   _buildCommunityActions(),
                   const SizedBox(height: 16),
-                  Expanded(child: _buildBody(isDesktop)),
                 ],
               ),
+              sliver: _buildBody(),
             ),
           ),
         ),
@@ -3523,11 +3556,14 @@ class AllNotesScreenState extends State<AllNotesScreen> {
             borderWidth: AppDimens.borderWidthAction,
             onPressed: _isReconciling ? null : _syncWithDrive,
           ),
-        if (isDesktop)
+        // En el celular lo reemplaza el botón flotante.
+        if (!compact)
           NeobrutalistButton(
             label: 'Nuevo apunte',
             icon: Icons.add_rounded,
-            trailing: NeobrutalistBadge(label: _shortcutLabel, compact: true),
+            trailing: isDesktop
+                ? NeobrutalistBadge(label: _shortcutLabel, compact: true)
+                : null,
             variant: NeobrutalistButtonVariant.primary,
             borderWidth: AppDimens.borderWidthAction,
             onPressed: _showCreateForSubject,
@@ -3667,39 +3703,50 @@ class AllNotesScreenState extends State<AllNotesScreen> {
           )
         : null;
 
-    return LayoutBuilder(
-      builder: (context, constraints) {
-        final left = Wrap(
-          spacing: AppDimens.spaceSm,
-          runSpacing: AppDimens.spaceSm,
-          crossAxisAlignment: WrapCrossAlignment.center,
-          children: <Widget>[filter, public, saved],
-        );
-        // Compacto: el PDF baja a su propia línea, alineado a la derecha.
-        if (constraints.maxWidth < AppDimens.breakpointCompact) {
-          return Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
+    // Compacto: filtro y guardados arriba; debajo, Explorar públicos y el
+    // PDF al extremo derecho. Cada fila ocupa todo el ancho.
+    if (context.isCompact) {
+      return Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: <Widget>[
+          Row(
             children: <Widget>[
-              left,
-              const SizedBox(height: AppDimens.spaceSm),
-              Align(
-                alignment: Alignment.centerRight,
-                child: Row(
-                  mainAxisSize: MainAxisSize.min,
-                  children: <Widget>[?remaining, pdf],
-                ),
-              ),
+              Expanded(child: filter),
+              const SizedBox(width: AppDimens.spaceSm),
+              saved,
             ],
-          );
-        }
-        return Row(
-          children: <Widget>[
-            Expanded(child: left),
-            ?remaining,
-            pdf,
-          ],
-        );
-      },
+          ),
+          const SizedBox(height: AppDimens.spaceSm),
+          NeobrutalistButtonGroup.tabs(
+            children: <NeobrutalistButton>[public, pdf],
+          ),
+          if (remaining != null)
+            Align(
+              alignment: Alignment.centerRight,
+              child: Padding(
+                padding: const EdgeInsets.only(top: AppDimens.spaceSm),
+                child: remaining,
+              ),
+            ),
+        ],
+      );
+    }
+    final left = Wrap(
+      spacing: AppDimens.spaceSm,
+      runSpacing: AppDimens.spaceSm,
+      crossAxisAlignment: WrapCrossAlignment.center,
+      children: <Widget>[
+        SizedBox(width: 200, child: filter),
+        public,
+        saved,
+      ],
+    );
+    return Row(
+      children: <Widget>[
+        Expanded(child: left),
+        ?remaining,
+        pdf,
+      ],
     );
   }
 
@@ -3773,45 +3820,122 @@ class AllNotesScreenState extends State<AllNotesScreen> {
   /// Privadas, Recientes). Vive en la fila de acciones, donde antes iba
   /// «Guardados», para dejar el encabezado en una sola línea de controles.
   Widget _buildFilterSelect() {
-    return SizedBox(
-      width: 200,
-      child: NeobrutalistSelectField<String>(
-        key: const Key('notes-filter-select'),
-        value: _selectedFilter,
-        hint: 'Filtrar apuntes',
-        dialogTitle: 'Filtrar apuntes',
-        icon: Icons.filter_list_rounded,
-        options: const <NeobrutalistSelectOption<String>>[
-          NeobrutalistSelectOption(
-            value: 'all',
-            label: 'Todas',
-            icon: Icons.apps_rounded,
+    return NeobrutalistSelectField<String>(
+      key: const Key('notes-filter-select'),
+      value: _selectedFilter,
+      hint: 'Filtrar apuntes',
+      dialogTitle: 'Filtrar apuntes',
+      icon: Icons.filter_list_rounded,
+      options: const <NeobrutalistSelectOption<String>>[
+        NeobrutalistSelectOption(
+          value: 'all',
+          label: 'Todas',
+          icon: Icons.apps_rounded,
+        ),
+        NeobrutalistSelectOption(
+          value: 'public',
+          label: 'Públicas',
+          icon: Icons.public_rounded,
+        ),
+        NeobrutalistSelectOption(
+          value: 'private',
+          label: 'Privadas',
+          icon: Icons.lock_outline_rounded,
+        ),
+        NeobrutalistSelectOption(
+          value: 'recent',
+          label: 'Recientes',
+          icon: Icons.schedule_rounded,
+        ),
+      ],
+      onChanged: (value) {
+        setState(() => _selectedFilter = value);
+        _applySearch(_currentQuery);
+      },
+    );
+  }
+
+  /// Lista de apuntes como sliver; carga, error y vacío van centrados en el
+  /// espacio que deja la cabecera.
+  Widget _buildBody() {
+    final status = _buildStatus();
+    if (status != null) {
+      return SliverFillRemaining(hasScrollBody: false, child: status);
+    }
+
+    final padding = context.isCompact
+        ? EdgeInsets.zero
+        : const EdgeInsets.fromLTRB(8, 8, 8, _kListBottomSpace);
+    if (_isGridView) {
+      // Desktop: grilla adaptativa de 3-4 columnas tipo post-it / ficha técnica.
+      final width = MediaQuery.of(context).size.width;
+      final crossAxisCount = width > 1024 ? (width > 1500 ? 4 : 3) : 2;
+      return SliverPadding(
+        padding: padding,
+        sliver: SliverGrid.builder(
+          gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
+            crossAxisCount: crossAxisCount,
+            crossAxisSpacing: AppDimens.spaceLg,
+            mainAxisSpacing: AppDimens.spaceLg,
+            childAspectRatio: width > 1024 ? 1.35 : (width < 600 ? 0.72 : 1.1),
           ),
-          NeobrutalistSelectOption(
-            value: 'public',
-            label: 'Públicas',
-            icon: Icons.public_rounded,
-          ),
-          NeobrutalistSelectOption(
-            value: 'private',
-            label: 'Privadas',
-            icon: Icons.lock_outline_rounded,
-          ),
-          NeobrutalistSelectOption(
-            value: 'recent',
-            label: 'Recientes',
-            icon: Icons.schedule_rounded,
-          ),
-        ],
-        onChanged: (value) {
-          setState(() => _selectedFilter = value);
-          _applySearch(_currentQuery);
+          itemCount: _filtered.length,
+          itemBuilder: (context, i) {
+            final note = _filtered[i];
+            return _NoteCard(
+              note: note,
+              isGrid: true,
+              likes: _likesCount[note.id] ?? 0,
+              isLiked: _isLiked[note.id] ?? false,
+              isSaved: _isSaved[note.id] ?? false,
+              tag: _noteTags[note.id] ?? 'General',
+              syncLabel: _syncBadgeFor(note.id, note: note),
+              onTap: () => _openNoteViewer(note),
+              onLike: () => _toggleLike(note),
+              // El autor no puede guardar su propio apunte.
+              onSave: _isMine(note) ? null : () => _toggleSave(note),
+              onShare: () => _shareNote(note),
+            );
+          },
+        ),
+      );
+    }
+
+    // Lista: una columna, ancho acotado en desktop para que la fila no se
+    // estire de borde a borde y el extracto de 2 líneas siga siendo legible.
+    return SliverPadding(
+      padding: padding,
+      sliver: SliverList.separated(
+        itemCount: _filtered.length,
+        separatorBuilder: (_, _) => const SizedBox(height: AppDimens.spaceMd),
+        itemBuilder: (context, i) {
+          final note = _filtered[i];
+          return Center(
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(maxWidth: 880),
+              child: _NoteCard(
+                note: note,
+                isGrid: false,
+                likes: _likesCount[note.id] ?? 0,
+                isLiked: _isLiked[note.id] ?? false,
+                isSaved: _isSaved[note.id] ?? false,
+                tag: _noteTags[note.id] ?? 'General',
+                syncLabel: _syncBadgeFor(note.id, note: note),
+                onTap: () => _openNoteViewer(note),
+                onLike: () => _toggleLike(note),
+                // El autor no puede guardar su propio apunte.
+                onSave: _isMine(note) ? null : () => _toggleSave(note),
+                onShare: () => _shareNote(note),
+              ),
+            ),
+          );
         },
       ),
     );
   }
 
-  Widget _buildBody(bool isDesktop) {
+  /// Carga, error o sin apuntes; null cuando hay algo que listar.
+  Widget? _buildStatus() {
     if (_isLoading) {
       return Center(child: CircularProgressIndicator(color: AppColors.text));
     }
@@ -3869,196 +3993,114 @@ class AllNotesScreenState extends State<AllNotesScreen> {
       final isSearching =
           _searchController.text.trim().isNotEmpty || _selectedFilter != 'all';
       if (isSearching) {
-        return LayoutBuilder(
-          builder: (context, constraints) => SingleChildScrollView(
-            child: ConstrainedBox(
-              constraints: BoxConstraints(minHeight: constraints.maxHeight),
-              child: Center(
-                child: Padding(
-                  padding: const EdgeInsets.symmetric(vertical: 24),
-                  child: Column(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      Container(
-                        padding: const EdgeInsets.all(18),
-                        decoration: BoxDecoration(
-                          color: AppColors.surface,
-                          border: Border.all(
-                            color: AppColors.outline,
-                            width: 2,
-                          ),
-                          boxShadow: [AppShadows.hard3],
-                        ),
-                        child: Icon(
-                          Icons.search_off_rounded,
-                          size: 36,
-                          color: AppColors.muted,
-                        ),
-                      ),
-                      const SizedBox(height: 14),
-                      Text(
-                        'SIN RESULTADOS',
-                        style: TextStyle(
-                          fontWeight: FontWeight.w900,
-                          color: AppColors.text,
-                        ),
-                      ),
-                      const SizedBox(height: 6),
-                      Text(
-                        'Prueba con otra palabra clave o prefijo (ej: prog*)',
-                        textAlign: TextAlign.center,
-                        style: TextStyle(
-                          fontWeight: FontWeight.w600,
-                          color: AppColors.muted,
-                          fontSize: 12,
-                        ),
-                      ),
-                    ],
+        return Center(
+          child: Padding(
+            padding: const EdgeInsets.symmetric(vertical: 24),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Container(
+                  padding: const EdgeInsets.all(18),
+                  decoration: BoxDecoration(
+                    color: AppColors.surface,
+                    border: Border.all(color: AppColors.outline, width: 2),
+                    boxShadow: [AppShadows.hard3],
+                  ),
+                  child: Icon(
+                    Icons.search_off_rounded,
+                    size: 36,
+                    color: AppColors.muted,
                   ),
                 ),
-              ),
+                const SizedBox(height: 14),
+                Text(
+                  'SIN RESULTADOS',
+                  style: TextStyle(
+                    fontWeight: FontWeight.w900,
+                    color: AppColors.text,
+                  ),
+                ),
+                const SizedBox(height: 6),
+                Text(
+                  'Prueba con otra palabra clave o prefijo (ej: prog*)',
+                  textAlign: TextAlign.center,
+                  style: TextStyle(
+                    fontWeight: FontWeight.w600,
+                    color: AppColors.muted,
+                    fontSize: 12,
+                  ),
+                ),
+              ],
             ),
           ),
         );
       }
-      return LayoutBuilder(
-        builder: (context, constraints) => SingleChildScrollView(
-          child: ConstrainedBox(
-            constraints: BoxConstraints(minHeight: constraints.maxHeight),
-            child: Center(
-              child: Padding(
-                padding: const EdgeInsets.symmetric(vertical: 24),
-                child: Column(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    Container(
-                      padding: const EdgeInsets.all(20),
-                      decoration: BoxDecoration(
-                        color: AppColors.surface,
-                        border: Border.all(color: AppColors.outline, width: 2),
-                        boxShadow: [AppShadows.hard3],
-                      ),
-                      child: Icon(
-                        Icons.note_add_rounded,
-                        size: 36,
-                        color: AppColors.text,
-                      ),
-                    ),
-                    const SizedBox(height: 14),
-                    Text(
-                      'NO TIENES APUNTES CREADOS TODAVÍA',
-                      textAlign: TextAlign.center,
-                      style: TextStyle(
-                        fontWeight: FontWeight.w900,
-                        color: AppColors.text,
-                        fontSize: 14,
-                      ),
-                    ),
-                    const SizedBox(height: 6),
-                    Text(
-                      'Crea tu primer apunte y aparecerá aquí',
-                      textAlign: TextAlign.center,
-                      style: TextStyle(
-                        fontWeight: FontWeight.w600,
-                        color: AppColors.muted,
-                        fontSize: 12,
-                      ),
-                    ),
-                    const SizedBox(height: 16),
-                    ElevatedButton.icon(
-                      style: ElevatedButton.styleFrom(
-                        backgroundColor: AppColors.border,
-                        foregroundColor: AppColors.onPrimary,
-                        shape: const RoundedRectangleBorder(
-                          borderRadius: BorderRadius.zero,
-                        ),
-                        side: BorderSide(color: AppColors.outline, width: 2),
-                        padding: const EdgeInsets.symmetric(
-                          horizontal: 20,
-                          vertical: 12,
-                        ),
-                      ),
-                      onPressed: _showCreateForSubject,
-                      icon: const Icon(Icons.add_rounded, size: 18),
-                      label: const Text(
-                        'CREAR PRIMER APUNTE',
-                        style: TextStyle(
-                          fontWeight: FontWeight.w900,
-                          fontSize: 12,
-                        ),
-                      ),
-                    ),
-                  ],
+      return Center(
+        child: Padding(
+          padding: const EdgeInsets.symmetric(vertical: 24),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Container(
+                padding: const EdgeInsets.all(20),
+                decoration: BoxDecoration(
+                  color: AppColors.surface,
+                  border: Border.all(color: AppColors.outline, width: 2),
+                  boxShadow: [AppShadows.hard3],
+                ),
+                child: Icon(
+                  Icons.note_add_rounded,
+                  size: 36,
+                  color: AppColors.text,
                 ),
               ),
-            ),
+              const SizedBox(height: 14),
+              Text(
+                'NO TIENES APUNTES CREADOS TODAVÍA',
+                textAlign: TextAlign.center,
+                style: TextStyle(
+                  fontWeight: FontWeight.w900,
+                  color: AppColors.text,
+                  fontSize: 14,
+                ),
+              ),
+              const SizedBox(height: 6),
+              Text(
+                'Crea tu primer apunte y aparecerá aquí',
+                textAlign: TextAlign.center,
+                style: TextStyle(
+                  fontWeight: FontWeight.w600,
+                  color: AppColors.muted,
+                  fontSize: 12,
+                ),
+              ),
+              const SizedBox(height: 16),
+              ElevatedButton.icon(
+                style: ElevatedButton.styleFrom(
+                  backgroundColor: AppColors.border,
+                  foregroundColor: AppColors.onPrimary,
+                  shape: const RoundedRectangleBorder(
+                    borderRadius: BorderRadius.zero,
+                  ),
+                  side: BorderSide(color: AppColors.outline, width: 2),
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 20,
+                    vertical: 12,
+                  ),
+                ),
+                onPressed: _showCreateForSubject,
+                icon: const Icon(Icons.add_rounded, size: 18),
+                label: const Text(
+                  'CREAR PRIMER APUNTE',
+                  style: TextStyle(fontWeight: FontWeight.w900, fontSize: 12),
+                ),
+              ),
+            ],
           ),
         ),
       );
     }
-
-    if (_isGridView) {
-      // Desktop: grilla adaptativa de 3-4 columnas tipo post-it / ficha técnica.
-      final width = MediaQuery.of(context).size.width;
-      final crossAxisCount = width > 1024 ? (width > 1500 ? 4 : 3) : 2;
-      return GridView.builder(
-        padding: const EdgeInsets.fromLTRB(8, 8, 8, 90),
-        gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
-          crossAxisCount: crossAxisCount,
-          crossAxisSpacing: AppDimens.spaceLg,
-          mainAxisSpacing: AppDimens.spaceLg,
-          childAspectRatio: width > 1024 ? 1.35 : (width < 600 ? 0.72 : 1.1),
-        ),
-        itemCount: _filtered.length,
-        itemBuilder: (context, i) {
-          final note = _filtered[i];
-          return _NoteCard(
-            note: note,
-            isGrid: true,
-            likes: _likesCount[note.id] ?? 0,
-            isLiked: _isLiked[note.id] ?? false,
-            isSaved: _isSaved[note.id] ?? false,
-            tag: _noteTags[note.id] ?? 'General',
-            syncLabel: _syncBadgeFor(note.id, note: note),
-            onTap: () => _openNoteViewer(note),
-            onLike: () => _toggleLike(note),
-            // El autor no puede guardar su propio apunte.
-            onSave: _isMine(note) ? null : () => _toggleSave(note),
-            onShare: () => _shareNote(note),
-          );
-        },
-      );
-    }
-
-    // Lista: una columna, ancho acotado en desktop para que la fila no se
-    // estire de borde a borde y el extracto de 2 líneas siga siendo legible.
-    return ListView.separated(
-      padding: const EdgeInsets.fromLTRB(8, 8, 8, 90),
-      itemCount: _filtered.length,
-      separatorBuilder: (_, _) => const SizedBox(height: AppDimens.spaceMd),
-      itemBuilder: (context, i) {
-        final note = _filtered[i];
-        return Center(
-          child: ConstrainedBox(
-            constraints: const BoxConstraints(maxWidth: 880),
-            child: _NoteCard(
-              note: note,
-              isGrid: false,
-              likes: _likesCount[note.id] ?? 0,
-              isLiked: _isLiked[note.id] ?? false,
-              isSaved: _isSaved[note.id] ?? false,
-              tag: _noteTags[note.id] ?? 'General',
-              syncLabel: _syncBadgeFor(note.id, note: note),
-              onTap: () => _openNoteViewer(note),
-              onLike: () => _toggleLike(note),
-              // El autor no puede guardar su propio apunte.
-              onSave: _isMine(note) ? null : () => _toggleSave(note),
-              onShare: () => _shareNote(note),
-            ),
-          ),
-        );
-      },
-    );
+    return null;
   }
 }
 
@@ -5977,6 +6019,10 @@ class _NoteDetailSheetState extends State<_NoteDetailSheet> {
     );
   }
 
+  /// Alto de la barra del sistema: la hoja llega hasta el borde inferior y, con
+  /// la de tres botones de Android, tapaba las últimas acciones.
+  double get _systemBar => MediaQuery.paddingOf(context).bottom;
+
   Widget _buildBody(BoxConstraints box) {
     if (_editing) return _buildEditBody(box);
     final compact = box.maxWidth < AppDimens.breakpointCompact;
@@ -5986,7 +6032,7 @@ class _NoteDetailSheetState extends State<_NoteDetailSheet> {
     // sienta rígido y el foco pueda alcanzar la barra inferior.
     return SingleChildScrollView(
       controller: widget.scrollController,
-      padding: EdgeInsets.fromLTRB(outerPad, 4, outerPad, 24),
+      padding: EdgeInsets.fromLTRB(outerPad, 4, outerPad, 24 + _systemBar),
       child: ConstrainedBox(
         constraints: BoxConstraints(minHeight: box.maxHeight + 160),
         child: Column(
@@ -6013,7 +6059,7 @@ class _NoteDetailSheetState extends State<_NoteDetailSheet> {
   Widget _buildEditBody(BoxConstraints box) {
     return SingleChildScrollView(
       controller: widget.scrollController,
-      padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 20),
+      padding: EdgeInsets.fromLTRB(20, 20, 20, 20 + _systemBar),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
@@ -6807,6 +6853,12 @@ class _CreateNoteDialog extends StatefulWidget {
 }
 
 class _CreateNoteDialogState extends State<_CreateNoteDialog> {
+  // El teclado cambia la disposición del formulario: sin estas claves los
+  // campos se creaban de nuevo, perdían el foco y el teclado se cerraba.
+  final _titleKey = GlobalKey();
+  final _editorKey = GlobalKey();
+  final _footerKey = GlobalKey();
+
   late final TextEditingController _titleCtrl;
   late final TextEditingController _contentCtrl;
   late final TextEditingController _tagCtrl;
@@ -6939,7 +6991,12 @@ class _CreateNoteDialogState extends State<_CreateNoteDialog> {
 
   @override
   Widget build(BuildContext context) {
+    // Acostado (o con texto ampliado) no caben fijos el título y los botones:
+    // el diálogo se desplaza completo.
+    final scrollsAll =
+        context.isShort || (context.isCompact && context.hasLargeText);
     final editor = MarkdownLiveEditor(
+      key: _editorKey,
       controller: _contentCtrl,
       expand: true,
       editor: TextField(
@@ -6962,6 +7019,7 @@ class _CreateNoteDialogState extends State<_CreateNoteDialog> {
       const AppFieldLabel('TÍTULO'),
       const SizedBox(height: 4),
       TextField(
+        key: _titleKey,
         controller: _titleCtrl,
         focusNode: _titleFocus,
         decoration: appInputDecoration('Título').copyWith(
@@ -6978,6 +7036,7 @@ class _CreateNoteDialogState extends State<_CreateNoteDialog> {
       const SizedBox(height: 4),
     ];
     final footer = Column(
+      key: _footerKey,
       mainAxisSize: MainAxisSize.min,
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
@@ -7132,6 +7191,16 @@ class _CreateNoteDialogState extends State<_CreateNoteDialog> {
         ),
       ],
     );
+    final scrollingForm = Column(
+      mainAxisSize: MainAxisSize.min,
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        ...header,
+        SizedBox(height: 320, child: editor),
+        const SizedBox(height: 8),
+        footer,
+      ],
+    );
     // SafeArea: en móvil el diálogo no tiene margen y no debe quedar bajo la
     // barra de estado o el notch.
     return SafeArea(
@@ -7139,47 +7208,45 @@ class _CreateNoteDialogState extends State<_CreateNoteDialog> {
         title: 'NUEVO APUNTE',
         // Casi pantalla completa: el ancho lo acota solo el insetPadding.
         maxWidth: double.infinity,
-        expandContent: true,
+        expandContent: !scrollsAll,
         cancelLabel: 'CANCELAR',
         confirmLabel: _submitting ? 'GUARDANDO…' : 'GUARDAR',
         closeOnConfirm: false,
         onConfirm: _submitting ? null : _submit,
-        content: LayoutBuilder(
-          builder: (context, constraints) {
-            if (constraints.maxHeight < _noteEditorExpandMinHeight) {
-              // Poco alto (teclado abierto, ventana baja): todo hace scroll y
-              // el editor conserva un alto cómodo fijo.
-              return SingleChildScrollView(
-                child: Column(
-                  mainAxisSize: MainAxisSize.min,
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: [
-                    ...header,
-                    SizedBox(height: 320, child: editor),
-                    const SizedBox(height: 8),
-                    footer,
-                  ],
-                ),
-              );
-            }
-            // El editor (Expanded) se queda con todo el alto sobrante; el pie
-            // (adjuntos, visibilidad) se acota y hace scroll si crece mucho.
-            return Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                ...header,
-                Expanded(child: editor),
-                const SizedBox(height: 8),
-                ConstrainedBox(
-                  constraints: BoxConstraints(
-                    maxHeight: constraints.maxHeight * 0.3,
-                  ),
-                  child: SingleChildScrollView(child: footer),
-                ),
-              ],
-            );
-          },
-        ),
+        content: scrollsAll
+            ? scrollingForm
+            : LayoutBuilder(
+                builder: (context, constraints) {
+                  if (constraints.maxHeight < _noteEditorExpandMinHeight) {
+                    // Poco alto (teclado abierto, ventana baja): todo hace
+                    // scroll y el editor conserva un alto cómodo fijo.
+                    return SingleChildScrollView(
+                      padding: _shadowRoom,
+                      child: scrollingForm,
+                    );
+                  }
+                  // El editor (Expanded) se queda con todo el alto sobrante;
+                  // el pie (adjuntos, visibilidad) se acota y hace scroll si
+                  // crece mucho.
+                  return Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      ...header,
+                      Expanded(child: editor),
+                      const SizedBox(height: 8),
+                      ConstrainedBox(
+                        constraints: BoxConstraints(
+                          maxHeight: constraints.maxHeight * 0.3,
+                        ),
+                        child: SingleChildScrollView(
+                          padding: _shadowRoom,
+                          child: footer,
+                        ),
+                      ),
+                    ],
+                  );
+                },
+              ),
       ),
     );
   }

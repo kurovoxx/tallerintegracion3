@@ -35,54 +35,50 @@ class _AdminPanelScreenState extends State<AdminPanelScreen> {
 
   @override
   Widget build(BuildContext context) {
-    return MaxWidthContainer(
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          Row(
-            children: [
-              Icon(Icons.admin_panel_settings_rounded, color: AppColors.text),
-              const SizedBox(width: AppDimens.spaceSm),
-              Expanded(
-                child: Text(
-                  'PANEL DE ADMINISTRACIÓN',
-                  style: TextStyle(
-                    fontSize: 22,
-                    fontWeight: FontWeight.w900,
-                    color: AppColors.text,
-                  ),
+    final header = Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Row(
+          children: [
+            Icon(Icons.admin_panel_settings_rounded, color: AppColors.text),
+            const SizedBox(width: AppDimens.spaceSm),
+            Expanded(
+              child: Text(
+                'PANEL DE ADMINISTRACIÓN',
+                style: TextStyle(
+                  fontSize: context.isCompact ? 20 : 22,
+                  fontWeight: FontWeight.w900,
+                  color: AppColors.text,
                 ),
               ),
-            ],
-          ),
-          const SizedBox(height: AppDimens.spaceMd),
-          Wrap(
-            spacing: AppDimens.spaceSm,
-            runSpacing: AppDimens.spaceSm,
-            children: [
-              _tabButton(_AdminTab.overview, 'Resumen', Icons.insights_rounded),
-              _tabButton(_AdminTab.users, 'Usuarios', Icons.people_rounded),
-              _tabButton(
-                _AdminTab.resources,
-                'Recursos',
-                Icons.folder_copy_rounded,
-              ),
-            ],
-          ),
-          const SizedBox(height: AppDimens.spaceLg),
-          Expanded(
-            child: switch (_tab) {
-              _AdminTab.overview => _OverviewTab(api: _api),
-              _AdminTab.users => _UsersTab(api: _api),
-              _AdminTab.resources => _ResourcesTab(api: _api),
-            },
-          ),
-        ],
-      ),
+            ),
+          ],
+        ),
+        const SizedBox(height: AppDimens.spaceMd),
+        NeobrutalistButtonGroup.tabs(
+          children: [
+            _tabButton(_AdminTab.overview, 'Resumen', Icons.insights_rounded),
+            _tabButton(_AdminTab.users, 'Usuarios', Icons.people_rounded),
+            _tabButton(
+              _AdminTab.resources,
+              'Recursos',
+              Icons.folder_copy_rounded,
+            ),
+          ],
+        ),
+        const SizedBox(height: AppDimens.spaceLg),
+      ],
+    );
+    return SafeArea(
+      child: switch (_tab) {
+        _AdminTab.overview => _OverviewTab(api: _api, header: header),
+        _AdminTab.users => _UsersTab(api: _api, header: header),
+        _AdminTab.resources => _ResourcesTab(api: _api, header: header),
+      },
     );
   }
 
-  Widget _tabButton(_AdminTab tab, String label, IconData icon) {
+  NeobrutalistButton _tabButton(_AdminTab tab, String label, IconData icon) {
     return NeobrutalistButton(
       key: Key('admin-tab-${tab.name}'),
       label: label,
@@ -90,6 +86,7 @@ class _AdminPanelScreenState extends State<AdminPanelScreen> {
       variant: _tab == tab
           ? NeobrutalistButtonVariant.accent
           : NeobrutalistButtonVariant.secondary,
+      selected: _tab == tab,
       onPressed: () => setState(() => _tab = tab),
     );
   }
@@ -97,6 +94,61 @@ class _AdminPanelScreenState extends State<AdminPanelScreen> {
 
 // ---------------------------------------------------------------------------
 // Utilidades comunes
+
+/// Cabecera (título, pestañas y filtros) sobre una lista. En el celular se
+/// desplaza con ella: fija, dejaba a la vista un solo resultado.
+class _AdminTabPage extends StatelessWidget {
+  const _AdminTabPage({required this.header, required this.list, this.filters});
+
+  final Widget header;
+  final Widget? filters;
+  final Widget list;
+
+  /// En el celular el margen va dentro de la lista, para no recortar sombras.
+  static EdgeInsets listPadding(BuildContext context) => context.isCompact
+      ? const EdgeInsets.fromLTRB(
+          AppDimens.spaceLg,
+          0,
+          AppDimens.spaceLg,
+          AppDimens.spaceLg,
+        )
+      : EdgeInsets.zero;
+
+  @override
+  Widget build(BuildContext context) {
+    final top = [header, ?filters];
+    if (!context.isCompact) {
+      return MaxWidthContainer(
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            ...top,
+            Expanded(child: list),
+          ],
+        ),
+      );
+    }
+    return NestedScrollView(
+      headerSliverBuilder: (context, _) => [
+        SliverPadding(
+          padding: const EdgeInsets.fromLTRB(
+            AppDimens.spaceLg,
+            AppDimens.spaceLg,
+            AppDimens.spaceLg,
+            0,
+          ),
+          sliver: SliverToBoxAdapter(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: top,
+            ),
+          ),
+        ),
+      ],
+      body: list,
+    );
+  }
+}
 
 String _formatDate(DateTime? d) {
   if (d == null) return '—';
@@ -140,8 +192,9 @@ void _snack(BuildContext context, String message, {bool error = false}) {
 // Resumen (métricas)
 
 class _OverviewTab extends StatefulWidget {
-  const _OverviewTab({required this.api});
+  const _OverviewTab({required this.api, required this.header});
   final AdminApi api;
+  final Widget header;
 
   @override
   State<_OverviewTab> createState() => _OverviewTabState();
@@ -180,7 +233,10 @@ class _OverviewTabState extends State<_OverviewTab> {
   }
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context) =>
+      _AdminTabPage(header: widget.header, list: _buildMetrics());
+
+  Widget _buildMetrics() {
     if (_loading) return const Center(child: CircularProgressIndicator());
     final d = _data;
     if (_error != null || d == null) {
@@ -189,6 +245,7 @@ class _OverviewTabState extends State<_OverviewTab> {
     return RefreshIndicator(
       onRefresh: _load,
       child: ListView(
+        padding: _AdminTabPage.listPadding(context),
         children: [
           _section('USUARIOS', [
             _StatCard('Usuarios', d.totalUsers, Icons.people_rounded),
@@ -233,11 +290,7 @@ class _OverviewTabState extends State<_OverviewTab> {
           ),
         ),
         const SizedBox(height: AppDimens.spaceSm),
-        Wrap(
-          spacing: AppDimens.spaceMd,
-          runSpacing: AppDimens.spaceMd,
-          children: cards,
-        ),
+        NeobrutalistTileGrid(children: cards),
       ],
     );
   }
@@ -288,8 +341,9 @@ class _StatCard extends StatelessWidget {
 // Usuarios (búsqueda, filtros, rol y suspensión)
 
 class _UsersTab extends StatefulWidget {
-  const _UsersTab({required this.api});
+  const _UsersTab({required this.api, required this.header});
   final AdminApi api;
+  final Widget header;
 
   @override
   State<_UsersTab> createState() => _UsersTabState();
@@ -424,7 +478,13 @@ class _UsersTabState extends State<_UsersTab> {
   }
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context) => _AdminTabPage(
+    header: widget.header,
+    filters: _buildFilters(),
+    list: _buildList(),
+  );
+
+  Widget _buildFilters() {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
@@ -471,7 +531,6 @@ class _UsersTabState extends State<_UsersTab> {
           ],
         ),
         const SizedBox(height: AppDimens.spaceMd),
-        Expanded(child: _buildList()),
       ],
     );
   }
@@ -489,6 +548,7 @@ class _UsersTabState extends State<_UsersTab> {
     }
     final hasMore = _users.length < _total;
     return ListView.separated(
+      padding: _AdminTabPage.listPadding(context),
       itemCount: _users.length + (hasMore ? 1 : 0),
       separatorBuilder: (_, _) => const SizedBox(height: AppDimens.spaceMd),
       itemBuilder: (context, i) {
@@ -567,9 +627,7 @@ class _UsersTabState extends State<_UsersTab> {
           ),
           if (!isMe) ...[
             const SizedBox(height: AppDimens.spaceMd),
-            Wrap(
-              spacing: AppDimens.spaceSm,
-              runSpacing: AppDimens.spaceSm,
+            NeobrutalistButtonGroup(
               children: [
                 NeobrutalistButton(
                   key: Key('admin-role-${u.id}'),
@@ -638,8 +696,9 @@ class _UsersTabState extends State<_UsersTab> {
 // Recursos (apuntes públicos y grupos, solo lectura)
 
 class _ResourcesTab extends StatefulWidget {
-  const _ResourcesTab({required this.api});
+  const _ResourcesTab({required this.api, required this.header});
   final AdminApi api;
+  final Widget header;
 
   @override
   State<_ResourcesTab> createState() => _ResourcesTabState();
@@ -719,12 +778,17 @@ class _ResourcesTabState extends State<_ResourcesTab> {
   }
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context) => _AdminTabPage(
+    header: widget.header,
+    filters: _buildFilters(),
+    list: _buildList(),
+  );
+
+  Widget _buildFilters() {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        Wrap(
-          spacing: AppDimens.spaceSm,
+        NeobrutalistButtonGroup.tabs(
           children: [
             NeobrutalistButton(
               key: const Key('admin-resources-notes'),
@@ -733,6 +797,7 @@ class _ResourcesTabState extends State<_ResourcesTab> {
               variant: _groups
                   ? NeobrutalistButtonVariant.secondary
                   : NeobrutalistButtonVariant.primary,
+              selected: !_groups,
               onPressed: () {
                 setState(() => _groups = false);
                 _load();
@@ -745,6 +810,7 @@ class _ResourcesTabState extends State<_ResourcesTab> {
               variant: _groups
                   ? NeobrutalistButtonVariant.primary
                   : NeobrutalistButtonVariant.secondary,
+              selected: _groups,
               onPressed: () {
                 setState(() => _groups = true);
                 _load();
@@ -769,7 +835,6 @@ class _ResourcesTabState extends State<_ResourcesTab> {
           style: TextStyle(fontSize: 12, color: AppColors.mutedStrong),
         ),
         const SizedBox(height: AppDimens.spaceMd),
-        Expanded(child: _buildList()),
       ],
     );
   }
@@ -786,6 +851,7 @@ class _ResourcesTabState extends State<_ResourcesTab> {
       );
     }
     return ListView.separated(
+      padding: _AdminTabPage.listPadding(context),
       itemCount: _items.length,
       separatorBuilder: (_, _) => const SizedBox(height: AppDimens.spaceMd),
       itemBuilder: (context, i) {

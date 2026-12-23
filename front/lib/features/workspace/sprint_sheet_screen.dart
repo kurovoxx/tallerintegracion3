@@ -695,6 +695,7 @@ class _SprintSheetScreenState extends State<SprintSheetScreen>
     String status = 'sin_empezar';
     final ok = await showNeobrutalistDialog<bool>(
       context: context,
+      controllers: [titleCtrl, estimateCtrl, descCtrl],
       dialog: NeobrutalistDialog(
         title: 'NUEVA TAREA',
         confirmLabel: 'Crear',
@@ -777,9 +778,6 @@ class _SprintSheetScreenState extends State<SprintSheetScreen>
     final estimate =
         double.tryParse(estimateCtrl.text.trim().replaceAll(',', '.')) ?? 0.0;
     final description = descCtrl.text.trim();
-    titleCtrl.dispose();
-    estimateCtrl.dispose();
-    descCtrl.dispose();
     if (ok != true || !mounted) return;
     if (title.isEmpty || selectedUserId == null) {
       showAppErrorDialog(
@@ -1012,6 +1010,7 @@ class _SprintSheetScreenState extends State<SprintSheetScreen>
     String status = row.status;
     final ok = await showNeobrutalistDialog<bool>(
       context: context,
+      controllers: [titleCtrl, estimateCtrl, descCtrl],
       dialog: NeobrutalistDialog(
         title: 'EDITAR TAREA',
         confirmLabel: 'Guardar',
@@ -1091,14 +1090,11 @@ class _SprintSheetScreenState extends State<SprintSheetScreen>
       ),
     );
     final title = titleCtrl.text.trim();
-    titleCtrl.dispose();
     // Misma regla que al crear: número válido >= 0 (estimated_hours real).
     final estimate = double.tryParse(
       estimateCtrl.text.trim().replaceAll(',', '.'),
     );
     final description = descCtrl.text.trim();
-    estimateCtrl.dispose();
-    descCtrl.dispose();
     if (ok != true || !mounted) return;
     if (title.isEmpty || selectedUserId == null) {
       showAppErrorDialog(
@@ -1838,6 +1834,9 @@ class _SprintSheetScreenState extends State<SprintSheetScreen>
   /// Anchos resueltos en cada build: la hoja llena la tarjeta cuando hay
   /// pocos días y se desplaza en horizontal cuando hay muchos.
   double _tableWidth = 1200;
+
+  /// Parte de la hoja que se ve sin desplazarla.
+  double _visibleWidth = 1200;
   double _taskColumnWidth = _taskColWidth;
   double _dayColumnWidth = _dayColWidth;
 
@@ -1845,6 +1844,7 @@ class _SprintSheetScreenState extends State<SprintSheetScreen>
     final days = _days.length;
     // El contenedor dibuja un borde de 2 px por lado.
     final innerWidth = math.max(0.0, availableWidth - 4);
+    _visibleWidth = innerWidth;
     final baseWidth = _fixedColsWidth + _dayColWidth * days;
     _tableWidth = math.max(innerWidth, baseWidth);
     var extra = math.max(0.0, _tableWidth - baseWidth);
@@ -2459,10 +2459,8 @@ class _SprintSheetScreenState extends State<SprintSheetScreen>
         '$memberCount ${memberCount == 1 ? 'INTEGRANTE' : 'INTEGRANTES'}';
     final pct = progressPercent.round();
 
-    final stats = Wrap(
-      spacing: 12,
+    final stats = NeobrutalistTileGrid(
       runSpacing: 10,
-      crossAxisAlignment: WrapCrossAlignment.center,
       children: [
         _SummaryStatTile(
           label: 'HORAS ASIGNADAS',
@@ -3057,29 +3055,33 @@ class _SprintSheetScreenState extends State<SprintSheetScreen>
           ),
         ),
       ),
-      child: Column(
-        mainAxisAlignment: MainAxisAlignment.center,
-        children: [
-          Text(
-            _dayTitle(index),
-            style: TextStyle(
-              fontSize: 10.5,
-              fontWeight: FontWeight.w700,
-              color: AppColors.onAccent.withValues(alpha: 0.85),
+      // La altura es fija: con texto ampliado el contenido se ajusta a ella.
+      child: FittedBox(
+        fit: BoxFit.scaleDown,
+        child: Column(
+          mainAxisAlignment: MainAxisAlignment.center,
+          children: [
+            Text(
+              _dayTitle(index),
+              style: TextStyle(
+                fontSize: 10.5,
+                fontWeight: FontWeight.w700,
+                color: AppColors.onAccent.withValues(alpha: 0.85),
+              ),
             ),
-          ),
-          const SizedBox(height: 2),
-          Text(
-            _daySubtitle(index),
-            style: TextStyle(
-              fontSize: 11,
-              fontWeight: FontWeight.w900,
-              color: AppColors.onAccent,
-              letterSpacing: 0.2,
-              fontFeatures: const <FontFeature>[FontFeature.tabularFigures()],
+            const SizedBox(height: 2),
+            Text(
+              _daySubtitle(index),
+              style: TextStyle(
+                fontSize: 11,
+                fontWeight: FontWeight.w900,
+                color: AppColors.onAccent,
+                letterSpacing: 0.2,
+                fontFeatures: const <FontFeature>[FontFeature.tabularFigures()],
+              ),
             ),
-          ),
-        ],
+          ],
+        ),
       ),
     );
   }
@@ -3134,7 +3136,7 @@ class _SprintSheetScreenState extends State<SprintSheetScreen>
     );
   }
 
-  Widget _buildMemberAddTaskButton(String member) {
+  Widget _buildMemberAddTaskButton(String member, {bool iconOnly = false}) {
     final disabled =
         _isRealGroup &&
         (_creatingReal || _importingReal || _loadingReal || _refreshingReal);
@@ -3142,6 +3144,7 @@ class _SprintSheetScreenState extends State<SprintSheetScreen>
     return _MemberAddTaskButton(
       key: ValueKey('add-task-member-$memberKey'),
       tooltip: 'Agregar tarea a $member',
+      iconOnly: iconOnly,
       onPressed: disabled ? null : () => _showAddTaskDialog(member: member),
     );
   }
@@ -3166,12 +3169,25 @@ class _SprintSheetScreenState extends State<SprintSheetScreen>
           Container(
             width: _taskColumnWidth + _priorityColWidth + _statusColWidth,
             padding: const EdgeInsets.symmetric(horizontal: 14),
-            child: Row(
-              children: [
-                Flexible(child: _buildMemberIdentity(member, rows.length, number)),
-                const SizedBox(width: 10),
-                _buildMemberAddTaskButton(member),
-              ],
+            alignment: Alignment.centerLeft,
+            // Nombre y botón caben en la parte visible: en el celular el botón
+            // quedaba cortado por el borde.
+            child: ConstrainedBox(
+              constraints: BoxConstraints(
+                maxWidth: math.max(0.0, _visibleWidth - 28),
+              ),
+              child: Row(
+                children: [
+                  Flexible(
+                    child: _buildMemberIdentity(member, rows.length, number),
+                  ),
+                  const SizedBox(width: 10),
+                  _buildMemberAddTaskButton(
+                    member,
+                    iconOnly: context.isCompact,
+                  ),
+                ],
+              ),
             ),
           ),
           _buildMemberStatCell(estimate, _hoursColWidth, AppColors.warningTint),
@@ -4019,10 +4035,14 @@ class _MemberAddTaskButton extends StatefulWidget {
     super.key,
     required this.tooltip,
     required this.onPressed,
+    this.iconOnly = false,
   });
 
   final String tooltip;
   final VoidCallback? onPressed;
+
+  /// Solo «+», más alto y cómodo para el dedo (celular).
+  final bool iconOnly;
 
   @override
   State<_MemberAddTaskButton> createState() => _MemberAddTaskButtonState();
@@ -4051,8 +4071,8 @@ class _MemberAddTaskButtonState extends State<_MemberAddTaskButton> {
           behavior: HitTestBehavior.opaque,
           onTap: widget.onPressed,
           child: Container(
-            height: 28,
-            padding: const EdgeInsets.symmetric(horizontal: 10),
+            height: widget.iconOnly ? 36 : 28,
+            padding: EdgeInsets.symmetric(horizontal: widget.iconOnly ? 12 : 10),
             decoration: BoxDecoration(
               color: bg,
               border: Border.all(
@@ -4064,16 +4084,22 @@ class _MemberAddTaskButtonState extends State<_MemberAddTaskButton> {
             child: Row(
               mainAxisSize: MainAxisSize.min,
               children: [
-                Icon(Icons.add_rounded, size: 15, color: fg),
-                const SizedBox(width: 4),
-                Text(
-                  'Agregar tarea',
-                  style: TextStyle(
-                    fontSize: 11.5,
-                    fontWeight: FontWeight.w800,
-                    color: fg,
-                  ),
+                Icon(
+                  Icons.add_rounded,
+                  size: widget.iconOnly ? 18 : 15,
+                  color: fg,
                 ),
+                if (!widget.iconOnly) ...[
+                  const SizedBox(width: 4),
+                  Text(
+                    'Agregar tarea',
+                    style: TextStyle(
+                      fontSize: 11.5,
+                      fontWeight: FontWeight.w800,
+                      color: fg,
+                    ),
+                  ),
+                ],
               ],
             ),
           ),
@@ -4650,28 +4676,31 @@ class _PriorityChip extends StatelessWidget {
         borderRadius: BorderRadius.circular(AppDimens.radiusChip),
         boxShadow: AppShadows.badge,
       ),
-      child: Row(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          Container(
-            width: 7,
-            height: 7,
-            decoration: BoxDecoration(
-              color: _dotColor,
-              borderRadius: BorderRadius.circular(AppDimens.radius),
+      child: FittedBox(
+        fit: BoxFit.scaleDown,
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Container(
+              width: 7,
+              height: 7,
+              decoration: BoxDecoration(
+                color: _dotColor,
+                borderRadius: BorderRadius.circular(AppDimens.radius),
+              ),
             ),
-          ),
-          const SizedBox(width: 5),
-          Text(
-            priority.toUpperCase(),
-            style: TextStyle(
-              fontSize: 9.5,
-              fontWeight: FontWeight.w900,
-              color: _fg,
+            const SizedBox(width: 5),
+            Text(
+              priority.toUpperCase(),
+              style: TextStyle(
+                fontSize: 9.5,
+                fontWeight: FontWeight.w900,
+                color: _fg,
+              ),
+              textAlign: TextAlign.center,
             ),
-            textAlign: TextAlign.center,
-          ),
-        ],
+          ],
+        ),
       ),
     );
 

@@ -7,6 +7,7 @@ import 'package:http/testing.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:taller_integracion_front/core/services/courses_service.dart';
 import 'package:taller_integracion_front/core/services/session_manager.dart';
+import 'package:taller_integracion_front/core/widgets/neobrutalism.dart';
 import 'package:taller_integracion_front/features/academic/academic_api.dart';
 import 'package:taller_integracion_front/features/academic/courses_screen.dart';
 
@@ -191,7 +192,10 @@ void main() {
     );
 
     // Al confirmar pide aceptar el riesgo; cancelar no inscribe nada.
-    final submit = find.widgetWithText(ElevatedButton, 'AGREGAR CURSO');
+    final submit = find.descendant(
+      of: find.byType(AlertDialog),
+      matching: find.widgetWithText(NeobrutalistButton, 'AGREGAR CURSO'),
+    );
     await tester.ensureVisible(submit);
     await tester.tap(submit);
     await tester.pumpAndSettle();
@@ -221,7 +225,10 @@ void main() {
       findsNothing,
     );
 
-    final submit = find.widgetWithText(ElevatedButton, 'AGREGAR CURSO');
+    final submit = find.descendant(
+      of: find.byType(AlertDialog),
+      matching: find.widgetWithText(NeobrutalistButton, 'AGREGAR CURSO'),
+    );
     await tester.ensureVisible(submit);
     await tester.tap(submit);
     await tester.pumpAndSettle();

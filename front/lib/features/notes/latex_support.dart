@@ -234,7 +234,13 @@ class SafeMath extends StatelessWidget {
         display: display,
       ),
     );
-    if (!display) return math;
+    if (!display) {
+      // Una fórmula más ancha que su línea, o que la celda de una tabla, se
+      // achica en vez de desbordar. El aviso de error sí puede ir en varias.
+      return math.parseError != null
+          ? math
+          : FittedBox(fit: BoxFit.scaleDown, child: math);
+    }
     // Bloque: centrado y con scroll horizontal para fórmulas anchas (nunca
     // desborda la pantalla en móvil).
     return Semantics(

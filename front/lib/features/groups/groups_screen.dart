@@ -22,6 +22,9 @@ import '../../core/widgets/user_avatar.dart';
 import 'cleanup_shared_notes_checkbox.dart';
 import 'group_detail_screen.dart';
 
+/// Alto del botón flotante (56 dp) más sus márgenes.
+const double _kFabClearance = 88;
+
 class GroupsScreen extends StatefulWidget {
   const GroupsScreen({super.key, SocialService? service})
     : _serviceOverride = service;
@@ -252,22 +255,20 @@ class _GroupsScreenState extends State<GroupsScreen> {
     return Scaffold(
       backgroundColor: AppColors.bg,
       body: SafeArea(
-        child: MaxWidthContainer(
-          maxWidth: AppDimens.contentMaxWidth,
+        child: HeaderListPage(
           padding: EdgeInsets.fromLTRB(
             compact ? AppDimens.spaceLg : AppDimens.spaceXl,
             AppDimens.spaceXl,
             compact ? AppDimens.spaceLg : AppDimens.spaceXl,
-            AppDimens.spaceXxl,
+            // En compacto, espacio para que el botón flotante no tape la
+            // última tarjeta.
+            compact ? _kFabClearance : AppDimens.spaceXxl,
           ),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              _buildHeader(compact),
-              const SizedBox(height: AppDimens.spaceXl),
-              Expanded(child: _buildContent(breakpoint, compact)),
-            ],
+          header: Padding(
+            padding: const EdgeInsets.only(bottom: AppDimens.spaceXl),
+            child: _buildHeader(compact),
           ),
+          sliver: _buildContent(breakpoint),
         ),
       ),
       floatingActionButton: compact
@@ -280,7 +281,50 @@ class _GroupsScreenState extends State<GroupsScreen> {
     );
   }
 
-  Widget _buildContent(AppBreakpoint breakpoint, bool compact) {
+  /// Lista como sliver; carga, error y vacío van centrados en lo que queda.
+  Widget _buildContent(AppBreakpoint breakpoint) {
+    final status = _buildStatus();
+    if (status != null) {
+      return SliverFillRemaining(hasScrollBody: false, child: status);
+    }
+    final groups = _overview!.groups;
+    return SliverLayoutBuilder(
+      builder: (context, constraints) {
+        const spacing = AppDimens.spaceLg;
+        final maxColumns = breakpoint == AppBreakpoint.expanded
+            ? 3
+            : (breakpoint == AppBreakpoint.medium ? 2 : 1);
+        // Con menos de 280 px los botones de la tarjeta quedan ilegibles.
+        final fitting =
+            (constraints.crossAxisExtent + spacing) ~/ (280 + spacing);
+        final columns = fitting.clamp(1, maxColumns);
+        final cardWidth =
+            (constraints.crossAxisExtent - spacing * (columns - 1)) / columns;
+        return SliverToBoxAdapter(
+          child: Wrap(
+            spacing: spacing,
+            runSpacing: spacing,
+            children: [
+              for (final group in groups)
+                SizedBox(
+                  width: cardWidth,
+                  child: _GroupCard(
+                    group: group,
+                    previewMembers:
+                        _previewMembersByGroup[group.groupId] ?? const [],
+                    onInvite: () => _showInvite(group),
+                    onInfo: () => _showGroupInfo(group),
+                  ),
+                ),
+            ],
+          ),
+        );
+      },
+    );
+  }
+
+  /// Carga, error o sin grupos; null cuando hay tarjetas que mostrar.
+  Widget? _buildStatus() {
     if (_isLoading) {
       return Center(
         child: CircularProgressIndicator(color: AppColors.text),
@@ -385,36 +429,7 @@ class _GroupsScreenState extends State<GroupsScreen> {
         ),
       );
     }
-    return LayoutBuilder(
-      builder: (context, constraints) {
-        final columns = breakpoint == AppBreakpoint.expanded
-            ? 3
-            : (breakpoint == AppBreakpoint.medium ? 2 : 1);
-        const spacing = AppDimens.spaceLg;
-        final cardWidth =
-            (constraints.maxWidth - spacing * (columns - 1)) / columns;
-        return SingleChildScrollView(
-          physics: const BouncingScrollPhysics(),
-          child: Wrap(
-            spacing: spacing,
-            runSpacing: spacing,
-            children: [
-              for (final group in groups)
-                SizedBox(
-                  width: cardWidth,
-                  child: _GroupCard(
-                    group: group,
-                    previewMembers:
-                        _previewMembersByGroup[group.groupId] ?? const [],
-                    onInvite: () => _showInvite(group),
-                    onInfo: () => _showGroupInfo(group),
-                  ),
-                ),
-            ],
-          ),
-        );
-      },
-    );
+    return null;
   }
 
   Widget _buildHeader(bool compact) {
@@ -971,6 +986,51 @@ class _GroupCard extends StatelessWidget {
         ? 'Sin descripción'
         : group.description!.trim();
     final members = group.memberCount;
+    final open = NeobrutalistButton(
+      label: 'Abrir',
+      icon: Icons.folder_open_rounded,
+      variant: NeobrutalistButtonVariant.primary,
+      onPressed: () => Navigator.of(context).push(
+        MaterialPageRoute(
+          builder: (_) => GroupDetailScreen(
+            group: <String, dynamic>{
+              'id': group.groupId,
+              'name': group.name,
+              'subject': description,
+              'members': members,
+              'role': group.role,
+            },
+          ),
+        ),
+      ),
+    );
+    // Estilo vistas: ABRIR + INVITAR (solo admin). Miembro: INFO.
+    final second = group.role == 'admin'
+        ? NeobrutalistButton(
+            label: 'Invitar',
+            icon: Icons.person_add_alt_1_rounded,
+            variant: NeobrutalistButtonVariant.secondary,
+            onPressed: onInvite,
+          )
+        : NeobrutalistButton(
+            label: 'Info',
+            icon: Icons.info_outline_rounded,
+            variant: NeobrutalistButtonVariant.secondary,
+            onPressed: onInfo,
+          );
+
+    // El miembro tiene INFO junto a ABRIR; el admin, un ícono en la esquina
+    // para no sobrecargar esa fila. En el celular es más grande y tiene su
+    // propio espacio al lado del título.
+    final compact = context.isCompact;
+    final info = group.role != 'admin'
+        ? null
+        : NeobrutalistIconButton(
+            icon: Icons.info_outline_rounded,
+            tooltip: 'Información del grupo',
+            size: compact ? 36 : 28,
+            onPressed: onInfo,
+          );
 
     final card = Container(
       decoration: BoxDecoration(
@@ -1055,6 +1115,10 @@ class _GroupCard extends StatelessWidget {
                     ],
                   ),
                 ),
+                if (compact && info != null) ...[
+                  const SizedBox(width: AppDimens.spaceSm),
+                  info,
+                ],
               ],
             ),
           ),
@@ -1110,68 +1174,24 @@ class _GroupCard extends StatelessWidget {
           ),
           Padding(
             padding: const EdgeInsets.all(AppDimens.spaceMd),
-            child: Row(
-              children: [
-                Expanded(
-                  child: NeobrutalistButton(
-                    label: 'Abrir',
-                    icon: Icons.folder_open_rounded,
-                    variant: NeobrutalistButtonVariant.primary,
-                          onPressed: () => Navigator.of(context).push(
-                      MaterialPageRoute(
-                        builder: (_) => GroupDetailScreen(
-                          group: <String, dynamic>{
-                            'id': group.groupId,
-                            'name': group.name,
-                            'subject': description,
-                            'members': members,
-                            'role': group.role,
-                          },
-                        ),
-                      ),
-                    ),
+            child: compact
+                ? NeobrutalistButtonGroup(children: [open, second])
+                : Row(
+                    children: [
+                      Expanded(child: open),
+                      const SizedBox(width: AppDimens.spaceSm),
+                      second,
+                    ],
                   ),
-                ),
-                // Estilo vistas: ABRIR + INVITAR (solo admin). Miembro: INFO.
-                // El admin accede a INFO con el icono superpuesto (sin
-                // sobrecargar la fila en pantallas angostas).
-                if (group.role == 'admin') ...[
-                  const SizedBox(width: AppDimens.spaceSm),
-                  NeobrutalistButton(
-                    label: 'Invitar',
-                    icon: Icons.person_add_alt_1_rounded,
-                    variant: NeobrutalistButtonVariant.secondary,
-                    onPressed: onInvite,
-                  ),
-                ] else ...[
-                  const SizedBox(width: AppDimens.spaceSm),
-                  NeobrutalistButton(
-                    label: 'Info',
-                    icon: Icons.info_outline_rounded,
-                    variant: NeobrutalistButtonVariant.secondary,
-                    onPressed: onInfo,
-                  ),
-                ],
-              ],
-            ),
           ),
         ],
       ),
     );
-    if (group.role != 'admin') return card;
+    if (compact || info == null) return card;
     return Stack(
       children: [
         card,
-        Positioned(
-          top: 12,
-          right: 8,
-          child: NeobrutalistIconButton(
-            icon: Icons.info_outline_rounded,
-            tooltip: 'Información del grupo',
-            size: 28,
-            onPressed: onInfo,
-          ),
-        ),
+        Positioned(top: 12, right: 8, child: info),
       ],
     );
   }

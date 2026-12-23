@@ -230,10 +230,16 @@ class _GroupPickerDialogState extends State<_GroupPickerDialog> {
         textAlign: TextAlign.center,
       );
     }
+    // En el celular se desplaza el diálogo: con dos scrolls el último grupo
+    // podía quedar tapado.
+    final scrollsAll = context.scrollsWholePage;
     return ConstrainedBox(
-      constraints: const BoxConstraints(maxHeight: 300),
+      constraints: BoxConstraints(
+        maxHeight: scrollsAll ? double.infinity : 300,
+      ),
       child: ListView.separated(
         shrinkWrap: true,
+        physics: scrollsAll ? const NeverScrollableScrollPhysics() : null,
         itemCount: groups.length,
         separatorBuilder: (_, _) => const SizedBox(height: AppDimens.spaceSm),
         itemBuilder: (context, index) {

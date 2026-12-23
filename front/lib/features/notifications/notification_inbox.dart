@@ -240,7 +240,8 @@ class _NotificationInboxState extends State<NotificationInbox> {
                 ),
               ],
             ),
-            if (_enabled != null)
+            if (_enabled != null) ...[
+              const SizedBox(height: AppDimens.spaceMd),
               NeobrutalistButton(
                 label: _enabled!
                     ? 'Desactivar avisos'
@@ -251,6 +252,7 @@ class _NotificationInboxState extends State<NotificationInbox> {
                 variant: NeobrutalistButtonVariant.secondary,
                 onPressed: _saving ? null : _toggle,
               ),
+            ],
             const SizedBox(height: AppDimens.spaceMd),
             Expanded(
               child: Column(

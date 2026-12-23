@@ -85,6 +85,16 @@ class SectionHeroHeader extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final compact = context.breakpoint == AppBreakpoint.compact;
+    // En el celular los íconos caben junto a los datos, sin gastar otra fila.
+    final iconActions =
+        compact &&
+        actions.isNotEmpty &&
+        actions.every((action) => action is NeobrutalistIconButton);
+    final statWrap = Wrap(
+      spacing: AppDimens.spaceSm,
+      runSpacing: AppDimens.spaceSm,
+      children: stats,
+    );
     final left = Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
@@ -135,23 +145,36 @@ class SectionHeroHeader extends StatelessWidget {
             color: AppColors.onAccent,
           ),
         ),
-        if (stats.isNotEmpty) ...[
+        if (iconActions) ...[
           const SizedBox(height: 8),
-          Wrap(
-            spacing: AppDimens.spaceSm,
-            runSpacing: AppDimens.spaceSm,
-            children: stats,
+          Row(
+            crossAxisAlignment: CrossAxisAlignment.end,
+            children: [
+              Expanded(child: statWrap),
+              for (final action in actions) ...[
+                const SizedBox(width: AppDimens.spaceSm),
+                action,
+              ],
+            ],
           ),
+        ] else if (stats.isNotEmpty) ...[
+          const SizedBox(height: 8),
+          statWrap,
         ],
       ],
     );
-    final actionWrap = Wrap(
-      alignment: WrapAlignment.end,
-      runAlignment: WrapAlignment.end,
-      spacing: AppDimens.spaceSm,
-      runSpacing: AppDimens.spaceSm,
-      children: actions,
-    );
+    final buttons = actions.whereType<NeobrutalistButton>().toList();
+    final actionWrap =
+        compact && buttons.isNotEmpty && buttons.length == actions.length
+        // Acciones o pestañas: filas completas en vez de una escalera.
+        ? NeobrutalistButtonGroup.tabs(children: buttons)
+        : Wrap(
+            alignment: WrapAlignment.end,
+            runAlignment: WrapAlignment.end,
+            spacing: AppDimens.spaceSm,
+            runSpacing: AppDimens.spaceSm,
+            children: actions,
+          );
     return Container(
       key: const ValueKey('section-hero-header'),
       width: double.infinity,
@@ -190,7 +213,7 @@ class SectionHeroHeader extends StatelessWidget {
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
               left,
-              if (actions.isNotEmpty) ...[
+              if (actions.isNotEmpty && !iconActions) ...[
                 const SizedBox(height: AppDimens.spaceSm),
                 actionWrap,
               ],

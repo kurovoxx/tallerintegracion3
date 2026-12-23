@@ -47,12 +47,18 @@ void main() {
     }
   });
 
-  Future<void> pumpNotes(WidgetTester tester, Size size) async {
+  Future<void> pumpNotes(
+    WidgetTester tester,
+    Size size, {
+    bool ownWindow = false,
+  }) async {
     tester.view.physicalSize = size;
     tester.view.devicePixelRatio = 1.0;
     addTearDown(tester.view.resetPhysicalSize);
     addTearDown(tester.view.resetDevicePixelRatio);
-    await tester.pumpWidget(const MaterialApp(home: AllNotesScreen()));
+    await tester.pumpWidget(
+      MaterialApp(home: AllNotesScreen(showBackButton: ownWindow)),
+    );
     // Sin pumpAndSettle: la barra de sincronización es un indicador
     // indeterminado que nunca "asienta". Drift usa I/O real, así que se le da
     // una ventana fuera del reloj falso antes de continuar.
@@ -122,6 +128,29 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
+  // Entre 600 y 1024 px no había botón flotante ni «Nuevo apunte».
+  for (final size in [const Size(800, 360), const Size(768, 1024)]) {
+    testWidgets('a ${size.width.round()}×${size.height.round()} se puede crear '
+        'un apunte', (tester) async {
+      await pumpNotes(tester, size);
+      expect(
+        find.widgetWithText(NeobrutalistButton, 'NUEVO APUNTE').hitTestable(),
+        findsOneWidget,
+      );
+      expect(tester.takeException(), isNull);
+    });
+  }
+
+  testWidgets('telefono: los apuntes de un curso tienen el botón de crear', (
+    tester,
+  ) async {
+    await pumpNotes(tester, const Size(360, 640), ownWindow: true);
+    await tester.tap(find.byTooltip('Nueva Nota'));
+    await tester.pump(const Duration(milliseconds: 400));
+    expect(find.text('NUEVO APUNTE'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
   testWidgets(
     'abre el detalle de la nota y renderiza Markdown y recursos adjuntos',
     (tester) async {
@@ -178,10 +207,12 @@ void main() {
     final noteFinder = find.text(
       'Apunte con Adjuntos de Prueba (Conejita y PDF)',
     );
+    // En compacto la cabecera se desplaza junto con la lista: el scroll de la
+    // página es el primero (el último es el del campo de búsqueda).
     await tester.scrollUntilVisible(
       noteFinder,
       200,
-      scrollable: find.byType(Scrollable).last,
+      scrollable: find.byType(Scrollable).first,
     );
     await tester.ensureVisible(noteFinder);
     await tester.pump(const Duration(milliseconds: 200));

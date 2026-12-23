@@ -80,16 +80,26 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
-  testWidgets('compacto: el PDF baja a su propia línea, a la derecha', (
+  testWidgets('compacto: dos filas completas, con el PDF al extremo derecho', (
     tester,
   ) async {
     await pumpScreen(tester, const Size(560, 900));
 
-    final pdf = tester.getRect(find.byKey(const Key('notes-pdf-to-markdown')));
-    final publicRect = tester.getRect(
-      find.byKey(const Key('notes-open-public')),
-    );
-    expect(pdf.top, greaterThan(publicRect.bottom));
+    Rect rectOf(String key) => tester.getRect(find.byKey(Key(key)));
+    final filter = rectOf('notes-filter-select');
+    final saved = rectOf('notes-open-saved');
+    final public = rectOf('notes-open-public');
+    final pdf = rectOf('notes-pdf-to-markdown');
+
+    // Arriba, el filtro usa todo el ancho que deja el ícono de guardados.
+    expect(filter.left, closeTo(16, 2));
+    expect(saved.left, greaterThan(filter.right));
+    expect(saved.right, closeTo(560 - 16, 2));
+    // Debajo, Explorar públicos y el PDF, de borde a borde.
+    expect(public.top, greaterThan(filter.bottom));
+    expect(public.left, closeTo(16, 2));
+    expect(pdf.center.dy, closeTo(public.center.dy, 2));
+    expect(pdf.left, greaterThan(public.right));
     expect(pdf.right, closeTo(560 - 16, 2));
 
     expect(tester.takeException(), isNull);
