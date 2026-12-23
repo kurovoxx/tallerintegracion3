@@ -48,6 +48,14 @@ class _ComboOption {
 
 const _otherOption = _ComboOption(null);
 
+/// Teclas con que RawAutocomplete mueve la opción destacada.
+final _navigationKeys = {
+  LogicalKeyboardKey.arrowUp,
+  LogicalKeyboardKey.arrowDown,
+  LogicalKeyboardKey.pageUp,
+  LogicalKeyboardKey.pageDown,
+};
+
 class _UniversityComboboxState extends State<UniversityCombobox> {
   final _searchController = TextEditingController();
   final _otherController = TextEditingController();
@@ -57,11 +65,17 @@ class _UniversityComboboxState extends State<UniversityCombobox> {
   ChileUniversity? _selected;
   bool _isOther = false;
 
+  /// Se movió por la lista con el teclado desde que entró al campo o desde lo
+  /// último que escribió.
+  bool _navigated = false;
+
   @override
   void initState() {
     super.initState();
     _applyExternal(widget.controller.text);
     widget.controller.addListener(_onExternalChange);
+    _searchFocus.onKeyEvent = _onSearchKey;
+    _searchFocus.addListener(_onSearchFocusChange);
   }
 
   @override
@@ -138,6 +152,7 @@ class _UniversityComboboxState extends State<UniversityCombobox> {
   /// Escribir en el buscador invalida la opción confirmada hasta que se
   /// elija otra de la lista (evita guardar un texto a medio escribir).
   void _onSearchTyped(String text) {
+    _navigated = false;
     if (text == _confirmedLabel) return;
     // Escribir el nombre oficial completo (o pegarlo/autocompletarlo)
     // equivale a elegirlo. Las siglas no: ahí se debe tocar la opción.
@@ -153,14 +168,36 @@ class _UniversityComboboxState extends State<UniversityCombobox> {
     _publish();
   }
 
+  void _onSearchFocusChange() => _navigated = false;
+
+  KeyEventResult _onSearchKey(FocusNode node, KeyEvent event) {
+    if (event is! KeyUpEvent && _navigationKeys.contains(event.logicalKey)) {
+      _navigated = true;
+    }
+    return KeyEventResult.ignored; // La destacada la mueve RawAutocomplete.
+  }
+
+  /// RawAutocomplete siempre tiene una opción destacada y la elige al enviar
+  /// el campo. Sin haber escrito ni navegado, eso cambiaría la institución sin
+  /// querer: se conserva lo que había, sea una universidad, "Otra" o nada.
+  void _onSearchSubmitted(VoidCallback selectHighlighted) {
+    if (_navigated || _searchController.text != _confirmedLabel) {
+      selectHighlighted();
+    }
+  }
+
   Iterable<_ComboOption> _buildOptions(TextEditingValue value) {
     // Con la opción ya elegida se muestra la lista completa para poder
-    // cambiarla sin borrar el texto a mano.
+    // cambiarla sin borrar el texto a mano. La elegida va primero porque al
+    // abrir se destaca la primera.
     final query = value.text == _confirmedLabel ? '' : value.text;
-    return [
+    final options = [
       for (final u in searchChileUniversities(query)) _ComboOption(u),
       _otherOption,
     ];
+    final chosen = options.indexWhere((o) => o.label == value.text);
+    if (chosen > 0) options.insert(0, options.removeAt(chosen));
+    return options;
   }
 
   String? _validateSearch(String? text) {
@@ -226,7 +263,7 @@ class _UniversityComboboxState extends State<UniversityCombobox> {
                   style: _fieldStyle,
                   cursorColor: AppColors.text,
                   onChanged: _onSearchTyped,
-                  onFieldSubmitted: (_) => onSubmit(),
+                  onFieldSubmitted: (_) => _onSearchSubmitted(onSubmit),
                   validator: _validateSearch,
                   decoration: appInputDecoration(widget.hint).copyWith(
                     prefixIcon: Icon(
