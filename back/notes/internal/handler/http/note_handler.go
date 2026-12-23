@@ -953,7 +953,7 @@ func (h *NoteHandler) Unlike(c *gin.Context) {
 // POST /notes/{id}/share
 type shareRequest struct {
 	GroupID    string `json:"group_id" binding:"required,uuid"`
-	AccessMode string `json:"access_mode" binding:"required,oneof=link restricted"`
+	AccessMode string `json:"access_mode"`
 }
 
 func (h *NoteHandler) Share(c *gin.Context) {
@@ -974,7 +974,7 @@ func (h *NoteHandler) Share(c *gin.Context) {
 			respondNotesError(c, http.StatusRequestEntityTooLarge, utils.ErrFileTooLarge, utils.MessageForCode(utils.ErrFileTooLarge))
 			return
 		}
-		respondNotesError(c, http.StatusBadRequest, utils.ErrBadRequest, "group_id y access_mode requeridos")
+		respondNotesError(c, http.StatusBadRequest, utils.ErrBadRequest, "group_id requerido")
 		return
 	}
 	shared, err := h.svc.Share(c.Request.Context(), userID, noteID, req.GroupID, req.AccessMode)
@@ -982,54 +982,7 @@ func (h *NoteHandler) Share(c *gin.Context) {
 		handleServiceError(c, err)
 		return
 	}
-	resp := gin.H{"shared_note_id": shared.ID}
-	// Link compartido en grupo: la URL usa el origen público configurado de la
-	// app (misma ruta autenticada /notes/<uuid>); Restricted nunca expone URL.
-	if shared.AccessMode == "link" {
-		if linkURL := h.svc.GroupNoteLinkURL(noteID); linkURL != "" {
-			resp["link_url"] = linkURL
-		}
-	}
-	c.JSON(http.StatusCreated, resp)
-}
-
-// POST /notes/{id}/share-link
-// Crea un enlace público inmutable para un apunte público del autor.
-func (h *NoteHandler) CreatePublicShareLink(c *gin.Context) {
-	defer traceNotesOperation(c, "/notes/:id/share-link")()
-	userID, ok := middleware.GetUserID(c)
-	if !ok {
-		respondNotesError(c, http.StatusUnauthorized, utils.ErrUnauthorized, utils.MessageForCode(utils.ErrUnauthorized))
-		return
-	}
-	noteID := c.Param("id")
-	if !validateNoteID(c, noteID) {
-		return
-	}
-	link, err := h.svc.CreatePublicShareLink(c.Request.Context(), userID, noteID)
-	if err != nil {
-		handleServiceError(c, err)
-		return
-	}
-	c.JSON(http.StatusCreated, gin.H{
-		"token":      link.Token,
-		"url":        link.URL,
-		"created_at": link.CreatedAt.UTC().Format(time.RFC3339),
-	})
-}
-
-// GET /public/notes/{token}
-// Sirve el snapshot congelado sin autenticación. El gateway del front agrega
-// CORS para que el visor de Cloudflare Pages pueda consumirlo desde otro origen.
-func (h *NoteHandler) GetPublicSnapshot(c *gin.Context) {
-	defer traceNotesOperation(c, "/public/notes/:token")()
-	c.Header("Cache-Control", "public, max-age=300")
-	snapshot, err := h.svc.GetPublicSnapshot(c.Request.Context(), c.Param("token"))
-	if err != nil {
-		handleServiceError(c, err)
-		return
-	}
-	c.JSON(http.StatusOK, snapshot)
+	c.JSON(http.StatusCreated, gin.H{"shared_note_id": shared.ID})
 }
 
 // DELETE /notes/shared/{sharedNoteId}
@@ -1102,7 +1055,7 @@ func (h *NoteHandler) UnshareAll(c *gin.Context) {
 // GET /notes/{id}/access
 //
 // Responde 200 con el contrato de acceso: la autorización de aplicación se
-// resuelve localmente (owner | public | link | restricted) y las banderas de
+// resuelve localmente (owner | public | restricted) y las banderas de
 // Drive describen el estado remoto sin abortar la petición:
 //   - drive_sync_status: convergencia de notes.drive_managed_permissions
 //     (failed > pending > synced), calculada con GetAccessInfo;
@@ -1111,9 +1064,9 @@ func (h *NoteHandler) UnshareAll(c *gin.Context) {
 //     (drive.OAuthError). La falta de conexión se informa como metadato, no como
 //     403, para que el cliente pueda ofrecer reconectar Drive.
 //   - drive_access_verified: true sólo cuando Drive confirma el acceso del autor
-//     (VerifyFileAccess sin error). Para link, public y restricted ambas banderas
-//     son false: el archivo se sirve con la autorización de la aplicación, no con
-//     el token del solicitante, así que no se consulta Drive.
+//     (VerifyFileAccess sin error). Para public y restricted ambas banderas son
+//     false: el archivo se sirve con la autorización de la aplicación, no con el
+//     token del solicitante, así que no se consulta Drive.
 func (h *NoteHandler) GetAccess(c *gin.Context) {
 	defer traceNotesOperation(c, "/notes/:id/access")()
 	userID, ok := middleware.GetUserID(c)
@@ -1153,9 +1106,9 @@ func (h *NoteHandler) ListGroupNotes(c *gin.Context) {
 			limit = v
 		}
 	}
-	// ListGroupNotePairs expone junto a cada nota su vínculo (access_mode,
-	// shared_note_id, permission_sync_status) para que el frontend muestre el
-	// enlace solo en Link y permita retirar shares propios tras recargar.
+	// ListGroupNotePairs expone junto a cada nota su vínculo (shared_note_id,
+	// permission_sync_status) para identificar el share al retirarlo tras
+	// recargar, sin exponer modos de acceso ni URLs.
 	pairs, next, err := h.svc.ListGroupNotePairs(c.Request.Context(), userID, groupID, cursor, limit)
 	if err != nil {
 		handleServiceError(c, err)
@@ -1204,17 +1157,8 @@ func (h *NoteHandler) ListGroupNotes(c *gin.Context) {
 			}
 		}
 		if p.Shared != nil {
-			item["access_mode"] = p.Shared.AccessMode
 			item["shared_note_id"] = p.Shared.ID
 			item["permission_sync_status"] = p.Shared.PermissionSyncStatus
-			// Solo Link expone link_url; Restricted no debe revelar una URL de
-			// acceso y, sin origen configurado, se omite para conservar el
-			// contrato anterior (el frontend usa buildNoteLink como fallback).
-			if p.Shared.AccessMode == "link" {
-				if linkURL := h.svc.GroupNoteLinkURL(n.ID); linkURL != "" {
-					item["link_url"] = linkURL
-				}
-			}
 		}
 		out = append(out, item)
 	}

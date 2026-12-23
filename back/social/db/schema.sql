@@ -35,6 +35,7 @@ CREATE TABLE IF NOT EXISTS social.todo_tasks (
   due_date date null,
   created_at timestamp with time zone not null default now(),
   updated_at timestamp with time zone not null default now(),
+  description text null,
   constraint todo_tasks_pkey primary key (id),
   constraint todo_tasks_board_id_fkey foreign KEY (board_id) references social.todo_boards (id) on delete CASCADE,
   constraint todo_tasks_status_check check (status in ('todo', 'in_progress', 'done'))
@@ -65,6 +66,7 @@ CREATE TABLE IF NOT EXISTS social.sprint_sheet_tasks (
   estimated_hours numeric(5, 2) not null default 0,
   created_at timestamp with time zone not null default now(),
   updated_at timestamp with time zone not null default now(),
+  description text null,
   constraint sprint_sheet_tasks_pkey primary key (id),
   constraint sprint_sheet_tasks_sheet_id_fkey foreign KEY (sheet_id) references social.sprint_sheets (id) on delete CASCADE,
   constraint sprint_sheet_tasks_priority_check check (priority in ('alta', 'media', 'baja')),

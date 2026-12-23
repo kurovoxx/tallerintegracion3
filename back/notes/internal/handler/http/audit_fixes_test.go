@@ -29,6 +29,9 @@ func TestUnshareAllIDORForbidden(t *testing.T) {
 	attacker := uuid.NewString()
 	groupID := uuid.NewString()
 	social.AddAdmin(victim, groupID)
+	// atacante es miembro no admin: puede leer el share restricted, pero no
+	// desvincular a la víctima (IDOR de escritura).
+	social.AddMember(attacker, groupID)
 	victimTok := genToken(victim, "student")
 	attackerTok := genToken(attacker, "student")
 	// víctima crea y comparte
@@ -44,7 +47,7 @@ func TestUnshareAllIDORForbidden(t *testing.T) {
 	json.Unmarshal(w.Body.Bytes(), &cre)
 	nid := cre["note_id"]
 	w2 := httptest.NewRecorder()
-	req2 := httptest.NewRequest(http.MethodPost, "/notes/"+nid+"/share", bytes.NewBufferString(fmt.Sprintf(`{"group_id":"%s","access_mode":"link"}`, groupID)))
+	req2 := httptest.NewRequest(http.MethodPost, "/notes/"+nid+"/share", bytes.NewBufferString(fmt.Sprintf(`{"group_id":"%s","access_mode":"restricted"}`, groupID)))
 	req2.Header.Set("Content-Type", "application/json")
 	req2.Header.Set("Authorization", "Bearer "+victimTok)
 	r.ServeHTTP(w2, req2)
@@ -61,9 +64,8 @@ func TestUnshareAllIDORForbidden(t *testing.T) {
 	if w3.Code != http.StatusForbidden {
 		t.Fatalf("IDOR: atacante esperaba 403, got %d %s", w3.Code, w3.Body.String())
 	}
-	// el share de la víctima debe seguir existiendo (GET como miembro link sigue 200 para atacante? verificamos vía access del atacante: link permite leer)
-	// Mejor: la víctima sigue compartida — el atacante no logró borrar. Verificamos que un miembro aún ve la nota vía grupo.
-	// La víctima misma puede listar sus shares indirectamente: intentar GetAccess como atacante con link debe seguir 200 (share intacto).
+	// el atacante sigue siendo miembro: GetAccess 200 prueba que el share
+	// restricted de la víctima quedó intacto tras el IDOR bloqueado.
 	w4 := httptest.NewRecorder()
 	req4 := httptest.NewRequest(http.MethodGet, "/notes/"+nid+"/access", nil)
 	req4.Header.Set("Authorization", "Bearer "+attackerTok)
@@ -92,7 +94,7 @@ func TestUnshareAllSelfAllowedAndAdminAllowed(t *testing.T) {
 	json.Unmarshal(w.Body.Bytes(), &cre)
 	nid := cre["note_id"]
 	w2 := httptest.NewRecorder()
-	req2 := httptest.NewRequest(http.MethodPost, "/notes/"+nid+"/share", bytes.NewBufferString(fmt.Sprintf(`{"group_id":"%s","access_mode":"link"}`, groupID)))
+	req2 := httptest.NewRequest(http.MethodPost, "/notes/"+nid+"/share", bytes.NewBufferString(fmt.Sprintf(`{"group_id":"%s","access_mode":"restricted"}`, groupID)))
 	req2.Header.Set("Content-Type", "application/json")
 	req2.Header.Set("Authorization", "Bearer "+victimTok)
 	r.ServeHTTP(w2, req2)
@@ -167,7 +169,7 @@ func TestHandlerInvalidUUID404(t *testing.T) {
 	}
 }
 
-// --- Validación oneof visibility / access_mode ---
+// --- Validación visibility / access_mode (solo restricted) ---
 
 func TestHandlerOneofValidation400(t *testing.T) {
 	r, _, _, social := setupRouter()
@@ -183,11 +185,16 @@ func TestHandlerOneofValidation400(t *testing.T) {
 	// crear válida para probar share
 	nid := createNoteHTTP(t, r, tok, "Para share", "private", "c")
 	w2 := doReq(r, http.MethodPost, "/notes/"+nid+"/share", tok, fmt.Sprintf(`{"group_id":"%s","access_mode":"everyone"}`, groupID))
-	if w2.Code != http.StatusBadRequest {
-		t.Fatalf("access_mode inválido esperaba 400, got %d %s", w2.Code, w2.Body.String())
+	if w2.Code != http.StatusBadRequest || !strings.Contains(w2.Body.String(), `"invalid_access_mode"`) {
+		t.Fatalf("access_mode inválido esperaba 400 invalid_access_mode, got %d %s", w2.Code, w2.Body.String())
+	}
+	// link ya no es un modo válido para crear shares.
+	wLink := doReq(r, http.MethodPost, "/notes/"+nid+"/share", tok, fmt.Sprintf(`{"group_id":"%s","access_mode":"link"}`, groupID))
+	if wLink.Code != http.StatusBadRequest || !strings.Contains(wLink.Body.String(), `"invalid_access_mode"`) {
+		t.Fatalf("link debe rechazarse con 400 invalid_access_mode, got %d %s", wLink.Code, wLink.Body.String())
 	}
 	// group_id no-uuid en body -> 400 por binding uuid
-	w3 := doReq(r, http.MethodPost, "/notes/"+nid+"/share", tok, `{"group_id":"no-uuid","access_mode":"link"}`)
+	w3 := doReq(r, http.MethodPost, "/notes/"+nid+"/share", tok, `{"group_id":"no-uuid","access_mode":"restricted"}`)
 	if w3.Code != http.StatusBadRequest {
 		t.Fatalf("group_id no-uuid esperaba 400, got %d %s", w3.Code, w3.Body.String())
 	}

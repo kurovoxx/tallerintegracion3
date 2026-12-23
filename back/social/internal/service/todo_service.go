@@ -24,8 +24,9 @@ var (
 	ErrInvalidTitle   = errors.New("title cannot be empty")
 	ErrInvalidStatus  = errors.New("invalid status: must be todo, in_progress or done")
 	ErrInvalidDueDate = errors.New("invalid due_date: must be YYYY-MM-DD")
-	ErrTitleTooLong   = errors.New("title too long: max 300 characters")
-	ErrNothingToPatch = errors.New("nothing to update: provide at least one of title, status, assigned_to, due_date")
+	ErrTitleTooLong        = errors.New("title too long: max 300 characters")
+	ErrDescriptionTooLong  = errors.New("description too long: max 400 characters")
+	ErrNothingToPatch      = errors.New("nothing to update: provide at least one of title, description, status, assigned_to, due_date")
 	// ErrAssigneeNotMember exige regla 4.4: el asignado debe ser miembro del grupo.
 	ErrAssigneeNotMember = errors.New("assignee must be a member of the group")
 )
@@ -220,7 +221,22 @@ func normalizeStatus(status string) (string, error) {
 	return status, nil
 }
 
-func (s *TodoService) CreateTodo(ctx context.Context, groupID, userID, boardID, title, status, assignedTo, dueDate string) (TodoTaskView, error) {
+const maxDescriptionRunes = 400
+
+// parseDescription normaliza la descripci├│n opcional de una tarea: recorta
+// espacios, vac├¡o => NULL (pgtype.Text inv├ílido) y m├íximo 400 caracteres.
+func parseDescription(description string) (pgtype.Text, error) {
+	description = strings.TrimSpace(description)
+	if description == "" {
+		return pgtype.Text{}, nil
+	}
+	if len([]rune(description)) > maxDescriptionRunes {
+		return pgtype.Text{}, ErrDescriptionTooLong
+	}
+	return pgtype.Text{String: description, Valid: true}, nil
+}
+
+func (s *TodoService) CreateTodo(ctx context.Context, groupID, userID, boardID, title, status, assignedTo, dueDate, description string) (TodoTaskView, error) {
 	title, err := validateTitle(title)
 	if err != nil {
 		return TodoTaskView{}, err
@@ -234,6 +250,10 @@ func (s *TodoService) CreateTodo(ctx context.Context, groupID, userID, boardID, 
 		return TodoTaskView{}, err
 	}
 	due, err := parseDueDate(dueDate)
+	if err != nil {
+		return TodoTaskView{}, err
+	}
+	desc, err := parseDescription(description)
 	if err != nil {
 		return TodoTaskView{}, err
 	}
@@ -266,6 +286,7 @@ func (s *TodoService) CreateTodo(ctx context.Context, groupID, userID, boardID, 
 		Status:         status,
 		AssigneeUserID: assignee,
 		DueDate:        due,
+		Description:    desc,
 	})
 	if err != nil {
 		var pgErr *pgconn.PgError
@@ -331,6 +352,7 @@ func (s *TodoService) ListTodos(ctx context.Context, groupID, userID, status, bo
 				DueDate:        r.DueDate,
 				CreatedAt:      r.CreatedAt,
 				UpdatedAt:      r.UpdatedAt,
+				Description:    r.Description,
 			},
 			Board: sqlc.SocialTodoBoard{
 				ID:      r.BoardID,
@@ -342,8 +364,8 @@ func (s *TodoService) ListTodos(ctx context.Context, groupID, userID, status, bo
 	return views, nil
 }
 
-func (s *TodoService) UpdateTodo(ctx context.Context, groupID, userID, todoID string, title, status, assignedTo, dueDate *string) (TodoTaskView, error) {
-	if title == nil && status == nil && assignedTo == nil && dueDate == nil {
+func (s *TodoService) UpdateTodo(ctx context.Context, groupID, userID, todoID string, title, status, assignedTo, dueDate, description *string) (TodoTaskView, error) {
+	if title == nil && status == nil && assignedTo == nil && dueDate == nil && description == nil {
 		return TodoTaskView{}, ErrNothingToPatch
 	}
 
@@ -388,6 +410,7 @@ func (s *TodoService) UpdateTodo(ctx context.Context, groupID, userID, todoID st
 		Status:         current.Status,
 		AssigneeUserID: current.AssigneeUserID,
 		DueDate:        current.DueDate,
+		Description:    current.Description,
 	}
 
 	if title != nil {
@@ -423,6 +446,13 @@ func (s *TodoService) UpdateTodo(ctx context.Context, groupID, userID, todoID st
 			return TodoTaskView{}, err
 		}
 		arg.DueDate = d
+	}
+	if description != nil {
+		d, err := parseDescription(*description)
+		if err != nil {
+			return TodoTaskView{}, err
+		}
+		arg.Description = d
 	}
 
 	updated, err := s.repo.UpdateTask(ctx, arg)

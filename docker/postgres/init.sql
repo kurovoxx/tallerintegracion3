@@ -1099,7 +1099,8 @@ CREATE TABLE social.todo_tasks (
     assignee_user_id uuid,
     due_date date,
     created_at timestamptz NOT NULL DEFAULT now(),
-    updated_at timestamptz NOT NULL DEFAULT now()
+    updated_at timestamptz NOT NULL DEFAULT now(),
+    description text
 );
 
 CREATE INDEX idx_todo_tasks_board_id ON social.todo_tasks(board_id);
@@ -1126,7 +1127,8 @@ CREATE TABLE social.sprint_sheet_tasks (
         CHECK (status IN ('sin_empezar', 'pendiente', 'en_proceso', 'listo')),
     estimated_hours decimal(5,2) NOT NULL DEFAULT 0,
     created_at timestamptz NOT NULL DEFAULT now(),
-    updated_at timestamptz NOT NULL DEFAULT now()
+    updated_at timestamptz NOT NULL DEFAULT now(),
+    description text
 );
 
 CREATE INDEX idx_sprint_sheet_tasks_sheet_id ON social.sprint_sheet_tasks(sheet_id);

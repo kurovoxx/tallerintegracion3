@@ -165,17 +165,17 @@ func TestShareSameGroupTwiceIsConflict(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := svc.Share(ctx, owner, note.ID, group, "link"); err != nil {
+	if _, err := svc.Share(ctx, owner, note.ID, group, "restricted"); err != nil {
 		t.Fatal(err)
 	}
-	for _, mode := range []string{"link", "restricted"} {
-		_, err := svc.Share(ctx, owner, note.ID, group, mode)
-		if code := serviceCode(t, err); code != utils.ErrAlreadyShared || utils.StatusForCode(code) != 409 {
-			t.Fatalf("share duplicado (%s): %v", mode, err)
-		}
+	if _, err := svc.Share(ctx, owner, note.ID, group, "restricted"); serviceCode(t, err) != utils.ErrAlreadyShared || utils.StatusForCode(serviceCode(t, err)) != 409 {
+		t.Fatalf("share duplicado (restricted): %v", err)
+	}
+	if _, err := svc.Share(ctx, owner, note.ID, group, "link"); serviceCode(t, err) != utils.ErrInvalidAccessMode {
+		t.Fatalf("link debe rechazarse por modo inválido: %v", err)
 	}
 	// Otro grupo sí se permite.
-	if _, err := svc.Share(ctx, owner, note.ID, other, "link"); err != nil {
+	if _, err := svc.Share(ctx, owner, note.ID, other, "restricted"); err != nil {
 		t.Fatal(err)
 	}
 	list, _ := shares.ListByNote(ctx, note.ID)

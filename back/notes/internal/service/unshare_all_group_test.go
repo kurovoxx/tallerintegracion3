@@ -154,8 +154,8 @@ func TestUnshareAllKeepsLeaverIfSharedByAnotherGroup(t *testing.T) {
 }
 
 // TestUnshareAllKeepsLinkShareWithoutAnyone: en la salida de un integrante el
-// share Link sigue vigente sin ACL anyone (el acceso lo media Sigma) y no se
-// otorga ni revoca ningún permiso público en Drive.
+// share Link histórico sigue vigente sin ACL anyone (el acceso lo media Sigma)
+// y no se otorga ni revoca ningún permiso público en Drive.
 func TestUnshareAllKeepsLinkShareWithoutAnyone(t *testing.T) {
 	svc, d, _, social := newRestrictedService()
 	ctx := context.Background()
@@ -167,7 +167,10 @@ func TestUnshareAllKeepsLinkShareWithoutAnyone(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := svc.Share(ctx, owner, n.ID, group, "link"); err != nil {
+	if _, err := svc.shared.Create(ctx, n.ID, group, false, "link", 0); err != nil {
+		t.Fatal(err)
+	}
+	if err := svc.reconcileNotePermissions(ctx, n.ID); err != nil {
 		t.Fatal(err)
 	}
 	sweepsBefore := len(d.RevokeIDCalls)

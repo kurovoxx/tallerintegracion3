@@ -22,9 +22,9 @@ WHERE id = $1 LIMIT 1;
 
 -- name: CreateTodoTask :one
 INSERT INTO social.todo_tasks (
-  board_id, title, status, assignee_user_id, due_date
+  board_id, title, status, assignee_user_id, due_date, description
 ) VALUES (
-  $1, $2, $3, $4, $5
+  $1, $2, $3, $4, $5, $6
 ) RETURNING *;
 
 -- name: ListTodoTasksByGroup :many
@@ -42,6 +42,7 @@ UPDATE social.todo_tasks SET
   status = $3,
   assignee_user_id = $4,
   due_date = $5,
+  description = $6,
   updated_at = now()
 WHERE id = $1
 RETURNING *;

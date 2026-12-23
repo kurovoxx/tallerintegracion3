@@ -14,10 +14,11 @@ const _group = '22222222-2222-4222-8222-222222222222';
 
 /// Backend que acepta el primer share de (nota, grupo) y responde 409
 /// already_shared a los siguientes, como el UNIQUE (note_id, group_id).
-MockClient _backend(List<int> statuses) {
+MockClient _backend(List<int> statuses, List<Map<String, dynamic>> bodies) {
   final shared = <String>{};
   return MockClient((req) async {
     final body = jsonDecode(req.body) as Map<String, dynamic>;
+    bodies.add(body);
     final key = '${req.url.path}|${body['group_id']}';
     if (shared.add(key)) {
       statuses.add(201);
@@ -49,24 +50,19 @@ void main() {
   tearDown(SessionManager.clear);
 
   test(
-    'NotesSharingService: segundo share al mismo grupo -> mensaje claro',
+    'NotesSharingService: segundo share al mismo grupo -> mensaje claro y restricted',
     () async {
       final statuses = <int>[];
-      final service = sharing.NotesSharingService(client: _backend(statuses));
+      final bodies = <Map<String, dynamic>>[];
+      final service = sharing.NotesSharingService(
+        client: _backend(statuses, bodies),
+      );
       expect(
-        await service.shareNote(
-          noteId: _note,
-          groupId: _group,
-          accessMode: 'link',
-        ),
+        await service.shareNote(noteId: _note, groupId: _group),
         'sh-1',
       );
       await expectLater(
-        service.shareNote(
-          noteId: _note,
-          groupId: _group,
-          accessMode: 'restricted',
-        ),
+        service.shareNote(noteId: _note, groupId: _group),
         throwsA(
           isA<sharing.NotesApiException>()
               .having((e) => e.statusCode, 'status', 409)
@@ -79,25 +75,12 @@ void main() {
         ),
       );
       expect(statuses, [201, 409]);
+      expect(bodies, [
+        {'group_id': _group, 'access_mode': 'restricted'},
+        {'group_id': _group, 'access_mode': 'restricted'},
+      ]);
     },
   );
-
-  test('NotesApi.shareNote: 409 already_shared -> mensaje claro', () async {
-    final api = NotesApi(client: _backend(<int>[]), baseUrl: 'http://n');
-    await api.shareNote(noteId: _note, groupId: _group, accessMode: 'link');
-    await expectLater(
-      api.shareNote(noteId: _note, groupId: _group, accessMode: 'link'),
-      throwsA(
-        isA<NotesApiException>()
-            .having((e) => e.code, 'code', 'already_shared')
-            .having(
-              (e) => e.message,
-              'message',
-              contains('ya está compartido'),
-            ),
-      ),
-    );
-  });
 
   test('notesFriendlyMessage cubre los códigos de la suite', () {
     expect(notesFriendlyMessage(410, 'note_deleted'), contains('eliminó'));

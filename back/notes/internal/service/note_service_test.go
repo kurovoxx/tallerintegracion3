@@ -494,12 +494,12 @@ func TestShareAndAccessControl(t *testing.T) {
 	if se.Code != "not_found" {
 		t.Fatalf("esperaba not_found got %q", se.Code)
 	}
-	// author comparte con grupo link
-	shared, err := svc.Share(ctx, author, note.ID, groupID, "link")
+	// author comparte con grupo restricted
+	shared, err := svc.Share(ctx, author, note.ID, groupID, "restricted")
 	if err != nil {
 		t.Fatalf("share failed: %v", err)
 	}
-	if shared.AccessMode != "link" {
+	if shared.AccessMode != "restricted" {
 		t.Fatalf("access_mode mismatch")
 	}
 	if shared.IsAdminNote != true {
@@ -513,13 +513,13 @@ func TestShareAndAccessControl(t *testing.T) {
 	if got.Content == nil || *got.Content != "secreto" {
 		t.Fatalf("contenido no coincide tras share")
 	}
-	// other fuera del grupo con link SÍ puede leer (link = cualquiera con enlace)
-	gotOther, err := svc.Get(ctx, other, note.ID)
-	if err != nil {
-		t.Fatalf("other fuera grupo con link debería poder leer: %v", err)
+	// other fuera del grupo no puede leer (404 zero-knowledge)
+	_, err = svc.Get(ctx, other, note.ID)
+	if err == nil {
+		t.Fatal("other fuera del grupo no debe poder leer")
 	}
-	if gotOther.Content == nil || *gotOther.Content != "secreto" {
-		t.Fatalf("contenido other link no coincide")
+	if se, ok := err.(*ServiceError); !ok || se.Code != "not_found" {
+		t.Fatalf("esperaba not_found got %v", err)
 	}
 	// author puede revocar
 	if err := svc.Unshare(ctx, author, shared.ID); err != nil {
@@ -541,7 +541,7 @@ func TestShareForbiddenIfNotAuthor(t *testing.T) {
 	social.AddMember(author, groupID)
 	social.AddMember(other, groupID)
 	note, _ := svc.Create(ctx, author, "No share ajeno", nil, "private", nil, "")
-	_, err := svc.Share(ctx, other, note.ID, groupID, "link")
+	_, err := svc.Share(ctx, other, note.ID, groupID, "restricted")
 	if err == nil {
 		t.Fatal("other no autor no puede compartir")
 	}
@@ -557,7 +557,7 @@ func TestShareForbiddenIfNotMember(t *testing.T) {
 	author := uuid.NewString()
 	groupID := uuid.NewString()
 	note, _ := svc.Create(ctx, author, "Sin membresía", nil, "private", nil, "")
-	_, err := svc.Share(ctx, author, note.ID, groupID, "link")
+	_, err := svc.Share(ctx, author, note.ID, groupID, "restricted")
 	if err == nil {
 		t.Fatal("author no miembro no puede compartir")
 	}
@@ -593,8 +593,8 @@ func TestUnshareAll(t *testing.T) {
 	// crear dos notas y compartir ambas
 	n1, _ := svc.Create(ctx, author, "N1", nil, "private", nil, "")
 	n2, _ := svc.Create(ctx, author, "N2", nil, "private", nil, "")
-	_, _ = svc.Share(ctx, author, n1.ID, groupID, "link")
-	_, _ = svc.Share(ctx, author, n2.ID, groupID, "link")
+	_, _ = svc.Share(ctx, author, n1.ID, groupID, "restricted")
+	_, _ = svc.Share(ctx, author, n2.ID, groupID, "restricted")
 	list, _ := sharedStore.ListByNote(ctx, n1.ID)
 	if len(list) != 1 {
 		t.Fatalf("esperaba 1 share n1")
@@ -690,7 +690,7 @@ func TestListGroupNotes(t *testing.T) {
 	social.AddMember(member, groupID)
 	// author crea y comparte
 	n, _ := svc.Create(ctx, author, "Grupo note", nil, "private", nil, "")
-	_, _ = svc.Share(ctx, author, n.ID, groupID, "link")
+	_, _ = svc.Share(ctx, author, n.ID, groupID, "restricted")
 	// member lista
 	notes, _, err := svc.ListGroupNotes(ctx, member, groupID, "", 10)
 	if err != nil {
@@ -766,8 +766,8 @@ func TestConcurrentLikes(t *testing.T) {
 	}
 }
 
-func TestAccessModeLinkVsRestricted(t *testing.T) {
-	svc, _, _, _, _, _, _, social := newTestService()
+func TestAccessModeRestrictedOnly(t *testing.T) {
+	svc, _, _, _, _, _, shared, social := newTestService()
 	ctx := context.Background()
 	author := uuid.NewString()
 	nonMember := uuid.NewString()
@@ -775,25 +775,42 @@ func TestAccessModeLinkVsRestricted(t *testing.T) {
 	groupID := uuid.NewString()
 	social.AddAdmin(author, groupID)
 	social.AddMember(member, groupID)
-	// nota private compartida con link -> nonMember debe leer
-	noteLink, _ := svc.Create(ctx, author, "Link note", nil, "private", stringPtr("link content"), "")
-	_, err := svc.Share(ctx, author, noteLink.ID, groupID, "link")
+
+	// El contrato de Share solo acepta restricted: link se rechaza sin persistir.
+	noteRejected, _ := svc.Create(ctx, author, "Link rechazado", nil, "private", stringPtr("link content"), "")
+	if _, err := svc.Share(ctx, author, noteRejected.ID, groupID, "link"); err == nil {
+		t.Fatal("Share link debe rechazarse")
+	} else if se, ok := err.(*ServiceError); !ok || se.Code != "invalid_access_mode" {
+		t.Fatalf("esperaba invalid_access_mode, got %v", err)
+	}
+	if shares, _ := shared.ListByNote(ctx, noteRejected.ID); len(shares) != 0 {
+		t.Fatalf("share link rechazado no debe persistirse: %+v", shares)
+	}
+
+	// Fila legacy link directa en BD: outsider 404; member lee (modo restricted).
+	noteLink, _ := svc.Create(ctx, author, "Legacy link note", nil, "private", stringPtr("legacy content"), "")
+	if _, err := shared.Create(ctx, noteLink.ID, groupID, false, "link", 0); err != nil {
+		t.Fatalf("persistir legacy link: %v", err)
+	}
+	if _, err := svc.Get(ctx, nonMember, noteLink.ID); err == nil {
+		t.Fatal("nonMember con legacy link debe 404")
+	} else if se, ok := err.(*ServiceError); !ok || se.Code != "not_found" {
+		t.Fatalf("esperaba not_found, got %v", err)
+	}
+	if _, err := svc.Copy(ctx, nonMember, noteLink.ID, ""); err == nil {
+		t.Fatal("nonMember copy con legacy link debe 404")
+	} else if se, ok := err.(*ServiceError); !ok || se.Code != "not_found" {
+		t.Fatalf("esperaba not_found en copy, got %v", err)
+	}
+	got, err := svc.Get(ctx, member, noteLink.ID)
 	if err != nil {
-		t.Fatalf("share link failed: %v", err)
+		t.Fatalf("member con legacy link debería leer: %v", err)
 	}
-	got, err := svc.Get(ctx, nonMember, noteLink.ID)
-	if err != nil {
-		t.Fatalf("nonMember con link debería leer: %v", err)
+	if got.Content == nil || *got.Content != "legacy content" {
+		t.Fatalf("contenido legacy link no coincide")
 	}
-	if got.Content == nil || *got.Content != "link content" {
-		t.Fatalf("contenido link no coincide")
-	}
-	// copy también debe permitir link sin membresía
-	_, err = svc.Copy(ctx, nonMember, noteLink.ID, "")
-	if err != nil {
-		t.Fatalf("nonMember copy con link debería permitir: %v", err)
-	}
-	// nota private compartida con restricted -> nonMember 403, member 200
+
+	// restricted: nonMember 404, member 200
 	noteRestr, _ := svc.Create(ctx, author, "Restricted note", nil, "private", stringPtr("restricted content"), "")
 	_, err = svc.Share(ctx, author, noteRestr.ID, groupID, "restricted")
 	if err != nil {
@@ -835,25 +852,28 @@ func TestListGroupNotesOrdering(t *testing.T) {
 	nMemberHigh, _ := svc.Create(ctx, authorMember, "Member high", nil, "private", nil, "")
 	nMemberLow, _ := svc.Create(ctx, authorMember, "Member low", nil, "private", nil, "")
 	// compartir todas en el mismo grupo
-	_, _ = svc.Share(ctx, authorAdmin, nAdminHigh.ID, groupID, "link")
-	_, _ = svc.Share(ctx, authorAdmin, nAdminLow.ID, groupID, "link")
-	_, _ = svc.Share(ctx, authorMember, nMemberHigh.ID, groupID, "link")
-	_, _ = svc.Share(ctx, authorMember, nMemberLow.ID, groupID, "link")
-	// dar likes: AdminHigh 5, MemberHigh 10, AdminLow 1, MemberLow 2
+	_, _ = svc.Share(ctx, authorAdmin, nAdminHigh.ID, groupID, "restricted")
+	_, _ = svc.Share(ctx, authorAdmin, nAdminLow.ID, groupID, "restricted")
+	_, _ = svc.Share(ctx, authorMember, nMemberHigh.ID, groupID, "restricted")
+	_, _ = svc.Share(ctx, authorMember, nMemberLow.ID, groupID, "restricted")
+	// dar likes: AdminHigh 5, MemberHigh 10, AdminLow 1, MemberLow 2.
+	// Con shares restricted solo los integrantes del grupo pueden leer y dar like.
+	likeAsMember := func(noteID string, count int) {
+		t.Helper()
+		for i := 0; i < count; i++ {
+			liker := uuid.NewString()
+			social.AddMember(liker, groupID)
+			if err := svc.Like(ctx, liker, noteID); err != nil {
+				t.Fatalf("like %d sobre %s falló: %v", i, noteID, err)
+			}
+		}
+	}
 	// Para controlar shared_at, ajustamos shared_at manualmente via store (memoria)
 	// Primero asignamos likes via LikeAtomic con usuarios ficticios
-	for i := 0; i < 5; i++ {
-		_ = svc.Like(ctx, uuid.NewString(), nAdminHigh.ID)
-	}
-	for i := 0; i < 1; i++ {
-		_ = svc.Like(ctx, uuid.NewString(), nAdminLow.ID)
-	}
-	for i := 0; i < 10; i++ {
-		_ = svc.Like(ctx, uuid.NewString(), nMemberHigh.ID)
-	}
-	for i := 0; i < 2; i++ {
-		_ = svc.Like(ctx, uuid.NewString(), nMemberLow.ID)
-	}
+	likeAsMember(nAdminHigh.ID, 5)
+	likeAsMember(nAdminLow.ID, 1)
+	likeAsMember(nMemberHigh.ID, 10)
+	likeAsMember(nMemberLow.ID, 2)
 	// Ajustar SharedAt para desempate: asegurar orden determinístico haciendo que shared de MemberHigh sea más reciente que AdminHigh? Pero orden debe priorizar likes dentro de cada bucket admin/non-admin.
 	// Fuerza shared_at: manipular directamente el store memory
 	// Obtener shareds y setear tiempos
@@ -895,12 +915,10 @@ func TestListGroupNotesOrdering(t *testing.T) {
 	// --- Desempate por fecha: mismo likes (3) y mismo is_admin_note, debe ordenar por shared_at DESC ---
 	nTieRecent, _ := svc.Create(ctx, authorMember, "Tie recent", nil, "private", nil, "")
 	nTieOld, _ := svc.Create(ctx, authorMember, "Tie old", nil, "private", nil, "")
-	_, _ = svc.Share(ctx, authorMember, nTieRecent.ID, groupID, "link")
-	_, _ = svc.Share(ctx, authorMember, nTieOld.ID, groupID, "link")
-	for i := 0; i < 3; i++ {
-		_ = svc.Like(ctx, uuid.NewString(), nTieRecent.ID)
-		_ = svc.Like(ctx, uuid.NewString(), nTieOld.ID)
-	}
+	_, _ = svc.Share(ctx, authorMember, nTieRecent.ID, groupID, "restricted")
+	_, _ = svc.Share(ctx, authorMember, nTieOld.ID, groupID, "restricted")
+	likeAsMember(nTieRecent.ID, 3)
+	likeAsMember(nTieOld.ID, 3)
 	// Ajustar shared_at para los 2 nuevos: TieRecent más reciente que TieOld, ambos con mismo is_admin_note=false
 	sharedStore.mu.Lock()
 	for _, sh := range sharedStore.shared {
@@ -1189,23 +1207,35 @@ func TestGetAccessNotFound(t *testing.T) {
 	}
 }
 
-func TestGetAccessLink(t *testing.T) {
-	svc, _, _, _, _, _, _, social := newTestService()
+func TestGetAccessLegacyLinkRestrictedToMembers(t *testing.T) {
+	svc, _, _, _, _, _, shared, social := newTestService()
 	ctx := context.Background()
 	author := uuid.NewString()
+	member := uuid.NewString()
 	outsider := uuid.NewString()
 	groupID := uuid.NewString()
 	social.AddAdmin(author, groupID)
+	social.AddMember(member, groupID)
 	note, _ := svc.Create(ctx, author, "Link access", nil, "private", stringPtr("link"), "")
-	if _, err := svc.Share(ctx, author, note.ID, groupID, "link"); err != nil {
-		t.Fatalf("share link failed: %v", err)
+	if _, err := svc.Share(ctx, author, note.ID, groupID, "link"); err == nil {
+		t.Fatal("Share link debe rechazarse")
+	} else if se, ok := err.(*ServiceError); !ok || se.Code != "invalid_access_mode" {
+		t.Fatalf("esperaba invalid_access_mode, got %v", err)
 	}
-	access, err := svc.GetAccess(ctx, outsider, note.ID)
+	if _, err := shared.Create(ctx, note.ID, groupID, false, "link", 0); err != nil {
+		t.Fatalf("persistir legacy link: %v", err)
+	}
+	if _, err := svc.GetAccess(ctx, outsider, note.ID); err == nil {
+		t.Fatal("outsider con legacy link debe 404")
+	} else if se, ok := err.(*ServiceError); !ok || se.Code != "not_found" {
+		t.Fatalf("esperaba not_found, got %v", err)
+	}
+	access, err := svc.GetAccess(ctx, member, note.ID)
 	if err != nil {
-		t.Fatalf("outsider con link debe leer: %v", err)
+		t.Fatalf("member con legacy link debe leer: %v", err)
 	}
-	if access.CanRead != true || access.AccessMode != "link" {
-		t.Fatalf("esperaba can_read=true access_mode=link, got %v", access)
+	if !access.CanRead || access.AccessMode != "restricted" {
+		t.Fatalf("esperaba can_read=true access_mode=restricted, got %v", access)
 	}
 }
 
@@ -1267,11 +1297,12 @@ func TestGetAccessNoExternalFile(t *testing.T) {
 }
 
 func TestGetAccessMultiShare(t *testing.T) {
-	svc, _, _, _, _, _, _, social := newTestService()
+	svc, _, _, _, _, _, shared, social := newTestService()
 	ctx := context.Background()
 	author := uuid.NewString()
 	memberA := uuid.NewString()
 	memberB := uuid.NewString()
+	memberC := uuid.NewString()
 	outsider := uuid.NewString()
 	groupA := uuid.NewString()
 	groupB := uuid.NewString()
@@ -1281,6 +1312,7 @@ func TestGetAccessMultiShare(t *testing.T) {
 	social.AddAdmin(author, groupB)
 	social.AddMember(memberB, groupB)
 	social.AddAdmin(author, groupC)
+	social.AddMember(memberC, groupC)
 	note, _ := svc.Create(ctx, author, "Multi share", nil, "private", stringPtr("m"), "")
 	if _, err := svc.Share(ctx, author, note.ID, groupA, "restricted"); err != nil {
 		t.Fatalf("share A failed: %v", err)
@@ -1304,16 +1336,28 @@ func TestGetAccessMultiShare(t *testing.T) {
 	} else if se := err.(*ServiceError); se.Code != "not_found" {
 		t.Fatalf("esperaba not_found, got %q", se.Code)
 	}
-	// al agregar un share link, cualquiera lee
-	if _, err := svc.Share(ctx, author, note.ID, groupC, "link"); err != nil {
-		t.Fatalf("share C link failed: %v", err)
+	// link se rechaza por contrato (solo restricted es válido).
+	if _, err := svc.Share(ctx, author, note.ID, groupC, "link"); err == nil {
+		t.Fatal("share link debe rechazarse")
+	} else if se := err.(*ServiceError); se.Code != "invalid_access_mode" {
+		t.Fatalf("esperaba invalid_access_mode, got %q", se.Code)
 	}
-	access, err := svc.GetAccess(ctx, outsider, note.ID)
+	// Un share legacy link en BD no otorga lectura a no miembros: outsider
+	// sigue 404 y solo el miembro del grupo lee, reportando restricted.
+	if _, err := shared.Create(ctx, note.ID, groupC, false, "link", 0); err != nil {
+		t.Fatalf("persistir share legacy link: %v", err)
+	}
+	if _, err := svc.GetAccess(ctx, outsider, note.ID); err == nil {
+		t.Fatal("outsider con legacy link debe 404")
+	} else if se := err.(*ServiceError); se.Code != "not_found" {
+		t.Fatalf("esperaba not_found, got %q", se.Code)
+	}
+	access, err := svc.GetAccess(ctx, memberC, note.ID)
 	if err != nil {
-		t.Fatalf("outsider con link debe leer: %v", err)
+		t.Fatalf("miembro C con legacy link debe leer: %v", err)
 	}
-	if access.AccessMode != "link" {
-		t.Fatalf("esperaba access_mode=link, got %v", access.AccessMode)
+	if access.AccessMode != "restricted" {
+		t.Fatalf("esperaba access_mode=restricted, got %v", access.AccessMode)
 	}
 }
 
@@ -1513,11 +1557,23 @@ func TestShareLinkNoGrants(t *testing.T) {
 	social.AddAdmin(author, groupID)
 	md.SetEmails(groupID, []string{"a@example.com"})
 	note, _ := svc.Create(ctx, author, "Link sin grants", nil, "private", stringPtr("x"), "")
-	if _, err := svc.Share(ctx, author, note.ID, groupID, "link"); err != nil {
-		t.Fatalf("share link failed: %v", err)
+	if _, err := svc.Share(ctx, author, note.ID, groupID, "link"); err == nil {
+		t.Fatal("share link debe rechazarse")
+	} else if se, ok := err.(*ServiceError); !ok || se.Code != "invalid_access_mode" {
+		t.Fatalf("esperaba invalid_access_mode, got %v", err)
 	}
 	if len(driveMock.GrantCalls) != 0 {
-		t.Fatalf("modo link no crea permisos nominales, got %d", len(driveMock.GrantCalls))
+		t.Fatalf("share link rechazado no crea permisos nominales, got %d", len(driveMock.GrantCalls))
+	}
+	// Un share legacy link en BD tampoco crea permisos nominales al converger.
+	if _, err := svc.shared.Create(ctx, note.ID, groupID, false, "link", 0); err != nil {
+		t.Fatalf("persistir share legacy link: %v", err)
+	}
+	if err := svc.reconcileNotePermissions(ctx, note.ID); err != nil {
+		t.Fatalf("converger share legacy link: %v", err)
+	}
+	if len(driveMock.GrantCalls) != 0 {
+		t.Fatalf("legacy link no crea permisos nominales, got %d", len(driveMock.GrantCalls))
 	}
 }
 

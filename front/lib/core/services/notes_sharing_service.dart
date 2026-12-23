@@ -29,10 +29,8 @@ class SharedGroupNote {
     required this.likesCount,
     required this.version,
     this.isLiked = false,
-    this.accessMode,
     this.sharedNoteId,
     this.permissionSyncStatus,
-    this.linkUrl,
     this.authorPublicId,
     this.authorDisplayName,
     this.authorPhotoUrl,
@@ -44,13 +42,8 @@ class SharedGroupNote {
   final String visibility;
   final int likesCount;
   final int version;
-  final String? accessMode;
   final String? sharedNoteId;
   final String? permissionSyncStatus;
-
-  /// URL autenticada `<origen configurado>/notes/<uuid>` emitida por el
-  /// backend solo para vínculos `link`; puede faltar (contrato legacy).
-  final String? linkUrl;
 
   /// Código público del autor (nunca el UUID interno). Se valida/normaliza en
   /// el parseo: un `author_public_id` con forma de UUID o inválido se descarta.
@@ -70,11 +63,6 @@ class SharedGroupNote {
   /// lote para toda la página).
   final bool isLiked;
 
-  /// Modo de compartición del vínculo con el grupo (`link` o `restricted`).
-  bool get isLink => accessMode == NotesSharingService.accessModeLink;
-  bool get isRestricted =>
-      accessMode == NotesSharingService.accessModeRestricted;
-
   /// Copia con el estado de like confirmado por el servidor.
   SharedGroupNote copyWith({int? likesCount, bool? isLiked}) =>
       SharedGroupNote(
@@ -84,10 +72,8 @@ class SharedGroupNote {
         likesCount: likesCount ?? this.likesCount,
         version: version,
         isLiked: isLiked ?? this.isLiked,
-        accessMode: accessMode,
         sharedNoteId: sharedNoteId,
         permissionSyncStatus: permissionSyncStatus,
-        linkUrl: linkUrl,
         authorPublicId: authorPublicId,
         authorDisplayName: authorDisplayName,
         authorPhotoUrl: authorPhotoUrl,
@@ -116,10 +102,8 @@ class SharedGroupNote {
       likesCount: (json['likes_count'] as num?)?.toInt() ?? 0,
       version: (json['version'] as num?)?.toInt() ?? 1,
       isLiked: json['is_liked'] == true,
-      accessMode: optionalString(json['access_mode']),
       sharedNoteId: optionalString(json['shared_note_id']),
       permissionSyncStatus: optionalString(json['permission_sync_status']),
-      linkUrl: optionalString(json['link_url']),
       authorPublicId: normalizePublicId(
         (json['author_public_id'] as String?) ?? '',
       ),
@@ -180,25 +164,18 @@ class SharedNoteContent {
 /// - DELETE {notes}/notes/shared/{sharedId}   -> 204
 /// - GET    {notes}/notes/{id}                -> 200 {title, content?, ...}
 class NotesSharingService {
-  NotesSharingService({http.Client? client})
-    : _client = client ?? http.Client();
+  NotesSharingService({http.Client? client, String? baseUrl})
+    : _client = client ?? http.Client(),
+      _baseUrl = baseUrl ?? notesApiBaseUrl;
 
   final http.Client _client;
+  final String _baseUrl;
 
   static String get baseUrl => notesApiBaseUrl;
 
-  /// Modos válidos del backend (back/notes/internal/utils/validator.go).
-  static const String accessModeLink = 'link';
+  /// Acceso restringido a miembros del grupo (el backend exige membresía;
+  /// el ACL nominal de Drive es una capa adicional).
   static const String accessModeRestricted = 'restricted';
-
-  /// Descripción única para el modal de compartir y las tarjetas del grupo.
-  /// Link se abre con sesión Sigma: el backend lee Drive con el token del autor
-  /// y el archivo no se publica con un ACL `anyone`. Restricted exige
-  /// membresía vigente; el ACL nominal de Drive es una capa adicional.
-  static const String linkModeDescription =
-      'Cualquier persona con sesión Sigma y el enlace puede verla; solo el autor puede editarla.';
-  static const String restrictedModeDescription =
-      'Solo miembros del grupo con sesión Sigma pueden verla; solo el autor puede editarla.';
 
   Map<String, String> _headers({bool json = false}) {
     final token = SessionManager.token;
@@ -276,7 +253,7 @@ class NotesSharingService {
       final query = <String, String>{'limit': '$pageSize'};
       if (cursor.isNotEmpty) query['cursor'] = cursor;
       final uri = Uri.parse(
-        '$baseUrl/groups/$id/notes',
+        '$_baseUrl/groups/$id/notes',
       ).replace(queryParameters: query);
       final res = await AuthedHttp.run(
         () => _client.get(uri, headers: _headers()).timeout(
@@ -299,7 +276,7 @@ class NotesSharingService {
   /// Lista mis notas (para elegir cuál compartir).
   Future<List<MyNoteSummary>> listMyNotes({int limit = 50}) async {
     final uri = Uri.parse(
-      '$baseUrl/notes/me',
+      '$_baseUrl/notes/me',
     ).replace(queryParameters: {'limit': '$limit'});
     final res = await AuthedHttp.run(
       () => _client.get(uri, headers: _headers()).timeout(
@@ -315,32 +292,25 @@ class NotesSharingService {
         .toList();
   }
 
-  /// Comparte [noteId] con [groupId] en [accessMode] (link|restricted).
+  /// Comparte [noteId] con [groupId] en acceso restringido a sus miembros.
   /// Devuelve el `shared_note_id` necesario para dejar de compartir.
   Future<String> shareNote({
     required String noteId,
     required String groupId,
-    required String accessMode,
   }) async {
     final nid = noteId.trim();
     final gid = groupId.trim();
     if (nid.isEmpty || gid.isEmpty) {
       throw NotesApiException('noteId/groupId vacíos.', code: 'invalid_args');
     }
-    if (accessMode != accessModeLink && accessMode != accessModeRestricted) {
-      throw NotesApiException(
-        'Modo inválido: usa link o restricted.',
-        code: 'invalid_access_mode',
-      );
-    }
     final res = await AuthedHttp.run(
       () => _client
           .post(
-            Uri.parse('$baseUrl/notes/$nid/share'),
+            Uri.parse('$_baseUrl/notes/$nid/share'),
             headers: _headers(json: true),
             body: jsonEncode(<String, dynamic>{
               'group_id': gid,
-              'access_mode': accessMode,
+              'access_mode': accessModeRestricted,
             }),
           )
           .timeout(const Duration(seconds: 15)),
@@ -366,7 +336,7 @@ class NotesSharingService {
     }
     final res = await AuthedHttp.run(
       () => _client.delete(
-        Uri.parse('$baseUrl/notes/shared/$sid'),
+        Uri.parse('$_baseUrl/notes/shared/$sid'),
         headers: _headers(),
       ).timeout(const Duration(seconds: 12)),
     );
@@ -383,7 +353,7 @@ class NotesSharingService {
     }
     final res = await AuthedHttp.run(
       () => _client.get(
-        Uri.parse('$baseUrl/notes/$nid'),
+        Uri.parse('$_baseUrl/notes/$nid'),
         headers: _headers(),
       ).timeout(const Duration(seconds: 15)),
     );

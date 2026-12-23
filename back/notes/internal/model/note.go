@@ -7,7 +7,7 @@ type NoteAccessResponse struct {
 	CanRead                 bool    `json:"can_read"`
 	CanWrite                bool    `json:"can_write"`
 	Visibility              string  `json:"visibility"`
-	AccessMode              string  `json:"access_mode"` // owner | public | link | restricted
+	AccessMode              string  `json:"access_mode"` // owner | public | restricted
 	DriveSyncStatus         string  `json:"drive_sync_status"`
 	DriveAccessVerified     bool    `json:"drive_access_verified"`
 	DriveConnectionRequired bool    `json:"drive_connection_required"`
@@ -51,38 +51,6 @@ type PublicNote struct {
 	Version    int64     `json:"version"`
 	CreatedAt  time.Time `json:"created_at"`
 	UpdatedAt  time.Time `json:"updated_at"`
-}
-
-// PublicSnapshotAttachment es un adjunto congelado dentro de un enlace
-// público. DataURL contiene el binario embebido para que el visor no dependa
-// de Google Drive ni de la sesión del autor.
-type PublicSnapshotAttachment struct {
-	ID            string `json:"id"`
-	FileName      string `json:"file_name,omitempty"`
-	FileType      string `json:"file_type"`
-	FileSizeBytes int    `json:"file_size_bytes,omitempty"`
-	IsInline      bool   `json:"is_inline"`
-	DataURL       string `json:"data_url"`
-}
-
-// PublicNoteSnapshot es la copia inmutable que sirve un enlace público. No
-// guarda referencias al apunte vivo: cambios posteriores de título, contenido
-// o visibilidad no afectan a los enlaces ya creados.
-type PublicNoteSnapshot struct {
-	Token       string                     `json:"-"`
-	NoteID      string                     `json:"-"`
-	AuthorID    string                     `json:"-"`
-	Title       string                     `json:"title"`
-	Content     string                     `json:"content"`
-	Attachments []PublicSnapshotAttachment `json:"attachments"`
-	CreatedAt   time.Time                  `json:"created_at"`
-}
-
-// PublicShareLink es la respuesta de crear un enlace público.
-type PublicShareLink struct {
-	Token     string    `json:"token"`
-	URL       string    `json:"url,omitempty"`
-	CreatedAt time.Time `json:"created_at"`
 }
 
 type Attachment struct {
@@ -230,7 +198,7 @@ type SharedNote struct {
 	NoteID                  string    `json:"note_id"`
 	GroupID                 string    `json:"group_id"`
 	IsAdminNote             bool      `json:"is_admin_note"`
-	AccessMode              string    `json:"access_mode"` // link | restricted
+	AccessMode              string    `json:"access_mode"` // restricted (link histórico solo interno)
 	AuthorFollowersSnapshot int       `json:"author_followers_snapshot"`
 	PermissionSyncStatus    string    `json:"permission_sync_status,omitempty"` // in_sync | pending | failed
 	SharedAt                time.Time `json:"shared_at"`

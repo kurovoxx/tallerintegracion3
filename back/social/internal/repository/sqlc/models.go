@@ -30,6 +30,7 @@ type SocialTodoTask struct {
 	DueDate        pgtype.Date
 	CreatedAt      pgtype.Timestamptz
 	UpdatedAt      pgtype.Timestamptz
+	Description    pgtype.Text
 }
 
 type SocialSprintSheet struct {
@@ -51,6 +52,7 @@ type SocialSprintSheetTask struct {
 	EstimatedHours pgtype.Numeric
 	CreatedAt      pgtype.Timestamptz
 	UpdatedAt      pgtype.Timestamptz
+	Description    pgtype.Text
 }
 
 type SocialSprintSheetDailyHour struct {
