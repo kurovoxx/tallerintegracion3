@@ -11,6 +11,7 @@ import '../../core/services/social_service.dart';
 import '../../core/theme/app_theme.dart';
 import '../../core/widgets/app_error_dialog.dart';
 import '../../core/widgets/neobrutalism.dart';
+import '../../core/widgets/task_title.dart';
 import '../groups/group_permission_switch.dart';
 import 'sprint_burndown_math.dart';
 import 'sprint_burndown_widgets.dart';
@@ -171,11 +172,9 @@ class _SprintSheetScreenState extends State<SprintSheetScreen>
   Map<String, GroupMember> _memberById = {};
   Map<String, Map<String, double>> _hoursByTask = {};
 
-  /// Participantes seleccionados por sprint y descripciones locales de tareas
-  /// (persistidos en SharedPreferences mientras el backend no exponga esos
-  /// campos en sprint_sheets / sprint_sheet_tasks).
+  /// Participantes seleccionados por sprint (preferencia local de vista).
+  /// Las descripciones de tareas viven en el backend (description).
   Map<String, List<String>> _sheetMemberIds = {};
-  Map<String, String> _taskDescriptions = {};
 
   /// Filas de tarea cuya descripción inline (`tr.detalle` en `hoja-sprint.html`)
   /// está desplegada.
@@ -187,9 +186,6 @@ class _SprintSheetScreenState extends State<SprintSheetScreen>
   String _sheetMembersKey(String groupId, String sheetId) =>
       'sprint_sheet_members:$groupId:$sheetId';
 
-  String _taskDescKey(String groupId, String taskId) =>
-      'sprint_task_desc:$groupId:$taskId';
-
   Future<void> _loadLocalSprintMetadata(String groupId) async {
     try {
       final prefs = await SharedPreferences.getInstance();
@@ -200,18 +196,8 @@ class _SprintSheetScreenState extends State<SprintSheetScreen>
           nextMembers[sheet.id] = List<String>.from(saved);
         }
       }
-      final nextDescs = <String, String>{};
-      for (final task in _realTasks) {
-        final saved = prefs.getString(_taskDescKey(groupId, task.id));
-        if (saved != null && saved.trim().isNotEmpty) {
-          nextDescs[task.id] = saved.trim();
-        }
-      }
       if (!mounted || groupId != widget.groupId?.trim()) return;
-      setState(() {
-        _sheetMemberIds = nextMembers;
-        _taskDescriptions = nextDescs;
-      });
+      setState(() => _sheetMemberIds = nextMembers);
     } catch (_) {}
   }
 
@@ -225,30 +211,6 @@ class _SprintSheetScreenState extends State<SprintSheetScreen>
     try {
       final prefs = await SharedPreferences.getInstance();
       await prefs.setStringList(_sheetMembersKey(groupId, sheetId), memberIds);
-    } catch (_) {}
-  }
-
-  Future<void> _saveTaskDescription(
-    String groupId,
-    String taskId,
-    String description,
-  ) async {
-    final trimmed = description.trim();
-    setState(() {
-      if (trimmed.isEmpty) {
-        _taskDescriptions.remove(taskId);
-      } else {
-        _taskDescriptions[taskId] = trimmed;
-      }
-    });
-    try {
-      final prefs = await SharedPreferences.getInstance();
-      final key = _taskDescKey(groupId, taskId);
-      if (trimmed.isEmpty) {
-        await prefs.remove(key);
-      } else {
-        await prefs.setString(key, trimmed);
-      }
     } catch (_) {}
   }
 
@@ -278,7 +240,6 @@ class _SprintSheetScreenState extends State<SprintSheetScreen>
       _memberById = {};
       _hoursByTask = {};
       _sheetMemberIds = {};
-      _taskDescriptions = {};
       _expandedTaskKeys.clear();
       _realError = null;
       _loadingReal = false;
@@ -541,10 +502,7 @@ class _SprintSheetScreenState extends State<SprintSheetScreen>
             status: _sprintStatusLabel(t.status),
             estimate: t.estimatedHours,
             days: Map<String, double>.from(_hoursByTask[t.id] ?? const {}),
-            description:
-                (t.description != null && t.description!.trim().isNotEmpty)
-                ? t.description!.trim()
-                : (_taskDescriptions[t.id] ?? ''),
+            description: t.description?.trim() ?? '',
             backendId: t.id,
             assigneeId: t.assignedTo,
           ),
@@ -709,7 +667,11 @@ class _SprintSheetScreenState extends State<SprintSheetScreen>
               const AppFieldLabel('Título (requerido)'),
               const SizedBox(height: 4),
               TextField(
+                key: const ValueKey('sprint-create-title'),
                 controller: titleCtrl,
+                inputFormatters: const [
+                  RuneLengthLimitingTextInputFormatter(kTaskTitleMaxLength),
+                ],
                 decoration: appInputDecoration('Título (requerido)'),
               ),
               const SizedBox(height: 8),
@@ -803,7 +765,7 @@ class _SprintSheetScreenState extends State<SprintSheetScreen>
         _realSheets = [sheet];
         _realSheetIndex = 0;
       }
-      final createdTask = await _social.createSprintTask(
+      await _social.createSprintTask(
         groupId: widget.groupId!.trim(),
         sheetId: sheet.id,
         title: title,
@@ -811,14 +773,8 @@ class _SprintSheetScreenState extends State<SprintSheetScreen>
         priority: priority,
         status: status,
         estimatedHours: estimate,
+        description: description,
       );
-      if (description.isNotEmpty) {
-        await _saveTaskDescription(
-          widget.groupId!.trim(),
-          createdTask.id,
-          description,
-        );
-      }
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
@@ -1026,7 +982,11 @@ class _SprintSheetScreenState extends State<SprintSheetScreen>
               const AppFieldLabel('Título (requerido)'),
               const SizedBox(height: 4),
               TextField(
+                key: const ValueKey('sprint-edit-title'),
                 controller: titleCtrl,
+                inputFormatters: const [
+                  RuneLengthLimitingTextInputFormatter(kTaskTitleMaxLength),
+                ],
                 decoration: appInputDecoration('Título (requerido)'),
               ),
               const SizedBox(height: 8),
@@ -1120,11 +1080,7 @@ class _SprintSheetScreenState extends State<SprintSheetScreen>
         priority: priority.toLowerCase(),
         status: _sprintStatusBackend(status),
         estimatedHours: estimate,
-      );
-      await _saveTaskDescription(
-        widget.groupId!.trim(),
-        row.backendId!,
-        description,
+        description: description,
       );
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
@@ -3259,7 +3215,7 @@ class _SprintSheetScreenState extends State<SprintSheetScreen>
                       child: GestureDetector(
                         behavior: HitTestBehavior.opaque,
                         onTap: () => _showTaskDetail(task),
-                        child: _ExpandableTaskTitle(text: task.task),
+                        child: ExpandableTaskTitle(text: task.task),
                       ),
                     ),
                   ),
@@ -3692,8 +3648,12 @@ class _NewTaskDialogState extends State<_NewTaskDialog> {
             const AppFieldLabel('TÍTULO'),
             const SizedBox(height: 4),
             TextField(
+              key: const ValueKey('sprint-local-create-title'),
               controller: _titleController,
               autofocus: true,
+              inputFormatters: const [
+                RuneLengthLimitingTextInputFormatter(kTaskTitleMaxLength),
+              ],
               style: TextStyle(
                 fontWeight: FontWeight.w700,
                 fontSize: 13,
@@ -4245,115 +4205,6 @@ class _ExcelFilePainter extends CustomPainter {
   @override
   bool shouldRepaint(_ExcelFilePainter oldDelegate) =>
       oldDelegate.color != color;
-}
-
-/// Título de tarea que se trunca en reposo y se expande en un recuadro
-/// rectangular flotante al pasar el cursor si no cabe en una línea.
-class _ExpandableTaskTitle extends StatefulWidget {
-  const _ExpandableTaskTitle({required this.text});
-
-  final String text;
-
-  @override
-  State<_ExpandableTaskTitle> createState() => _ExpandableTaskTitleState();
-}
-
-class _ExpandableTaskTitleState extends State<_ExpandableTaskTitle> {
-  final _portalController = OverlayPortalController();
-  final _layerLink = LayerLink();
-  bool _hovered = false;
-
-  void _setHovered(bool value, bool shouldExpand) {
-    if (_hovered == value && (value && shouldExpand) == _portalController.isShowing) {
-      return;
-    }
-    setState(() => _hovered = value);
-    if (value && shouldExpand) {
-      if (!_portalController.isShowing) _portalController.show();
-    } else {
-      if (_portalController.isShowing) _portalController.hide();
-    }
-  }
-
-  @override
-  void dispose() {
-    if (_portalController.isShowing) _portalController.hide();
-    super.dispose();
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final style = TextStyle(
-      fontSize: 12.5,
-      fontWeight: FontWeight.w700,
-      color: AppColors.text,
-      height: 1.25,
-    );
-
-    return LayoutBuilder(
-      builder: (context, constraints) {
-        final maxWidth = constraints.maxWidth.isFinite
-            ? constraints.maxWidth
-            : 240.0;
-        final painter = TextPainter(
-          text: TextSpan(text: widget.text, style: style),
-          maxLines: 1,
-          textDirection: Directionality.of(context),
-          textScaler: MediaQuery.textScalerOf(context),
-        )..layout(maxWidth: maxWidth);
-        final isTruncated = painter.didExceedMaxLines;
-        painter.dispose();
-
-        return OverlayPortal(
-          controller: _portalController,
-          overlayChildBuilder: (overlayContext) => Positioned(
-            width: math.max(maxWidth + 48, 280),
-            child: CompositedTransformFollower(
-              link: _layerLink,
-              showWhenUnlinked: false,
-              targetAnchor: Alignment.centerLeft,
-              followerAnchor: Alignment.centerLeft,
-              offset: const Offset(-6, 0),
-              child: IgnorePointer(
-                child: Material(
-                  color: Colors.transparent,
-                  child: Container(
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 10,
-                      vertical: 8,
-                    ),
-                    decoration: BoxDecoration(
-                      color: AppColors.surface,
-                      border: Border.all(
-                        color: AppColors.outline,
-                        width: AppDimens.borderWidth,
-                      ),
-                      borderRadius: BorderRadius.circular(AppDimens.radius),
-                      boxShadow: AppShadows.card,
-                    ),
-                    child: Text(widget.text, style: style),
-                  ),
-                ),
-              ),
-            ),
-          ),
-          child: CompositedTransformTarget(
-            link: _layerLink,
-            child: MouseRegion(
-              onEnter: (_) => _setHovered(true, isTruncated),
-              onExit: (_) => _setHovered(false, false),
-              child: Text(
-                widget.text,
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: style,
-              ),
-            ),
-          ),
-        );
-      },
-    );
-  }
 }
 
 class _ExcelOptionCard extends StatefulWidget {

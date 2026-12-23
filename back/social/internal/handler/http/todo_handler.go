@@ -23,12 +23,23 @@ func NewTodoHandler(svc *service.TodoService) *TodoHandler {
 	}
 }
 
+const (
+	titleTooLongCode    = "title_too_long"
+	titleTooLongMessage = "El título no puede superar los 300 caracteres."
+	invalidTitleCode    = "invalid_title"
+	invalidTitleMessage = "El título es obligatorio."
+)
+
 type CreateTodoRequest struct {
-	Title      string `json:"title" binding:"required,max=300"`
-	BoardID    string `json:"board_id"`
-	Status     string `json:"status" binding:"omitempty,oneof=todo in_progress done"`
-	AssignedTo string `json:"assigned_to"`
-	DueDate    string `json:"due_date"`
+	// El título (obligatorio y máximo 300 runas) se valida en el servicio
+	// (validateTitle) para devolver códigos de dominio claros y no el mensaje
+	// genérico de Gin.
+	Title       string `json:"title"`
+	BoardID     string `json:"board_id"`
+	Status      string `json:"status" binding:"omitempty,oneof=todo in_progress done"`
+	AssignedTo  string `json:"assigned_to"`
+	DueDate     string `json:"due_date"`
+	Description string `json:"description" binding:"max=400"`
 }
 
 func (h *TodoHandler) CreateTodo(c *gin.Context) {
@@ -76,6 +87,7 @@ func (h *TodoHandler) CreateTodo(c *gin.Context) {
 		req.Status,
 		strings.TrimSpace(req.AssignedTo),
 		strings.TrimSpace(req.DueDate),
+		req.Description,
 	)
 	if err != nil {
 		switch {
@@ -91,10 +103,13 @@ func (h *TodoHandler) CreateTodo(c *gin.Context) {
 			fail(c, "CreateTodo", http.StatusBadRequest, "invalid_board_id", err.Error())
 		case errors.Is(err, service.ErrInvalidUserID):
 			fail(c, "CreateTodo", http.StatusBadRequest, "invalid_user_id", err.Error())
-		case errors.Is(err, service.ErrInvalidTitle),
-			errors.Is(err, service.ErrTitleTooLong),
-			errors.Is(err, service.ErrInvalidStatus),
+		case errors.Is(err, service.ErrInvalidTitle):
+			fail(c, "CreateTodo", http.StatusBadRequest, invalidTitleCode, invalidTitleMessage)
+		case errors.Is(err, service.ErrTitleTooLong):
+			fail(c, "CreateTodo", http.StatusBadRequest, titleTooLongCode, titleTooLongMessage)
+		case errors.Is(err, service.ErrInvalidStatus),
 			errors.Is(err, service.ErrInvalidDueDate),
+			errors.Is(err, service.ErrDescriptionTooLong),
 			errors.Is(err, service.ErrAssigneeNotMember):
 			fail(c, "CreateTodo", http.StatusBadRequest, "invalid_body", err.Error())
 		default:
@@ -166,10 +181,13 @@ func (h *TodoHandler) ListTodos(c *gin.Context) {
 }
 
 type UpdateTodoRequest struct {
-	Title      *string `json:"title" binding:"omitempty,max=300"`
-	Status     *string `json:"status" binding:"omitempty,oneof=todo in_progress done"`
-	AssignedTo *string `json:"assigned_to"`
-	DueDate    *string `json:"due_date"`
+	// El límite de 300 runas se valida en el servicio (validateTitle) para
+	// devolver un error de dominio claro y no el mensaje genérico de Gin.
+	Title       *string `json:"title" binding:"omitempty"`
+	Status      *string `json:"status" binding:"omitempty,oneof=todo in_progress done"`
+	AssignedTo  *string `json:"assigned_to"`
+	DueDate     *string `json:"due_date"`
+	Description *string `json:"description" binding:"omitempty,max=400"`
 }
 
 func (h *TodoHandler) UpdateTodo(c *gin.Context) {
@@ -214,6 +232,7 @@ func (h *TodoHandler) UpdateTodo(c *gin.Context) {
 		req.Status,
 		req.AssignedTo,
 		req.DueDate,
+		req.Description,
 	)
 	if err != nil {
 		switch {
@@ -229,11 +248,14 @@ func (h *TodoHandler) UpdateTodo(c *gin.Context) {
 			fail(c, "UpdateTodo", http.StatusBadRequest, "invalid_todo_id", err.Error())
 		case errors.Is(err, service.ErrInvalidUserID):
 			fail(c, "UpdateTodo", http.StatusBadRequest, "invalid_user_id", err.Error())
-		case errors.Is(err, service.ErrInvalidTitle),
-			errors.Is(err, service.ErrTitleTooLong),
-			errors.Is(err, service.ErrInvalidStatus),
+		case errors.Is(err, service.ErrInvalidTitle):
+			fail(c, "UpdateTodo", http.StatusBadRequest, invalidTitleCode, invalidTitleMessage)
+		case errors.Is(err, service.ErrTitleTooLong):
+			fail(c, "UpdateTodo", http.StatusBadRequest, titleTooLongCode, titleTooLongMessage)
+		case errors.Is(err, service.ErrInvalidStatus),
 			errors.Is(err, service.ErrInvalidDueDate),
 			errors.Is(err, service.ErrAssigneeNotMember),
+			errors.Is(err, service.ErrDescriptionTooLong),
 			errors.Is(err, service.ErrNothingToPatch):
 			fail(c, "UpdateTodo", http.StatusBadRequest, "invalid_body", err.Error())
 		default:
@@ -314,6 +336,7 @@ func todoToJSON(view service.TodoTaskView) gin.H {
 		"status":      view.Task.Status,
 		"assigned_to": uuidToNil(view.Task.AssigneeUserID),
 		"due_date":    dateToNil(view.Task.DueDate),
+		"description": textToNil(view.Task.Description),
 		"created_at":  timeToString(view.Task.CreatedAt),
 		"updated_at":  timeToString(view.Task.UpdatedAt),
 	}
@@ -347,6 +370,14 @@ func dateToNil(d pgtype.Date) *string {
 		return nil
 	}
 	s := d.Time.Format("2006-01-02")
+	return &s
+}
+
+func textToNil(t pgtype.Text) *string {
+	if !t.Valid {
+		return nil
+	}
+	s := t.String
 	return &s
 }
 

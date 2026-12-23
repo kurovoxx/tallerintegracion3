@@ -29,6 +29,7 @@ type CreateSprintTaskRequest struct {
 	Priority       string   `json:"priority" binding:"omitempty,oneof=alta media baja"`
 	Status         string   `json:"status" binding:"omitempty,oneof=sin_empezar pendiente en_proceso listo"`
 	EstimatedHours *float64 `json:"estimated_hours"`
+	Description    string   `json:"description" binding:"max=400"`
 }
 
 func (h *SprintHandler) CreateSprintTask(c *gin.Context) {
@@ -71,6 +72,7 @@ func (h *SprintHandler) CreateSprintTask(c *gin.Context) {
 		req.Priority,
 		req.Status,
 		req.EstimatedHours,
+		req.Description,
 	)
 	if err != nil {
 		switch {
@@ -92,7 +94,8 @@ func (h *SprintHandler) CreateSprintTask(c *gin.Context) {
 			errors.Is(err, service.ErrInvalidSprintStatus),
 			errors.Is(err, service.ErrAssigneeRequired),
 			errors.Is(err, service.ErrAssigneeNotMember),
-			errors.Is(err, service.ErrInvalidEstimatedHours):
+			errors.Is(err, service.ErrInvalidEstimatedHours),
+			errors.Is(err, service.ErrDescriptionTooLong):
 			fail(c, "CreateSprintTask", http.StatusBadRequest, "invalid_body", err.Error())
 		default:
 			log.Printf("CreateSprintTask internal error: %v", err)
@@ -171,6 +174,7 @@ type UpdateSprintTaskRequest struct {
 	Priority       *string  `json:"priority" binding:"omitempty,oneof=alta media baja"`
 	Status         *string  `json:"status" binding:"omitempty,oneof=sin_empezar pendiente en_proceso listo"`
 	EstimatedHours *float64 `json:"estimated_hours"`
+	Description    *string  `json:"description" binding:"omitempty,max=400"`
 }
 
 func (h *SprintHandler) UpdateSprintTask(c *gin.Context) {
@@ -216,6 +220,7 @@ func (h *SprintHandler) UpdateSprintTask(c *gin.Context) {
 		req.Priority,
 		req.Status,
 		req.EstimatedHours,
+		req.Description,
 	)
 	if err != nil {
 		switch {
@@ -238,6 +243,7 @@ func (h *SprintHandler) UpdateSprintTask(c *gin.Context) {
 			errors.Is(err, service.ErrAssigneeRequired),
 			errors.Is(err, service.ErrAssigneeNotMember),
 			errors.Is(err, service.ErrInvalidEstimatedHours),
+			errors.Is(err, service.ErrDescriptionTooLong),
 			errors.Is(err, service.ErrNothingToPatch):
 			fail(c, "UpdateSprintTask", http.StatusBadRequest, "invalid_body", err.Error())
 		default:
@@ -319,6 +325,7 @@ func sprintTaskToJSON(view service.SprintTaskView) gin.H {
 		"priority":        view.Task.Priority,
 		"status":          view.Task.Status,
 		"estimated_hours": numericToFloat(view.Task.EstimatedHours),
+		"description":     textToNil(view.Task.Description),
 		"created_at":      timeToString(view.Task.CreatedAt),
 		"updated_at":      timeToString(view.Task.UpdatedAt),
 	}

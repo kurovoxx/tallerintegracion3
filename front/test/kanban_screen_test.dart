@@ -69,6 +69,32 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
+  testWidgets('formulario local limita el título a 300 runas al pegar', (
+    tester,
+  ) async {
+    await pumpBoard(tester, const Size(1440, 900));
+
+    await tester.tap(find.byTooltip('Agregar ficha').first);
+    await tester.pumpAndSettle();
+    final titleField = find.byKey(
+      const ValueKey('kanban-local-create-title'),
+    );
+    expect(titleField, findsOneWidget);
+
+    final emoji = String.fromCharCode(0x1F600);
+    final exact = emoji * 300;
+    await tester.enterText(titleField, '$exact$emoji');
+    await tester.pumpAndSettle();
+    final controller = tester.widget<TextField>(titleField).controller!;
+    expect(controller.text, exact);
+    expect(controller.text.runes.length, 300);
+
+    await tester.tap(find.text('AGREGAR A POR HACER'));
+    await tester.pumpAndSettle();
+    expect(find.text(exact), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
   testWidgets('arrastra una ficha entre placas en desktop', (tester) async {
     await pumpBoard(tester, const Size(1440, 900));
 

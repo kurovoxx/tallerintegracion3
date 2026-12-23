@@ -49,6 +49,7 @@ SocialService _mockService() {
                 'priority': 'alta',
                 'status': 'listo',
                 'estimated_hours': 4,
+                'description': 'Descripción de prueba guardada.',
               },
               {
                 'id': 't2',
@@ -96,9 +97,7 @@ SocialService _mockService() {
 
 void main() {
   setUp(() {
-    SharedPreferences.setMockInitialValues({
-      'sprint_task_desc:$_gid:t1': 'Descripción de prueba guardada.',
-    });
+    SharedPreferences.setMockInitialValues({});
     AppThemeController.mode.value = AppColorMode.neobrutalist;
   });
 

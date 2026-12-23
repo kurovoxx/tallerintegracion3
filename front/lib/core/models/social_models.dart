@@ -272,6 +272,7 @@ class TodoTask {
     required this.status,
     this.assignedTo,
     this.dueDate,
+    this.description,
     this.createdAt,
     this.updatedAt,
   });
@@ -284,6 +285,7 @@ class TodoTask {
   final String status;
   final String? assignedTo;
   final String? dueDate;
+  final String? description;
   final String? createdAt;
   final String? updatedAt;
 
@@ -296,6 +298,7 @@ class TodoTask {
     status: _str(j, 'status', 'todo'),
     assignedTo: j['assigned_to'] as String?,
     dueDate: j['due_date'] as String?,
+    description: j['description'] as String?,
     createdAt: j['created_at'] as String?,
     updatedAt: j['updated_at'] as String?,
   );

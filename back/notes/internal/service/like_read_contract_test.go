@@ -22,7 +22,8 @@ func TestLikeReadAccess(t *testing.T) {
 		{name: "private outsider", visibility: "private"},
 		{name: "private owner", visibility: "private", owner: true, allowed: true},
 		{name: "public outsider", visibility: "public", allowed: true},
-		{name: "link outsider", visibility: "private", share: "link", allowed: true},
+		{name: "link legacy outsider", visibility: "private", share: "link"},
+		{name: "link legacy member", visibility: "private", share: "link", member: true, allowed: true},
 		{name: "restricted outsider", visibility: "private", share: "restricted"},
 		{name: "restricted member", visibility: "private", share: "restricted", member: true, allowed: true},
 	} {

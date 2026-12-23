@@ -439,12 +439,14 @@ func TestDeleteNoteByStrangerIsNotFound(t *testing.T) {
 
 // --- Compartidas y grupo ---
 
-func TestShareNoteLinkAndRestrictedThenUnshare(t *testing.T) {
+func TestShareNoteRestrictedAndRejectLinkThenUnshare(t *testing.T) {
 	h := newHarness(t)
-	// Un vínculo por (nota, grupo): link y restricted van a grupos distintos.
-	owner, linkGroup, group := uuid.NewString(), uuid.NewString(), uuid.NewString()
-	h.social.AddAdmin(owner, linkGroup)
+	// Un vínculo por (nota, grupo): dos grupos distintos admiten un share cada uno.
+	owner, firstGroup, group := uuid.NewString(), uuid.NewString(), uuid.NewString()
+	member := uuid.NewString()
+	h.social.AddAdmin(owner, firstGroup)
 	h.social.AddAdmin(owner, group)
+	h.social.AddMember(member, firstGroup)
 	h.md.SetEmails(group, []string{"ana@example.com", "ben@example.com"})
 	ctx := h.userCtx(t, owner)
 	created, err := h.client.CreateNote(ctx, &notesv1.CreateNoteRequest{
@@ -453,11 +455,16 @@ func TestShareNoteLinkAndRestrictedThenUnshare(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	link, err := h.client.ShareNote(ctx, &notesv1.ShareNoteRequest{
-		NoteId: created.GetNoteId(), GroupId: linkGroup, AccessMode: "link",
+	// Link ya no es un modo válido.
+	_, err = h.client.ShareNote(ctx, &notesv1.ShareNoteRequest{
+		NoteId: created.GetNoteId(), GroupId: firstGroup, AccessMode: "link",
 	})
-	if err != nil || link.GetSharedNoteId() == "" {
-		t.Fatalf("share link: %v %v", link, err)
+	wantCode(t, err, codes.InvalidArgument)
+	first, err := h.client.ShareNote(ctx, &notesv1.ShareNoteRequest{
+		NoteId: created.GetNoteId(), GroupId: firstGroup, AccessMode: "restricted",
+	})
+	if err != nil || first.GetSharedNoteId() == "" {
+		t.Fatalf("share restricted: %v %v", first, err)
 	}
 	restricted, err := h.client.ShareNote(ctx, &notesv1.ShareNoteRequest{
 		NoteId: created.GetNoteId(), GroupId: group, AccessMode: "restricted",
@@ -467,7 +474,7 @@ func TestShareNoteLinkAndRestrictedThenUnshare(t *testing.T) {
 	}
 	// Repetir el share en el mismo grupo es AlreadyExists (409 en HTTP).
 	_, err = h.client.ShareNote(ctx, &notesv1.ShareNoteRequest{
-		NoteId: created.GetNoteId(), GroupId: group, AccessMode: "link",
+		NoteId: created.GetNoteId(), GroupId: group, AccessMode: "restricted",
 	})
 	wantCode(t, err, codes.AlreadyExists)
 	if len(h.drive.GrantCalls) != 2 {
@@ -476,11 +483,13 @@ func TestShareNoteLinkAndRestrictedThenUnshare(t *testing.T) {
 	if _, err := h.client.UnshareNote(ctx, &notesv1.UnshareNoteRequest{SharedNoteId: restricted.GetSharedNoteId()}); err != nil {
 		t.Fatalf("unshare: %v", err)
 	}
-	// El link sigue vigente: la nota es accesible por cualquiera.
-	_, err = h.client.GetNote(h.userCtx(t, uuid.NewString()), &notesv1.GetNoteRequest{Id: created.GetNoteId()})
-	if err != nil {
-		t.Fatalf("link debe seguir dando acceso: %v", err)
+	// El share del primer grupo sigue vigente: un miembro puede leer.
+	if _, err := h.client.GetNote(h.userCtx(t, member), &notesv1.GetNoteRequest{Id: created.GetNoteId()}); err != nil {
+		t.Fatalf("miembro del grupo debe conservar acceso: %v", err)
 	}
+	// Un extraño nunca obtiene acceso a un share restricted.
+	_, err = h.client.GetNote(h.userCtx(t, uuid.NewString()), &notesv1.GetNoteRequest{Id: created.GetNoteId()})
+	wantCode(t, err, codes.NotFound)
 }
 
 func TestShareNoteByNonMemberIsPermissionDenied(t *testing.T) {
@@ -495,7 +504,7 @@ func TestShareNoteByNonMemberIsPermissionDenied(t *testing.T) {
 		t.Fatal(err)
 	}
 	_, err = h.client.ShareNote(ctx, &notesv1.ShareNoteRequest{
-		NoteId: created.GetNoteId(), GroupId: group, AccessMode: "link",
+		NoteId: created.GetNoteId(), GroupId: group, AccessMode: "restricted",
 	})
 	wantCode(t, err, codes.PermissionDenied)
 }
@@ -515,7 +524,7 @@ func TestListGroupNotesPaginationAndOrdering(t *testing.T) {
 			t.Fatal(err)
 		}
 		if _, err := h.client.ShareNote(ctx, &notesv1.ShareNoteRequest{
-			NoteId: created.GetNoteId(), GroupId: group, AccessMode: "link",
+			NoteId: created.GetNoteId(), GroupId: group, AccessMode: "restricted",
 		}); err != nil {
 			t.Fatal(err)
 		}
@@ -573,7 +582,7 @@ func TestListGroupNotesNonMemberIsPermissionDenied(t *testing.T) {
 		t.Fatal(err)
 	}
 	if _, err := h.client.ShareNote(h.userCtx(t, owner), &notesv1.ShareNoteRequest{
-		NoteId: created.GetNoteId(), GroupId: group, AccessMode: "link",
+		NoteId: created.GetNoteId(), GroupId: group, AccessMode: "restricted",
 	}); err != nil {
 		t.Fatal(err)
 	}

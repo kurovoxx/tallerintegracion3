@@ -136,8 +136,11 @@ func TestLinkThenRestrictedGrantsOnlyGoogleEmailWithoutAnyone(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := svc.Share(ctx, owner, n.ID, linkGroup, "link"); err != nil {
-		t.Fatalf("share link: %v", err)
+	if _, err := svc.shared.Create(ctx, n.ID, linkGroup, false, "link", 0); err != nil {
+		t.Fatalf("persistir share link legacy: %v", err)
+	}
+	if err := svc.reconcileNotePermissions(ctx, n.ID); err != nil {
+		t.Fatalf("convergencia share link legacy: %v", err)
 	}
 	if len(d.LinkGrantCalls) != 0 {
 		t.Fatalf("link no debe otorgar anyone/reader: %v", d.LinkGrantCalls)

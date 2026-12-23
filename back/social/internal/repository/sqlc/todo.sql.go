@@ -78,7 +78,7 @@ func (q *Queries) CreateBoard(ctx context.Context, arg CreateBoardParams) (Socia
 }
 
 const getTodoTaskByID = `-- name: GetTodoTaskByID :one
-SELECT id, board_id, title, status, assignee_user_id, due_date, created_at, updated_at FROM social.todo_tasks
+SELECT id, board_id, title, status, assignee_user_id, due_date, created_at, updated_at, description FROM social.todo_tasks
 WHERE id = $1 LIMIT 1
 `
 
@@ -94,16 +94,17 @@ func (q *Queries) GetTodoTaskByID(ctx context.Context, id pgtype.UUID) (SocialTo
 		&i.DueDate,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.Description,
 	)
 	return i, err
 }
 
 const createTodoTask = `-- name: CreateTodoTask :one
 INSERT INTO social.todo_tasks (
-  board_id, title, status, assignee_user_id, due_date
+  board_id, title, status, assignee_user_id, due_date, description
 ) VALUES (
-  $1, $2, $3, $4, $5
-) RETURNING id, board_id, title, status, assignee_user_id, due_date, created_at, updated_at
+  $1, $2, $3, $4, $5, $6
+) RETURNING id, board_id, title, status, assignee_user_id, due_date, created_at, updated_at, description
 `
 
 type CreateTodoTaskParams struct {
@@ -112,6 +113,7 @@ type CreateTodoTaskParams struct {
 	Status         string
 	AssigneeUserID pgtype.UUID
 	DueDate        pgtype.Date
+	Description    pgtype.Text
 }
 
 func (q *Queries) CreateTodoTask(ctx context.Context, arg CreateTodoTaskParams) (SocialTodoTask, error) {
@@ -121,6 +123,7 @@ func (q *Queries) CreateTodoTask(ctx context.Context, arg CreateTodoTaskParams) 
 		arg.Status,
 		arg.AssigneeUserID,
 		arg.DueDate,
+		arg.Description,
 	)
 	var i SocialTodoTask
 	err := row.Scan(
@@ -132,12 +135,13 @@ func (q *Queries) CreateTodoTask(ctx context.Context, arg CreateTodoTaskParams) 
 		&i.DueDate,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.Description,
 	)
 	return i, err
 }
 
 const listTodoTasksByGroup = `-- name: ListTodoTasksByGroup :many
-SELECT t.id, t.board_id, t.title, t.status, t.assignee_user_id, t.due_date, t.created_at, t.updated_at, b.name AS board_name
+SELECT t.id, t.board_id, t.title, t.status, t.assignee_user_id, t.due_date, t.created_at, t.updated_at, t.description, b.name AS board_name
 FROM social.todo_tasks t
 JOIN social.todo_boards b ON b.id = t.board_id
 WHERE b.group_id = $1
@@ -161,6 +165,7 @@ type ListTodoTasksByGroupRow struct {
 	DueDate        pgtype.Date
 	CreatedAt      pgtype.Timestamptz
 	UpdatedAt      pgtype.Timestamptz
+	Description    pgtype.Text
 	BoardName      string
 }
 
@@ -182,6 +187,7 @@ func (q *Queries) ListTodoTasksByGroup(ctx context.Context, arg ListTodoTasksByG
 			&i.DueDate,
 			&i.CreatedAt,
 			&i.UpdatedAt,
+			&i.Description,
 			&i.BoardName,
 		); err != nil {
 			return nil, err
@@ -200,9 +206,10 @@ UPDATE social.todo_tasks SET
   status = $3,
   assignee_user_id = $4,
   due_date = $5,
+  description = $6,
   updated_at = now()
 WHERE id = $1
-RETURNING id, board_id, title, status, assignee_user_id, due_date, created_at, updated_at
+RETURNING id, board_id, title, status, assignee_user_id, due_date, created_at, updated_at, description
 `
 
 type UpdateTodoTaskParams struct {
@@ -211,6 +218,7 @@ type UpdateTodoTaskParams struct {
 	Status         string
 	AssigneeUserID pgtype.UUID
 	DueDate        pgtype.Date
+	Description    pgtype.Text
 }
 
 func (q *Queries) UpdateTodoTask(ctx context.Context, arg UpdateTodoTaskParams) (SocialTodoTask, error) {
@@ -220,6 +228,7 @@ func (q *Queries) UpdateTodoTask(ctx context.Context, arg UpdateTodoTaskParams) 
 		arg.Status,
 		arg.AssigneeUserID,
 		arg.DueDate,
+		arg.Description,
 	)
 	var i SocialTodoTask
 	err := row.Scan(
@@ -231,6 +240,7 @@ func (q *Queries) UpdateTodoTask(ctx context.Context, arg UpdateTodoTaskParams) 
 		&i.DueDate,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.Description,
 	)
 	return i, err
 }
@@ -238,7 +248,7 @@ func (q *Queries) UpdateTodoTask(ctx context.Context, arg UpdateTodoTaskParams) 
 const deleteTodoTask = `-- name: DeleteTodoTask :one
 DELETE FROM social.todo_tasks
 WHERE id = $1
-RETURNING id, board_id, title, status, assignee_user_id, due_date, created_at, updated_at
+RETURNING id, board_id, title, status, assignee_user_id, due_date, created_at, updated_at, description
 `
 
 func (q *Queries) DeleteTodoTask(ctx context.Context, id pgtype.UUID) (SocialTodoTask, error) {
@@ -253,6 +263,7 @@ func (q *Queries) DeleteTodoTask(ctx context.Context, id pgtype.UUID) (SocialTod
 		&i.DueDate,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.Description,
 	)
 	return i, err
 }

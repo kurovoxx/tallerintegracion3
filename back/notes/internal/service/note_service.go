@@ -675,12 +675,6 @@ type NoteService struct {
 	driveEmails    DriveEmailDirectory
 	driveLocations DriveLocationStore
 	driveAccount   DriveAccountResolver
-	// publicSnapshots sirve enlaces públicos inmutables (visor estático).
-	publicSnapshots PublicSnapshotStore
-	publicViewerURL string
-	// publicAppURL es el origen configurado de la app Sigma para link_url de
-	// shares Link; vacío => los handlers omiten link_url.
-	publicAppURL string
 	// La idempotencia de Create/Copy/Update vive en notes.idempotency_keys
 	// (durable, compartida entre réplicas): no hay caché en memoria que perder
 	// ante un crash ni que purgar por TTL. idemClaimTTL actúa como lease de
@@ -814,8 +808,9 @@ func notFoundNote() *ServiceError {
 }
 
 // hasReadAccess resuelve lectura sin revelar existencia: el autor y las notas
-// públicas siempre pueden leerse; una nota privada exige un share "link"
-// vigente o membresía en alguno de los grupos con share "restricted".
+// públicas siempre pueden leerse; una nota privada exige membresía en alguno de
+// los grupos con un share vigente. Los shares históricos "link" conservados en
+// BD solo habilitan a miembros del grupo, igual que "restricted".
 // Devuelve (false, nil) cuando la nota existe pero no es accesible: los
 // llamadores lo traducen a not_found (nunca forbidden) para no filtrar la
 // existencia del recurso.
@@ -828,19 +823,15 @@ func (s *NoteService) hasReadAccess(ctx context.Context, note *model.Note, reque
 		return false, ErrInternalDatabase
 	}
 	for _, sh := range list {
-		if sh.AccessMode == "link" {
-			return true, nil
+		if sh == nil || (sh.AccessMode != "restricted" && sh.AccessMode != "link") {
+			continue
 		}
-	}
-	for _, sh := range list {
-		if sh.AccessMode == "restricted" {
-			ok, err := s.social.IsMember(ctx, requesterID, sh.GroupID)
-			if err != nil {
-				return false, ErrInternalDatabase
-			}
-			if ok {
-				return true, nil
-			}
+		ok, err := s.social.IsMember(ctx, requesterID, sh.GroupID)
+		if err != nil {
+			return false, ErrInternalDatabase
+		}
+		if ok {
+			return true, nil
 		}
 	}
 	return false, nil
@@ -2562,6 +2553,10 @@ func (s *NoteService) Share(ctx context.Context, ownerID string, noteID string, 
 }
 
 func (s *NoteService) shareLocked(ctx context.Context, ownerID string, noteID string, groupID string, accessMode string) (*model.SharedNote, error) {
+	accessMode = strings.TrimSpace(accessMode)
+	if accessMode == "" {
+		accessMode = "restricted"
+	}
 	if !utils.ValidateAccessMode(accessMode) {
 		return nil, newServiceError(utils.ErrInvalidAccessMode)
 	}
@@ -2636,10 +2631,10 @@ func (s *NoteService) shareLocked(ctx context.Context, ownerID string, noteID st
 		return nil, ErrInternalDatabase
 	}
 	// 2) Sincronizar Drive; ante fallo queda 'failed' y el reconciliador converge.
-	// Un share Link jamás otorga anyone/reader: además barre cualquier ACL
-	// pública legacy que hubiera quedado de la estrategia anterior.
+	// El share restricted jamás otorga anyone/reader; si quedan shares Link
+	// históricos se barre cualquier ACL pública legacy residual.
 	shared.PermissionSyncStatus = model.PermissionSyncInSync
-	if syncErr := s.syncDrivePermissions(ctx, note, desired, true, accessMode == "link" || hasLinkShare(shares)); syncErr != nil {
+	if syncErr := s.syncDrivePermissions(ctx, note, desired, true, hasLinkShare(shares)); syncErr != nil {
 		shared.PermissionSyncStatus = model.PermissionSyncFailed
 		log.Printf("notes: share nota %s grupo %s persistido; convergencia Drive diferida: %v", noteID, groupID, syncErr)
 	}
@@ -2647,8 +2642,8 @@ func (s *NoteService) shareLocked(ctx context.Context, ownerID string, noteID st
 }
 
 // DesiredDrivePermissions is the union of the note visibility and all active shares.
-// Nominal grants remain independent of link access, so removing the last link
-// does not accidentally remove access required by restricted groups.
+// Nominal grants remain independent of link access, so removing the last legacy
+// link share does not accidentally remove access required by restricted groups.
 type DesiredDrivePermissions struct {
 	Anyone bool
 	Emails []string
@@ -3332,7 +3327,7 @@ func (s *NoteService) reconcileGroupNotePermissions(ctx context.Context, groupID
 }
 
 // reconcileNotePermissions recomputa el estado deseado de una nota (union de
-// TODOS sus grupos restricted, link y visibilidad) y lo converge bajo el lock
+// TODOS sus grupos restricted y visibilidad) y lo converge bajo el lock
 // distribuido por nota. Idempotente; devuelve error si falla el cálculo o la
 // sincronización para que el llamante pueda propagarlo/loguearlo.
 func (s *NoteService) reconcileNotePermissions(ctx context.Context, noteID string) error {
@@ -3439,35 +3434,28 @@ func (s *NoteService) GetAccess(ctx context.Context, requesterID string, noteID 
 		canRead = true
 		accessMode = "public"
 	} else {
-		// Nota privada de otro autor: solo legible si hay vínculo en
-		// notes.shared_notes. Reglas multi-share:
-		// - si existe al menos un share link -> cualquiera puede leer;
-		// - si todos son restricted -> debe ser miembro de al menos uno;
-		// - sin shares o sin membresía -> 404 (zero-knowledge: mismo error que
-		//   una nota inexistente; nunca 403, que confirmaría su existencia).
+		// Nota privada de otro autor: solo legible si es miembro de algún grupo
+		// con share vigente (restricted o link histórico). Un share histórico
+		// nunca concede lectura a no miembros ni expone access_mode=link.
+		// Sin membresía -> 404 (zero-knowledge: mismo error que una nota
+		// inexistente; nunca 403, que confirmaría su existencia).
 		// No se llama a Drive: la autorización se resuelve con PostgreSQL.
 		list, err := s.shared.ListByNote(ctx, noteID)
 		if err != nil {
 			return nil, ErrInternalDatabase
 		}
 		for _, sh := range list {
-			if sh.AccessMode == "link" {
-				canRead = true
-				accessMode = sh.AccessMode
-				break
+			if sh == nil || (sh.AccessMode != "restricted" && sh.AccessMode != "link") {
+				continue
 			}
-		}
-		if !canRead {
-			for _, sh := range list {
-				if sh.AccessMode == "restricted" {
-					if ok, err := s.social.IsMember(ctx, requesterID, sh.GroupID); err != nil {
-						return nil, ErrInternalDatabase
-					} else if ok {
-						canRead = true
-						accessMode = sh.AccessMode
-						break
-					}
-				}
+			ok, err := s.social.IsMember(ctx, requesterID, sh.GroupID)
+			if err != nil {
+				return nil, ErrInternalDatabase
+			}
+			if ok {
+				canRead = true
+				accessMode = "restricted"
+				break
 			}
 		}
 	}
@@ -3482,7 +3470,7 @@ func (s *NoteService) GetAccess(ctx context.Context, requesterID string, noteID 
 	driveURL := fmt.Sprintf("https://drive.google.com/file/d/%s/view", *note.ExternalFileID)
 	// El estado real de convergencia de los permisos de Drive se deriva de
 	// notes.drive_managed_permissions (no del sync_status del archivo .md):
-	// failed > pending > synced, de forma inequívoca para link y restricted.
+	// failed > pending > synced, de forma inequívoca para public y restricted.
 	driveSyncStatus, err := s.GetAccessInfo(ctx, note.ID)
 	if err != nil {
 		return nil, err
@@ -3503,11 +3491,11 @@ func (s *NoteService) GetAccess(ctx context.Context, requesterID string, noteID 
 // driveAccessFlags deriva las dos banderas de Drive de GET /notes/{id}/access
 // con semántica estricta por modo de acceso:
 //
-//   - link, public (cualquier visibilidad pública) y restricted: el archivo se
-//     sirve con la autorización de la aplicación (enlace público, permiso de
-//     lectura en Drive o permiso de grupo), no con el token del solicitante.
-//     Drive no se consulta: ambas banderas quedan en false y una eventual falta
-//     de conexión OAuth no se reporta, porque no impide abrir la nota.
+//   - public (cualquier visibilidad pública), restricted y link histórico: el
+//     archivo se sirve con la autorización de la aplicación, no con el token
+//     del solicitante. Drive no se consulta: ambas banderas quedan en false y
+//     una eventual falta de conexión OAuth no se reporta, porque no impide
+//     abrir la nota.
 //   - owner sobre nota no pública: el archivo sólo es legible con la conexión
 //     del autor, así que se verifica con VerifyFileAccess (best-effort y con
 //     contexto acotado). err == nil -> verificado y sin conexión requerida;

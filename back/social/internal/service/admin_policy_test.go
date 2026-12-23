@@ -50,19 +50,19 @@ func TestSprint_SoloAdminsModifican(t *testing.T) {
 	svc := NewSprintService(store)
 	ctx := context.Background()
 
-	if _, err := svc.CreateSprintTask(ctx, gid, member, "", "T", member, "", "", nil); err != ErrForbidden {
+	if _, err := svc.CreateSprintTask(ctx, gid, member, "", "T", member, "", "", nil, ""); err != ErrForbidden {
 		t.Fatalf("miembro no crea tareas: got %v", err)
 	}
-	created, err := svc.CreateSprintTask(ctx, gid, admin, "", "T", member, "", "", nil)
+	created, err := svc.CreateSprintTask(ctx, gid, admin, "", "T", member, "", "", nil, "")
 	if err != nil {
 		t.Fatalf("admin crea: %v", err)
 	}
 	tid := uuidStr(created.Task.ID)
 	title := "Nuevo"
-	if _, err := svc.UpdateSprintTask(ctx, gid, member, tid, &title, nil, nil, nil, nil); err != ErrForbidden {
+	if _, err := svc.UpdateSprintTask(ctx, gid, member, tid, &title, nil, nil, nil, nil, nil); err != ErrForbidden {
 		t.Fatalf("miembro no edita: got %v", err)
 	}
-	if _, err := svc.UpdateSprintTask(ctx, gid, admin, tid, &title, nil, nil, nil, nil); err != nil {
+	if _, err := svc.UpdateSprintTask(ctx, gid, admin, tid, &title, nil, nil, nil, nil, nil); err != nil {
 		t.Fatalf("admin edita: %v", err)
 	}
 	if _, err := svc.DeleteSprintTask(ctx, gid, member, tid); err != ErrForbidden {
@@ -168,16 +168,16 @@ func TestSprint_MiembroConPermisoDelegado(t *testing.T) {
 	ctx := context.Background()
 
 	store.SetPermissions(gid, member, model.MemberPermissions{CanCreateMeetings: true})
-	if _, err := svc.CreateSprintTask(ctx, gid, member, "", "T", member, "", "", nil); err != ErrForbidden {
+	if _, err := svc.CreateSprintTask(ctx, gid, member, "", "T", member, "", "", nil, ""); err != ErrForbidden {
 		t.Fatalf("can_create_meetings no habilita el kanban: got %v", err)
 	}
 	store.SetPermissions(gid, member, model.MemberPermissions{CanEditKanban: true})
-	created, err := svc.CreateSprintTask(ctx, gid, member, "", "T", member, "", "", nil)
+	created, err := svc.CreateSprintTask(ctx, gid, member, "", "T", member, "", "", nil, "")
 	if err != nil {
 		t.Fatalf("miembro con can_edit_kanban crea: %v", err)
 	}
 	title := "Nuevo"
-	if _, err := svc.UpdateSprintTask(ctx, gid, member, uuidStr(created.Task.ID), &title, nil, nil, nil, nil); err != nil {
+	if _, err := svc.UpdateSprintTask(ctx, gid, member, uuidStr(created.Task.ID), &title, nil, nil, nil, nil, nil); err != nil {
 		t.Fatalf("edita: %v", err)
 	}
 	if _, err := svc.DeleteSprintTask(ctx, gid, member, uuidStr(created.Task.ID)); err != nil {

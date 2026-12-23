@@ -436,13 +436,10 @@ void main() {
           await tester.pumpAndSettle();
           await tester.tap(find.text('COMPARTIR UN APUNTE'));
           await tester.pumpAndSettle();
-          // A 200 % el botón queda bajo la barra de acciones: se desplaza
-          // el contenido como haría el usuario antes de tocarlo.
-          await tester.ensureVisible(find.text('RESTRICTED'));
-          await tester.pumpAndSettle();
-          await tester.tap(find.text('RESTRICTED'));
-          await tester.pumpAndSettle();
           expect(find.text('Mi nota'), findsOneWidget);
+          // Ya no existe selector de modo ni conceptos de enlace público.
+          expect(find.text('RESTRICTED'), findsNothing);
+          expect(find.text('LINK'), findsNothing);
           expect(tester.takeException(), isNull);
           await tester.tap(find.text('CANCELAR'));
           await tester.pumpAndSettle();
@@ -498,7 +495,7 @@ void main() {
     expect(find.text('Nota compartida'), findsOneWidget);
   });
 
-  testWidgets('compartir (link) refresca y permite dejar de compartir', (
+  testWidgets('compartir con el grupo refresca y permite dejar de compartir', (
     tester,
   ) async {
     final api = _FakeNotesApi(shared: false);
@@ -508,11 +505,13 @@ void main() {
     await _pumpTab(tester, service);
     expect(find.text('COMPARTIR UN APUNTE'), findsOneWidget);
 
-    // Abrir diálogo de compartir (carga mis notas) y confirmar en modo LINK.
+    // Abrir diálogo de compartir (carga mis notas) y confirmar directo:
+    // sin selector de modo ni enlace público.
     await tester.tap(find.text('COMPARTIR UN APUNTE'));
     await tester.pumpAndSettle();
-    expect(find.text('LINK'), findsOneWidget);
-    expect(find.text('RESTRICTED'), findsOneWidget);
+    expect(find.text('Mi nota'), findsOneWidget);
+    expect(find.text('LINK'), findsNothing);
+    expect(find.text('RESTRICTED'), findsNothing);
 
     await tester.tap(find.text('COMPARTIR'));
     await tester.pumpAndSettle();

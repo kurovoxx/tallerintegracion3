@@ -33,7 +33,7 @@ func ValidateVisibility(v string) bool {
 }
 
 func ValidateAccessMode(m string) bool {
-	return m == "link" || m == "restricted"
+	return m == "restricted"
 }
 
 func NormalizeTitle(t string) string {
