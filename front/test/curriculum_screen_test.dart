@@ -8,6 +8,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'package:taller_integracion_front/core/services/courses_service.dart';
 import 'package:taller_integracion_front/core/services/session_manager.dart';
 import 'package:taller_integracion_front/features/academic/academic_api.dart';
+import 'package:taller_integracion_front/features/academic/courses_screen.dart';
 import 'package:taller_integracion_front/features/academic/curriculum_screen.dart';
 
 void main() {
@@ -57,6 +58,14 @@ void main() {
             request.url.path == '/curricula/m1/subjects') {
           return http.Response(
             jsonEncode({'items': subjects}),
+            200,
+            headers: {'content-type': 'application/json'},
+          );
+        }
+        if (request.method == 'GET' &&
+            request.url.path.endsWith('/schedules')) {
+          return http.Response(
+            jsonEncode({'items': []}),
             200,
             headers: {'content-type': 'application/json'},
           );
@@ -189,6 +198,174 @@ void main() {
 
     expect(find.text('Cálculo III'), findsNothing);
     expect(tester.takeException(), isNull);
+  });
+
+  testWidgets(
+    'con backend no mezcla los cursos de ejemplo aunque no se abra Mis Cursos',
+    (tester) async {
+      // El servicio sigue como al iniciar la app: solo cursos de ejemplo.
+      final samples = [
+        for (final c in CoursesService.instance.courses) c['name'] as String,
+      ];
+      expect(samples, contains('Cálculo III'));
+      final api = await backendApi([
+        ...testSubjects(),
+        {
+          'id': 's3',
+          'curriculum_id': 'm1',
+          'name': 'Ramo Tres',
+          'code': 'TST-001',
+          'semester': 1,
+          'credits': 6,
+          'status': 'approved',
+        },
+        {
+          // Mismo código que un curso de ejemplo aprobado de 5 créditos.
+          'id': 's4',
+          'curriculum_id': 'm1',
+          'name': 'Ramo Cuatro',
+          'code': 'INF-330',
+          'semester': 7,
+          'credits': 8,
+          'status': 'pending',
+        },
+      ]);
+
+      void expectOnlyBackendSubjects() {
+        for (final name in samples) {
+          expect(find.text(name), findsNothing);
+        }
+        expect(find.text('Ramo Cuatro'), findsOneWidget);
+        expect(find.text('6 créditos aprobados'), findsOneWidget);
+        expect(find.text('23 créditos en la malla'), findsOneWidget);
+      }
+
+      await pumpCurriculum(tester, const Size(4000, 1000), api: api);
+      expectOnlyBackendSubjects();
+
+      // Tampoco entran si el servicio avisa un cambio con la malla abierta.
+      CoursesService.instance.updateCourse('calc-3', {'progress': 70});
+      await tester.pumpAndSettle();
+      expectOnlyBackendSubjects();
+      expect(tester.takeException(), isNull);
+    },
+  );
+
+  testWidgets('con backend refleja en la malla los cambios de Mis Cursos', (
+    tester,
+  ) async {
+    final api = await backendApi(testSubjects());
+    tester.view.physicalSize = const Size(1400, 1800);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.reset);
+    await tester.pumpWidget(MaterialApp(home: CoursesScreen(api: api)));
+    await tester.pump(const Duration(milliseconds: 700));
+    await tester.pumpAndSettle();
+    // Los reales reemplazan a los de ejemplo, el último del backend primero.
+    expect(CoursesService.instance.courses.map((c) => c['id']), ['s2', 's1']);
+
+    await pumpCurriculum(tester, const Size(4000, 1000), api: api);
+    expect(find.text('0 créditos aprobados'), findsOneWidget);
+    expect(find.text('9 créditos en la malla'), findsOneWidget);
+
+    CoursesService.instance.updateCourse('s2', {'status': 'approved'});
+    await tester.pumpAndSettle();
+    expect(find.text('4 créditos aprobados'), findsOneWidget);
+
+    CoursesService.instance.removeCourse('s1', asDeletion: true);
+    await tester.pumpAndSettle();
+    expect(find.text('Ramo Uno'), findsNothing);
+    expect(find.text('4 créditos en la malla'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('con backend no mezcla los cursos que dejó otra malla', (
+    tester,
+  ) async {
+    CoursesService.instance.replaceAll([
+      {
+        'id': 'x1',
+        'code': 'TST-101',
+        'name': 'Ramo Ajeno',
+        'credits': 9,
+        'status': 'approved',
+        'semester': 'Semestre 2',
+      },
+      {
+        'id': 'x2',
+        'code': 'TST-999',
+        'name': 'Otro Ajeno',
+        'credits': 9,
+        'status': 'approved',
+        'semester': 'Semestre 2',
+      },
+    ], curriculumId: 'm2');
+    final api = await backendApi(testSubjects());
+    await pumpCurriculum(tester, const Size(4000, 1000), api: api);
+    CoursesService.instance.updateCourse('x1', {'credits': 8});
+    await tester.pumpAndSettle();
+
+    expect(find.text('Otro Ajeno'), findsNothing);
+    expect(find.text('0 créditos aprobados'), findsOneWidget);
+    expect(find.text('9 créditos en la malla'), findsOneWidget);
+  });
+
+  testWidgets('al abrir la malla manda el backend y no una carga antigua', (
+    tester,
+  ) async {
+    // Después de cargar Mis Cursos, en otro dispositivo se aprobó un ramo y se
+    // borró otro.
+    CoursesService.instance.replaceAll([
+      {
+        'id': 's1',
+        'code': 'TST-101',
+        'name': 'Ramo Uno',
+        'credits': 5,
+        'status': 'in_progress',
+        'semester': 'Semestre 6',
+      },
+      {
+        'id': 's9',
+        'code': 'TST-109',
+        'name': 'Ramo Borrado',
+        'credits': 7,
+        'status': 'pending',
+        'semester': 'Semestre 6',
+      },
+    ], curriculumId: 'm1');
+    final subjects = testSubjects();
+    subjects.first['status'] = 'approved';
+    final api = await backendApi(subjects);
+    await pumpCurriculum(tester, const Size(4000, 1000), api: api);
+
+    expect(find.text('Ramo Borrado'), findsNothing);
+    expect(find.text('5 créditos aprobados'), findsOneWidget);
+    expect(find.text('9 créditos en la malla'), findsOneWidget);
+  });
+
+  testWidgets('sin backend refleja un curso creado y editado en Mis Cursos', (
+    tester,
+  ) async {
+    CoursesService.instance.addCourse({
+      'id': 'course-1',
+      'code': 'NVO-100',
+      'name': 'Ramo Nuevo',
+      'credits': 3,
+      'status': 'pending',
+      'semester': 'Semestre 5',
+    });
+    await pumpCurriculum(tester, const Size(4000, 1000));
+    expect(find.text('Ramo Nuevo'), findsOneWidget);
+    expect(find.text('25 créditos aprobados'), findsOneWidget);
+    expect(find.text('73 créditos en la malla'), findsOneWidget);
+
+    CoursesService.instance.updateCourse('course-1', {
+      'credits': 4,
+      'status': 'approved',
+    });
+    await tester.pumpAndSettle();
+    expect(find.text('29 créditos aprobados'), findsOneWidget);
+    expect(find.text('74 créditos en la malla'), findsOneWidget);
   });
 
   testWidgets('quita un ramo de la malla sin borrarlo de Mis Cursos', (

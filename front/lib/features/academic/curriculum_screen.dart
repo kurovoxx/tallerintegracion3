@@ -147,7 +147,8 @@ class _CurriculumScreenState extends State<CurriculumScreen> {
     try {
       await Future.delayed(const Duration(milliseconds: 620));
       if (await _loadFromBackend()) {
-        _syncWithCoursesService();
+        // Lo recién leído ya es la malla completa: no se mezcla con lo que
+        // tenga el servicio, que puede ser de ejemplo o más antiguo.
         if (!mounted) return;
         setState(() => _isLoading = false);
         return;
@@ -360,7 +361,10 @@ class _CurriculumScreenState extends State<CurriculumScreen> {
   /// Refleja en la malla el estado de los cursos registrados en Mis Cursos:
   /// los cursos que ya existen (por código o id) sincronizan su estado y
   /// créditos; los nuevos se insertan en el semestre en curso (6to).
+  /// Solo vale entre cursos de la misma malla: los de ejemplo nunca se mezclan
+  /// con los del backend, ni los de una cuenta con los de otra.
   void _syncWithCoursesService() {
+    if (CoursesService.instance.curriculumId != _curriculumId) return;
     final courses = CoursesService.instance.courses;
     if (courses.isEmpty) return;
     for (final course in courses) {
