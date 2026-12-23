@@ -6,6 +6,7 @@ class CoursesService extends ChangeNotifier {
   static final CoursesService instance = CoursesService._();
 
   final List<Map<String, dynamic>> _courses = _initialCourses();
+  String? _curriculumId;
   Map<String, dynamic>? _lastDeletedCourse;
 
   static List<Map<String, dynamic>> _initialCourses() {
@@ -176,6 +177,10 @@ class CoursesService extends ChangeNotifier {
 
   List<Map<String, dynamic>> get courses => List.unmodifiable(_courses);
 
+  /// Malla del backend de la que vienen los cursos. Es null mientras sean los
+  /// de ejemplo: al iniciar la app y en modo local.
+  String? get curriculumId => _curriculumId;
+
   /// Último curso borrado explícitamente (no al recargar desde el backend).
   /// La malla lo consume una sola vez para podar el mismo ramo.
   Map<String, dynamic>? takeLastDeletedCourse() {
@@ -207,7 +212,21 @@ class CoursesService extends ChangeNotifier {
     notifyListeners();
   }
 
+  /// Reemplaza la lista completa por los cursos reales de la malla
+  /// [curriculumId].
+  void replaceAll(
+    Iterable<Map<String, dynamic>> courses, {
+    required String curriculumId,
+  }) {
+    _curriculumId = curriculumId;
+    _courses
+      ..clear()
+      ..addAll(courses);
+    notifyListeners();
+  }
+
   void reset() {
+    _curriculumId = null;
     _lastDeletedCourse = null;
     _courses
       ..clear()

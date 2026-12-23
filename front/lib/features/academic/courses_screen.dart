@@ -184,13 +184,11 @@ class _CoursesScreenState extends State<CoursesScreen> {
       }
       _applyPrerequisites(rebuilt, links);
       if (!mounted) return;
-      for (final c in List.of(CoursesService.instance.courses)) {
-        final id = c['id'] as String?;
-        if (id != null) CoursesService.instance.removeCourse(id);
-      }
-      for (final c in rebuilt) {
-        CoursesService.instance.addCourse(c);
-      }
+      // Al revés: mismo orden que deja addCourse, que inserta al principio.
+      CoursesService.instance.replaceAll(
+        rebuilt.reversed,
+        curriculumId: malla.id,
+      );
       setState(() {
         _backendMode = true;
         _curriculumId = malla.id;
