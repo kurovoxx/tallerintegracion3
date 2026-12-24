@@ -223,6 +223,14 @@ func runServer(pool *pgxpool.Pool, driveClient drive.Client, cfg *config.Config)
 		studySvc = nil
 	} else {
 		log.Print("notes: Zona de estudio activada (migración 011)")
+		studySvc.SetPublicViewerBaseURL(cfg.PublicViewerURL)
+		studySnapshotRepo := repository.NewPublicStudySnapshotRepository(pool)
+		if err := studySnapshotRepo.VerifySchema(context.Background()); err != nil {
+			log.Printf("notes: enlaces públicos de flashcards deshabilitados (aplicar migración 013): %v", err)
+		} else {
+			studySvc.SetPublicSnapshotStore(studySnapshotRepo)
+			log.Print("notes: enlaces públicos de flashcards activados (migración 013)")
+		}
 	}
 	startServers(svc, studySvc, cfg, deletionRepo)
 }
@@ -305,6 +313,14 @@ func newHTTPRouter(svc *service.NoteService, study *service.StudyService, cfg *c
 	r.OPTIONS("/public/notes/:token", func(c *gin.Context) {
 		c.Status(http.StatusNoContent)
 	})
+	var studyHandler *httpHandler.StudyHandler
+	if study != nil {
+		studyHandler = httpHandler.NewStudyHandler(study)
+		r.GET("/public/flashcards/:token", studyHandler.GetPublicSnapshot)
+		r.OPTIONS("/public/flashcards/:token", func(c *gin.Context) {
+			c.Status(http.StatusNoContent)
+		})
+	}
 
 	// rutas protegidas - estáticas primero para evitar conflicto con :id
 	protected := r.Group("")
@@ -352,7 +368,7 @@ func newHTTPRouter(svc *service.NoteService, study *service.StudyService, cfg *c
 		protected.GET("/groups/:id/notes", h.ListGroupNotes)
 
 		if study != nil {
-			sh := httpHandler.NewStudyHandler(study)
+			sh := studyHandler
 			protected.GET("/study/timers", sh.ListTimers)
 			protected.POST("/study/timers", sh.CreateTimer)
 			protected.PATCH("/study/timers/:id", sh.UpdateTimer)
@@ -363,6 +379,7 @@ func newHTTPRouter(svc *service.NoteService, study *service.StudyService, cfg *c
 			protected.PUT("/study/sets/:id", sh.UpdateSet)
 			protected.DELETE("/study/sets/:id", sh.DeleteSet)
 			protected.GET("/study/sets/:id/queue", sh.ListQueue)
+			protected.POST("/study/sets/:id/share-link", sh.CreateShareLink)
 			protected.POST("/study/cards/:id/review", sh.ReviewCard)
 			protected.GET("/study/cards/:id/images/:side/content", sh.CardImage)
 			protected.POST("/study/sessions", sh.CreateSession)

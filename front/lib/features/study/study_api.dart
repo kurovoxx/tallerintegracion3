@@ -260,6 +260,44 @@ class StudyApi {
     }
   }
 
+  // POST /study/sets/:id/share-link -> 201 {token, url, created_at}.
+  Future<StudyShareLink> createShareLink(String setId) async {
+    final sid = setId.trim();
+    if (sid.isEmpty) {
+      throw StudyApiException('setId requerido.', code: 'invalid_args');
+    }
+    final res = await AuthedHttp.run(
+      () => _client
+          .post(
+            Uri.parse('$_baseUrl/study/sets/$sid/share-link'),
+            headers: _headers(json: true),
+            body: '{}',
+          )
+          // Puede tardar si el set tiene varias imágenes que embeder desde Drive.
+          .timeout(const Duration(seconds: 60)),
+    );
+    if (res.statusCode != 201) {
+      throw _toError(res, 'No se pudo crear el enlace público.');
+    }
+    final body = _decode(res, '');
+    if (body is! Map) {
+      throw StudyApiException('Respuesta inesperada del servidor.');
+    }
+    final token = (body['token'] as String?)?.trim() ?? '';
+    if (token.isEmpty) {
+      throw StudyApiException(
+        'El backend no devolvió el token del enlace.',
+        statusCode: res.statusCode,
+        code: 'missing_public_token',
+      );
+    }
+    return StudyShareLink(
+      token: token,
+      url: (body['url'] as String?)?.trim() ?? '',
+      createdAt: DateTime.tryParse(body['created_at']?.toString() ?? ''),
+    );
+  }
+
   Future<List<StudyCard>> getQueue(String setId, {int limit = 20}) async {
     final res = await AuthedHttp.run(
       () => _client

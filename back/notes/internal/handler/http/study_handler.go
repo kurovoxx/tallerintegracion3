@@ -192,6 +192,37 @@ func (h *StudyHandler) DeleteSet(c *gin.Context) {
 	c.Status(http.StatusNoContent)
 }
 
+// POST /study/sets/{id}/share-link
+// Crea un enlace público inmutable para un set de flashcards del usuario.
+func (h *StudyHandler) CreateShareLink(c *gin.Context) {
+	userID, ok := studyUserID(c)
+	if !ok {
+		return
+	}
+	link, err := h.svc.CreatePublicShareLink(c.Request.Context(), userID, c.Param("id"))
+	if err != nil {
+		handleServiceError(c, err)
+		return
+	}
+	c.JSON(http.StatusCreated, gin.H{
+		"token":      link.Token,
+		"url":        link.URL,
+		"created_at": link.CreatedAt.UTC().Format(time.RFC3339),
+	})
+}
+
+// GET /public/flashcards/{token}
+// Sirve el snapshot congelado sin autenticación para el visor web estático.
+func (h *StudyHandler) GetPublicSnapshot(c *gin.Context) {
+	c.Header("Cache-Control", "public, max-age=300")
+	snapshot, err := h.svc.GetPublicFlashcardSnapshot(c.Request.Context(), c.Param("token"))
+	if err != nil {
+		handleServiceError(c, err)
+		return
+	}
+	c.JSON(http.StatusOK, snapshot)
+}
+
 func (h *StudyHandler) ListQueue(c *gin.Context) {
 	userID, ok := studyUserID(c)
 	if !ok {

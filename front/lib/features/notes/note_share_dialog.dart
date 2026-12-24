@@ -1,5 +1,4 @@
 import 'package:flutter/material.dart';
-import 'package:flutter/services.dart';
 
 import '../../core/models/social_models.dart';
 import '../../core/services/notes_sharing_service.dart';
@@ -7,6 +6,7 @@ import '../../core/services/social_service.dart';
 import '../../core/theme/app_theme.dart';
 import '../../core/widgets/app_error_dialog.dart';
 import '../../core/widgets/neobrutalism.dart';
+import '../../core/widgets/public_link_dialog.dart';
 import 'notes_api.dart' as notes;
 
 enum _ShareDestination { group, link }
@@ -39,11 +39,12 @@ Future<void> showNoteShareFlow({
     try {
       final link = await api.createPublicShareLink(noteId: noteId);
       if (!context.mounted) return;
-      final copied = await showNeobrutalistDialog<bool>(
+      final copied = await showPublicLinkDialog(
         context: context,
-        dialog: _PublicLinkDialog(
-          url: link.url.isEmpty ? '/n/${link.token}' : link.url,
-        ),
+        url: link.url.isEmpty ? '/n/${link.token}' : link.url,
+        description:
+            'Cualquier persona con este enlace puede ver una copia congelada '
+            'del apunte, aunque luego cambies su privacidad.',
       );
       if (copied == true && context.mounted) {
         _snack(context, 'Enlace público copiado.');
@@ -381,46 +382,6 @@ class _SharePermissionDialog extends StatelessWidget {
           onPressed: () => Navigator.of(context).pop(),
         ),
       ],
-    );
-  }
-}
-
-class _PublicLinkDialog extends StatelessWidget {
-  const _PublicLinkDialog({required this.url});
-
-  final String url;
-
-  @override
-  Widget build(BuildContext context) {
-    return NeobrutalistDialog(
-      title: 'Enlace público',
-      cancelLabel: 'Cerrar',
-      content: Column(
-        mainAxisSize: MainAxisSize.min,
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          const Text(
-            'Cualquier persona con este enlace puede ver una copia congelada '
-            'del apunte, aunque luego cambies su privacidad.',
-            style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700),
-          ),
-          const SizedBox(height: AppDimens.spaceMd),
-          SelectableText(
-            url,
-            style: const TextStyle(fontWeight: FontWeight.w800),
-          ),
-          const SizedBox(height: AppDimens.spaceMd),
-          NeobrutalistButton(
-            label: 'Copiar enlace',
-            icon: Icons.copy_rounded,
-            expand: true,
-            onPressed: () async {
-              await Clipboard.setData(ClipboardData(text: url));
-              if (context.mounted) Navigator.of(context).pop(true);
-            },
-          ),
-        ],
-      ),
     );
   }
 }
