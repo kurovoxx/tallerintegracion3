@@ -617,6 +617,24 @@ CREATE INDEX idx_public_note_snapshots_note_id
 CREATE INDEX idx_public_note_snapshots_author_id
     ON notes.public_note_snapshots (author_id);
 
+-- Enlaces públicos inmutables de sets de flashcards. Cada fila congela el
+-- nombre del set y sus tarjetas (Markdown/LaTeX + imágenes como data URLs)
+-- para que el visor estático no dependa de Drive ni del set vivo. set_id y
+-- author_id son referencias lógicas sin FK deliberadamente.
+CREATE TABLE notes.public_flashcard_snapshots (
+    token text PRIMARY KEY,
+    set_id uuid NOT NULL,
+    author_id uuid NOT NULL,
+    title varchar(120) NOT NULL,
+    cards jsonb NOT NULL DEFAULT '[]'::jsonb,
+    created_at timestamptz NOT NULL DEFAULT now()
+);
+
+CREATE INDEX idx_public_flashcard_snapshots_set_id
+    ON notes.public_flashcard_snapshots (set_id);
+CREATE INDEX idx_public_flashcard_snapshots_author_id
+    ON notes.public_flashcard_snapshots (author_id);
+
 -- Tombstones block old JWTs after Notes finishes access cleanup. Note content
 -- is intentionally retained pending a product decision about account erasure.
 CREATE TABLE notes.account_deletion_users (

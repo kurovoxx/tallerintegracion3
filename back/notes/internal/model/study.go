@@ -75,3 +75,33 @@ type StudySession struct {
 	Status                string     `json:"status"`
 	CreatedAt             time.Time  `json:"created_at"`
 }
+
+// PublicFlashcardCard es una tarjeta congelada dentro de un enlace público de
+// flashcards. Las imágenes se embeben como data URLs para que el visor web no
+// dependa de Google Drive ni de la sesión del autor.
+type PublicFlashcardCard struct {
+	FrontContent      string `json:"front_content"`
+	BackContent       string `json:"back_content"`
+	FrontImageDataURL string `json:"front_image_data_url,omitempty"`
+	BackImageDataURL  string `json:"back_image_data_url,omitempty"`
+}
+
+// PublicFlashcardSnapshot es la copia inmutable que sirve un enlace público de
+// un set de flashcards. Los cambios posteriores del set no afectan a enlaces
+// ya creados.
+type PublicFlashcardSnapshot struct {
+	Token     string                `json:"-"`
+	SetID     string                `json:"-"`
+	AuthorID  string                `json:"-"`
+	Title     string                `json:"title"`
+	Cards     []PublicFlashcardCard `json:"cards"`
+	CreatedAt time.Time             `json:"created_at"`
+}
+
+// StudyPublicShareLink es la respuesta de crear un enlace público de
+// flashcards.
+type StudyPublicShareLink struct {
+	Token     string    `json:"token"`
+	URL       string    `json:"url,omitempty"`
+	CreatedAt time.Time `json:"created_at"`
+}

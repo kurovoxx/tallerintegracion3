@@ -64,6 +64,10 @@ body {
   padding: clamp(20px, 4vw, 40px);
 }
 
+.card[hidden] {
+  display: none;
+}
+
 .status {
   margin: 0;
   font-weight: 800;
@@ -211,6 +215,241 @@ body {
   background: var(--yellow);
 }
 
+/* --------------------------- Flashcards --------------------------- */
+
+#deck-head[hidden],
+#deck-study[hidden] {
+  display: none;
+}
+
+#deck-head .meta {
+  margin-bottom: 16px;
+}
+
+.study-toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 14px;
+}
+
+.counter {
+  font-size: 12px;
+  font-weight: 900;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+
+.flashcard {
+  border: 3px solid var(--border);
+  border-radius: 14px;
+  background: var(--bg);
+  box-shadow: var(--shadow);
+  padding: clamp(18px, 3vw, 28px);
+  min-height: 260px;
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  transition: transform 120ms ease;
+}
+
+.flashcard:active {
+  transform: translate(2px, 2px);
+}
+
+.flashcard:focus-visible {
+  outline: 3px solid var(--accent);
+  outline-offset: 3px;
+}
+
+.flashcard-face {
+  width: 100%;
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 12px;
+}
+
+.face-label {
+  align-self: flex-start;
+  border: 2px solid var(--border);
+  border-radius: 6px;
+  background: var(--yellow);
+  padding: 3px 8px;
+  font-size: 11px;
+  font-weight: 900;
+  letter-spacing: 0.08em;
+}
+
+.face-content {
+  line-height: 1.65;
+  overflow-wrap: anywhere;
+  font-size: 17px;
+}
+
+.face-content p,
+.face-content ul,
+.face-content ol,
+.face-content pre,
+.face-content table,
+.face-content blockquote {
+  margin: 0 0 0.8em;
+}
+
+.face-content > :last-child {
+  margin-bottom: 0;
+}
+
+.face-content h1,
+.face-content h2,
+.face-content h3 {
+  line-height: 1.15;
+  margin: 0.7em 0 0.4em;
+}
+
+.face-content code {
+  background: #ece7da;
+  border: 1px solid rgba(21, 21, 21, 0.18);
+  border-radius: 5px;
+  padding: 1px 5px;
+  font-size: 0.92em;
+}
+
+.face-content pre {
+  overflow-x: auto;
+  background: #151515;
+  color: #f6f2e8;
+  border-radius: 10px;
+  padding: 14px;
+}
+
+.face-content pre code {
+  background: transparent;
+  border: 0;
+  color: inherit;
+  padding: 0;
+}
+
+.face-content img {
+  max-width: 100%;
+  height: auto;
+  border: 2px solid var(--border);
+  border-radius: 10px;
+  background: #fff;
+}
+
+.face-content blockquote {
+  border-left: 5px solid var(--yellow);
+  margin-left: 0;
+  padding-left: 14px;
+  color: var(--muted);
+}
+
+.face-content table {
+  width: 100%;
+  border-collapse: collapse;
+}
+
+.face-content th,
+.face-content td {
+  border: 1px solid var(--border);
+  padding: 8px;
+  text-align: left;
+}
+
+.empty-face {
+  font-style: italic;
+  color: var(--muted);
+}
+
+.face-image {
+  max-width: 100%;
+  max-height: 360px;
+  object-fit: contain;
+  align-self: center;
+  border: 2px solid var(--border);
+  border-radius: 10px;
+  background: #fff;
+}
+
+.face-image[hidden] {
+  display: none;
+}
+
+.hint {
+  margin: 12px 0 16px;
+  color: var(--muted);
+  font-size: 12px;
+  font-weight: 700;
+  text-align: center;
+}
+
+.study-actions {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.btn {
+  border: 2px solid var(--border);
+  border-radius: 9px;
+  background: var(--surface);
+  box-shadow: 3px 3px 0 var(--border);
+  color: var(--text);
+  cursor: pointer;
+  font-family: inherit;
+  font-size: 12px;
+  font-weight: 900;
+  letter-spacing: 0.04em;
+  padding: 10px 16px;
+  text-transform: uppercase;
+  transition:
+    transform 100ms ease,
+    box-shadow 100ms ease;
+}
+
+.btn:hover:not(:disabled) {
+  background: var(--yellow);
+  transform: translate(-1px, -1px);
+  box-shadow: 4px 4px 0 var(--border);
+}
+
+.btn:active:not(:disabled) {
+  transform: translate(2px, 2px);
+  box-shadow: 1px 1px 0 var(--border);
+}
+
+.btn:disabled {
+  cursor: not-allowed;
+  opacity: 0.45;
+}
+
+.btn-accent {
+  background: var(--accent);
+  color: #fff;
+}
+
+.btn-accent:hover:not(:disabled) {
+  background: var(--accent);
+  filter: brightness(1.1);
+}
+
+.btn-small {
+  padding: 7px 12px;
+  font-size: 11px;
+}
+
+.katex-display {
+  overflow-x: auto;
+  overflow-y: hidden;
+  padding: 2px 0;
+}
+
 .footer {
   margin-top: 16px;
   text-align: center;
@@ -227,5 +466,9 @@ body {
 
   .card {
     padding: 18px;
+  }
+
+  .flashcard {
+    min-height: 210px;
   }
 }

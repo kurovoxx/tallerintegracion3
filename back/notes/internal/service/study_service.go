@@ -20,12 +20,35 @@ const (
 	studyMaxCardsPerSet = 500
 )
 
-type StudyService struct {
-	repo  *repository.StudyRepository
-	drive drive.Client
+// studyStore abstrae el repositorio de la Zona de estudio para permitir mocks
+// en pruebas de servicio sin acoplar la lógica al pool pgx.
+type studyStore interface {
+	VerifySchema(ctx context.Context) error
+	EnsureDefaultTimers(ctx context.Context, userID string) error
+	ListTimers(ctx context.Context, userID string) ([]model.StudyTimer, error)
+	CreateTimer(ctx context.Context, userID, name string, focus, brk int) (*model.StudyTimer, error)
+	UpdateTimer(ctx context.Context, userID, id, name string, focus, brk int) (*model.StudyTimer, error)
+	DeleteTimer(ctx context.Context, userID, id string) error
+	ListSets(ctx context.Context, userID, subjectID, query string) ([]model.StudySet, error)
+	GetSet(ctx context.Context, userID, id string) (*model.StudySet, error)
+	CreateSet(ctx context.Context, userID, name string, subjectID *string, cards []model.StudyCardInput) (*model.StudySet, error)
+	UpdateSet(ctx context.Context, userID, setID, name string, subjectID *string, cards []model.StudyCardInput) (*model.StudySet, error)
+	DeleteSet(ctx context.Context, userID, setID string) error
+	ListQueue(ctx context.Context, userID, setID string, limit int) ([]model.StudyCard, error)
+	GetCardForUser(ctx context.Context, userID, cardID string) (*model.StudyCard, error)
+	ApplyReview(ctx context.Context, userID, cardID string, c *model.StudyCard) (*model.StudyCard, error)
+	CreateSession(ctx context.Context, userID string, s model.StudySession) (*model.StudySession, error)
+	ListSessions(ctx context.Context, userID string, since time.Time) ([]model.StudySession, error)
 }
 
-func NewStudyService(repo *repository.StudyRepository, driveClient drive.Client) *StudyService {
+type StudyService struct {
+	repo            studyStore
+	drive           drive.Client
+	publicSnapshots StudyPublicSnapshotStore
+	publicViewerURL string
+}
+
+func NewStudyService(repo studyStore, driveClient drive.Client) *StudyService {
 	return &StudyService{repo: repo, drive: driveClient}
 }
 

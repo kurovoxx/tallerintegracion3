@@ -1,14 +1,18 @@
 package main
 
 import (
+	"context"
+	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/gin-gonic/gin"
 	"github.com/kurovoxx/tallerintegracion3/back/notes/internal/config"
 	"github.com/kurovoxx/tallerintegracion3/back/notes/internal/drive"
 	"github.com/kurovoxx/tallerintegracion3/back/notes/internal/middleware"
+	"github.com/kurovoxx/tallerintegracion3/back/notes/internal/model"
 	"github.com/kurovoxx/tallerintegracion3/back/notes/internal/service"
 )
 
@@ -73,5 +77,47 @@ func TestHTTPRouterContract(t *testing.T) {
 				t.Fatal(w.Body.String())
 			}
 		})
+	}
+}
+
+func TestHTTPRouterFlashcardPublicRoutes(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	auth := middleware.NewAuthMiddleware(&middleware.SimpleHS256Validator{Secret: []byte("router-test")})
+	svc := service.NewNoteService(service.NewMemoryNoteStore(), service.NewMemoryAttachmentStore(), service.NewMemorySavedStore(), service.NewMemoryLikeStore(), service.NewMemorySharedStore(), drive.NewMockClient(), service.NewMemorySocialResolver())
+
+	store := service.NewMemoryPublicStudySnapshotStore()
+	token := strings.Repeat("b", 43)
+	if err := store.Create(context.Background(), &model.PublicFlashcardSnapshot{
+		Token:     token,
+		Title:     "Mazo público",
+		Cards:     []model.PublicFlashcardCard{{FrontContent: "Pregunta", BackContent: "Respuesta"}},
+		CreatedAt: time.Now().UTC(),
+	}); err != nil {
+		t.Fatal(err)
+	}
+	study := service.NewStudyService(nil, nil)
+	study.SetPublicSnapshotStore(store)
+	r := newHTTPRouter(svc, study, &config.Config{StorageMode: "mock"}, auth)
+
+	w := httptest.NewRecorder()
+	r.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/public/flashcards/"+token, nil))
+	if w.Code != http.StatusOK {
+		t.Fatalf("GET público status=%d body=%s", w.Code, w.Body.String())
+	}
+	body := w.Body.String()
+	if !strings.Contains(body, "Mazo público") || !strings.Contains(body, "Pregunta") || strings.Contains(body, token) {
+		t.Fatalf("snapshot público inesperado: %s", body)
+	}
+
+	w = httptest.NewRecorder()
+	r.ServeHTTP(w, httptest.NewRequest(http.MethodOptions, "/public/flashcards/"+token, nil))
+	if w.Code != http.StatusNoContent {
+		t.Fatalf("OPTIONS público status=%d", w.Code)
+	}
+
+	w = httptest.NewRecorder()
+	r.ServeHTTP(w, httptest.NewRequest(http.MethodPost, "/study/sets/11111111-1111-4111-8111-111111111111/share-link", nil))
+	if w.Code != http.StatusUnauthorized {
+		t.Fatalf("POST share-link sin auth status=%d", w.Code)
 	}
 }

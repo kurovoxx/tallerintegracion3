@@ -259,3 +259,16 @@ class StudyUploadedImage {
   final String fileUrl;
   final String? fileName;
 }
+
+/// Enlace público inmutable devuelto al compartir un set de flashcards.
+class StudyShareLink {
+  const StudyShareLink({
+    required this.token,
+    required this.url,
+    this.createdAt,
+  });
+
+  final String token;
+  final String url;
+  final DateTime? createdAt;
+}

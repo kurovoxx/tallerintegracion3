@@ -7,6 +7,7 @@ import 'package:flutter/material.dart';
 import '../../core/common_widgets.dart';
 import '../../core/theme/app_theme.dart';
 import '../../core/widgets/neobrutalism.dart';
+import '../../core/widgets/public_link_dialog.dart';
 import '../../core/widgets/section_header.dart';
 import '../academic/academic_api.dart';
 import '../academic/academic_models.dart';
@@ -538,6 +539,30 @@ class _StudyZoneScreenState extends State<StudyZoneScreen> {
     } catch (e) {
       _toast(
         e is StudyApiException ? e.message : 'No se pudo eliminar el set.',
+      );
+    }
+  }
+
+  Future<void> _shareSet(StudySet set) async {
+    try {
+      final link = await _api.createShareLink(set.id);
+      if (!mounted) return;
+      final copied = await showPublicLinkDialog(
+        context: context,
+        url: link.url.isEmpty ? '/f/${link.token}' : link.url,
+        description:
+            'Cualquier persona con este enlace puede ver una copia congelada '
+            'de este set de flashcards. Los cambios posteriores del set no '
+            'afectarán al enlace.',
+      );
+      if (copied == true) {
+        _toastOk('Enlace público copiado.');
+      }
+    } catch (e) {
+      _toast(
+        e is StudyApiException
+            ? e.message
+            : 'No se pudo crear el enlace público.',
       );
     }
   }
@@ -1176,6 +1201,7 @@ class _StudyZoneScreenState extends State<StudyZoneScreen> {
             set: set,
             subjectName: _subjectLabel(set.subjectId),
             onStudy: set.cardCount == 0 ? null : () => _openReview(set),
+            onShare: set.cardCount == 0 ? null : () => _shareSet(set),
             onEdit: () => _openSetEditor(set),
             onDelete: () => _deleteSet(set),
           );
@@ -2220,6 +2246,7 @@ class _SetCard extends StatelessWidget {
     required this.set,
     required this.subjectName,
     required this.onStudy,
+    required this.onShare,
     required this.onEdit,
     required this.onDelete,
   });
@@ -2227,6 +2254,7 @@ class _SetCard extends StatelessWidget {
   final StudySet set;
   final String subjectName;
   final VoidCallback? onStudy;
+  final VoidCallback? onShare;
   final VoidCallback onEdit;
   final VoidCallback onDelete;
 
@@ -2286,6 +2314,11 @@ class _SetCard extends StatelessWidget {
               // En el celular la acción principal ocupa el ancho libre.
               if (compact) Expanded(child: study) else study,
               const SizedBox(width: AppDimens.spaceSm),
+              NeobrutalistIconButton(
+                icon: Icons.link_rounded,
+                tooltip: 'Compartir enlace público',
+                onPressed: onShare,
+              ),
               NeobrutalistIconButton(
                 icon: Icons.edit_rounded,
                 tooltip: 'Editar set',
