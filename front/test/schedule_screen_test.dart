@@ -20,6 +20,7 @@ void main() {
     SocialService? socialService,
     AcademicApi? academicApi,
     DateTime Function()? clock,
+    double left = 0,
   }) async {
     tester.view.physicalSize = size;
     tester.view.devicePixelRatio = 1.0;
@@ -27,10 +28,13 @@ void main() {
     addTearDown(tester.view.resetDevicePixelRatio);
     await tester.pumpWidget(
       MaterialApp(
-        home: ScheduleScreen(
-          socialService: socialService,
-          academicApi: academicApi,
-          clock: clock,
+        home: Padding(
+          padding: EdgeInsets.only(left: left),
+          child: ScheduleScreen(
+            socialService: socialService,
+            academicApi: academicApi,
+            clock: clock,
+          ),
         ),
       ),
     );
@@ -54,7 +58,7 @@ void main() {
   ) async {
     await pumpSchedule(tester, const Size(430, 900));
 
-    final mondayChip = find.textContaining(RegExp(r'^LUN '));
+    final mondayChip = find.byKey(const ValueKey('schedule-day-1'));
     expect(mondayChip, findsOneWidget);
     await tester.tap(mondayChip);
     await tester.pumpAndSettle();
@@ -287,7 +291,7 @@ void main() {
   ) async {
     await pumpSchedule(tester, const Size(320, 800));
 
-    await tester.tap(find.textContaining(RegExp(r'^LUN ')));
+    await tester.tap(find.byKey(const ValueKey('schedule-day-1')));
     await tester.pumpAndSettle();
 
     final block = find.text('CÁLCULO III');
@@ -1351,6 +1355,46 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(find.text('CALENDARIO MENSUAL'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('celular acostado: los controles no desbordan en ninguna vista', (
+    tester,
+  ) async {
+    // 640 px menos el menú lateral y la cámara.
+    await pumpSchedule(tester, const Size(640, 360), left: 117);
+    for (final view in ['SEMANA', 'POR DÍA', 'MES']) {
+      await tester.ensureVisible(find.text(view));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text(view));
+      await tester.pumpAndSettle();
+      expect(tester.takeException(), isNull, reason: view);
+    }
+  });
+
+  testWidgets('en el celular el mes muestra los siete días sin deslizar', (
+    tester,
+  ) async {
+    final socialService = _CalendarSocialService(
+      groups: const [],
+      meetings: const {},
+      sprintSheets: const {},
+    );
+    addTearDown(socialService.dispose);
+
+    await pumpSchedule(
+      tester,
+      const Size(360, 640),
+      socialService: socialService,
+    );
+    await tester.tap(find.text('MES'));
+    await tester.pumpAndSettle();
+
+    for (final day in ['LUN', 'MAR', 'MIÉ', 'JUE', 'VIE', 'SÁB', 'DOM']) {
+      final rect = tester.getRect(find.text(day));
+      expect(rect.left, greaterThanOrEqualTo(0), reason: day);
+      expect(rect.right, lessThanOrEqualTo(360), reason: day);
+    }
     expect(tester.takeException(), isNull);
   });
 }

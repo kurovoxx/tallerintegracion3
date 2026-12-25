@@ -25,7 +25,7 @@ func TestSprintSheetsLifecycleAndIsolation(t *testing.T) {
 		t.Fatal(err)
 	}
 	aid, bid := uuidStr(a.ID), uuidStr(b.ID)
-	task, err := svc.CreateSprintTask(ctx, gid, admin, aid, "Solo A", member, "", "", nil)
+	task, err := svc.CreateSprintTask(ctx, gid, admin, aid, "Solo A", member, "", "", nil, "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -60,7 +60,7 @@ func TestSprintSheetsLifecycleAndIsolation(t *testing.T) {
 	if _, err := svc.UpdateSprintSheet(ctx, other, admin, aid, SheetPatch{Name: strptr("wrong")}); err != ErrSheetNotFound {
 		t.Fatal(err)
 	}
-	if _, err := svc.CreateSprintTask(ctx, other, admin, aid, "wrong", admin, "", "", nil); err != ErrSheetNotFound {
+	if _, err := svc.CreateSprintTask(ctx, other, admin, aid, "wrong", admin, "", "", nil, ""); err != ErrSheetNotFound {
 		t.Fatal(err)
 	}
 	if _, err := svc.DeleteSprintTask(ctx, other, admin, tid); err != ErrSprintTaskNotFound {
@@ -80,7 +80,7 @@ func TestLegacySprintAcceptsDatesWithoutReplacingSheet(t *testing.T) {
 	svc := NewSprintService(store)
 	ctx := context.Background()
 	// Legacy default creation has NULL period_start/period_end.
-	task, err := svc.CreateSprintTask(ctx, gid, admin, "", "Legacy task", member, "", "", nil)
+	task, err := svc.CreateSprintTask(ctx, gid, admin, "", "Legacy task", member, "", "", nil, "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -135,7 +135,7 @@ func TestDeleteSprintSheet(t *testing.T) {
 	}
 	secondID := uuidStr(second.ID)
 	// 2. Sprint con tareas + horas.
-	task, err := svc.CreateSprintTask(ctx, gid, admin, secondID, "Tarea B", member, "", "", nil)
+	task, err := svc.CreateSprintTask(ctx, gid, admin, secondID, "Tarea B", member, "", "", nil, "")
 	if err != nil {
 		t.Fatal(err)
 	}

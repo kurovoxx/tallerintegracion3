@@ -2165,26 +2165,19 @@ class _ProfileCard extends StatelessWidget {
               AppDimens.spaceLg,
               AppDimens.spaceMd,
             ),
-            child: Row(
-              children: [
-                Expanded(
-                  child: Text(
-                    title.toUpperCase(),
-                    style: TextStyle(
-                      fontSize: 13,
-                      fontWeight: FontWeight.w900,
-                      letterSpacing: 0.6,
-                      color: AppColors.text,
-                    ),
-                  ),
+            // Con texto ampliado el badge (p. ej. el estado de Drive) baja a
+            // su propia línea en vez de partirse.
+            child: NeobrutalistTitleRow(
+              title: Text(
+                title.toUpperCase(),
+                style: TextStyle(
+                  fontSize: 13,
+                  fontWeight: FontWeight.w900,
+                  letterSpacing: 0.6,
+                  color: AppColors.text,
                 ),
-                // Flexible: con texto al 200 % en 360 px el badge (p. ej. el
-                // estado de Drive) se ajusta en vez de desbordar el encabezado.
-                if (trailing != null) ...[
-                  const SizedBox(width: AppDimens.spaceSm),
-                  Flexible(child: trailing!),
-                ],
-              ],
+              ),
+              trailing: trailing,
             ),
           ),
           Divider(
@@ -2227,39 +2220,114 @@ class _ProfileTextField extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final base = appInputDecoration(hint ?? '');
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         AppFieldLabel(label),
         const SizedBox(height: AppDimens.spaceSm),
-        Container(
-          decoration: BoxDecoration(boxShadow: AppShadows.badge),
-          child: TextFormField(
-            controller: controller,
-            keyboardType: keyboardType,
-            textInputAction: textInputAction,
-            maxLines: maxLines,
-            maxLength: maxLength,
-            validator: validator,
-            cursorColor: AppColors.text,
-            style: TextStyle(
-              color: AppColors.text,
-              fontWeight: FontWeight.w700,
-              fontSize: 14,
+        TextFormField(
+          controller: controller,
+          keyboardType: keyboardType,
+          textInputAction: textInputAction,
+          maxLines: maxLines,
+          maxLength: maxLength,
+          validator: validator,
+          cursorColor: AppColors.text,
+          style: TextStyle(
+            color: AppColors.text,
+            fontWeight: FontWeight.w700,
+            fontSize: 14,
+          ),
+          decoration: base.copyWith(
+            enabledBorder: _ShadowedInputBorder.of(base.enabledBorder),
+            focusedBorder: _ShadowedInputBorder.of(base.focusedBorder),
+            errorBorder: _ShadowedInputBorder.of(base.errorBorder),
+            focusedErrorBorder: _ShadowedInputBorder.of(
+              base.focusedErrorBorder,
             ),
-            decoration: appInputDecoration(hint ?? '').copyWith(
-              prefixIcon: prefixIcon == null
-                  ? null
-                  : Icon(prefixIcon, size: 18, color: AppColors.text),
-              counterStyle: TextStyle(
-                color: AppColors.muted,
-                fontWeight: FontWeight.w700,
-                fontSize: 11,
-              ),
+            prefixIcon: prefixIcon == null
+                ? null
+                : Icon(prefixIcon, size: 18, color: AppColors.text),
+            counterStyle: TextStyle(
+              color: AppColors.mutedStrong,
+              fontWeight: FontWeight.w700,
+              fontSize: 11,
             ),
           ),
         ),
       ],
+    );
+  }
+}
+
+/// Borde de campo con su sombra dura. Con la sombra en un contenedor por fuera,
+/// el contador y el mensaje de error quedaban encima de ella y no se leían.
+class _ShadowedInputBorder extends OutlineInputBorder {
+  const _ShadowedInputBorder({
+    super.borderSide,
+    super.borderRadius,
+    super.gapPadding,
+  });
+
+  static InputBorder? of(InputBorder? border) => border is OutlineInputBorder
+      ? _ShadowedInputBorder(
+          borderSide: border.borderSide,
+          borderRadius: border.borderRadius,
+          gapPadding: border.gapPadding,
+        )
+      : border;
+
+  @override
+  _ShadowedInputBorder copyWith({
+    BorderSide? borderSide,
+    BorderRadius? borderRadius,
+    double? gapPadding,
+  }) => _ShadowedInputBorder(
+    borderSide: borderSide ?? this.borderSide,
+    borderRadius: borderRadius ?? this.borderRadius,
+    gapPadding: gapPadding ?? this.gapPadding,
+  );
+
+  // Sin esto la sombra desaparecería mientras el campo gana o pierde el foco.
+  @override
+  ShapeBorder? lerpFrom(ShapeBorder? a, double t) => a is OutlineInputBorder
+      ? copyWith(borderSide: BorderSide.lerp(a.borderSide, borderSide, t))
+      : super.lerpFrom(a, t);
+
+  @override
+  ShapeBorder? lerpTo(ShapeBorder? b, double t) => b is OutlineInputBorder
+      ? copyWith(borderSide: BorderSide.lerp(borderSide, b.borderSide, t))
+      : super.lerpTo(b, t);
+
+  @override
+  void paint(
+    Canvas canvas,
+    Rect rect, {
+    double? gapStart,
+    double gapExtent = 0,
+    double gapPercentage = 0,
+    TextDirection? textDirection,
+  }) {
+    final box = borderRadius.toRRect(rect);
+    for (final shadow in AppShadows.badge) {
+      // Solo la parte que asoma: el fondo del campo ya está pintado.
+      canvas.drawPath(
+        Path.combine(
+          PathOperation.difference,
+          Path()..addRRect(box.shift(shadow.offset)),
+          Path()..addRRect(box),
+        ),
+        Paint()..color = shadow.color,
+      );
+    }
+    super.paint(
+      canvas,
+      rect,
+      gapStart: gapStart,
+      gapExtent: gapExtent,
+      gapPercentage: gapPercentage,
+      textDirection: textDirection,
     );
   }
 }

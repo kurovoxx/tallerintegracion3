@@ -648,9 +648,7 @@ class _GroupMembersTabState extends State<GroupMembersTab>
               ],
             ),
             const SizedBox(height: AppDimens.spaceMd),
-            Wrap(
-              spacing: AppDimens.spaceSm,
-              runSpacing: AppDimens.spaceSm,
+            NeobrutalistButtonGroup(
               children: [
                 _action(
                   'Ver',
@@ -721,7 +719,7 @@ class _GroupMembersTabState extends State<GroupMembersTab>
     );
   }
 
-  Widget _action(
+  NeobrutalistButton _action(
     String label,
     IconData icon,
     NeobrutalistButtonVariant variant,

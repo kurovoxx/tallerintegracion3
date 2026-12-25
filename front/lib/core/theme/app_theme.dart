@@ -374,6 +374,9 @@ class AppDimens {
   static const double breakpointMedium = 1024;
   static const double breakpointDesktop = breakpointMedium; // compatibilidad
 
+  /// Alto bajo el cual la pantalla es un celular acostado.
+  static const double breakpointShort = 480;
+
   // Shell / layout
   static const double sidebarExpanded = 280;
   static const double sidebarCollapsed = 72;

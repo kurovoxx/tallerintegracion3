@@ -141,6 +141,9 @@ services:
       GITHUB_WEBHOOK_SECRET: ${GITHUB_WEBHOOK_SECRET:-}
       GITHUB_APP_RETURN_URL: ${GITHUB_APP_RETURN_URL:-}
       GITHUB_API_BASE_URL: ${GITHUB_API_BASE_URL:-}
+      # Push móvil por FCM (opcional; vacío = solo avisos locales).
+      FCM_PROJECT_ID: ${FCM_PROJECT_ID:-}
+      FCM_CREDENTIALS_JSON: ${FCM_CREDENTIALS_JSON:-}
     depends_on:
       postgres:
         condition: service_healthy

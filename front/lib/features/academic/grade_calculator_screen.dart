@@ -1519,7 +1519,7 @@ class _GradeCalculatorScreenState extends State<GradeCalculatorScreen> {
   /// Selector entre la calculadora por ponderación (simulador) y la escala
   /// de notas por puntaje. Solo en la pantalla standalone.
   Widget _buildCalculatorTypeSelector() {
-    Widget option(String label, IconData icon, bool scoreMode) {
+    NeobrutalistButton option(String label, IconData icon, bool scoreMode) {
       final selected = _scoreScaleMode == scoreMode;
       return NeobrutalistButton(
         key: ValueKey('calc-type-${scoreMode ? 'score' : 'weighted'}'),
@@ -1528,18 +1528,17 @@ class _GradeCalculatorScreenState extends State<GradeCalculatorScreen> {
         variant: selected
             ? NeobrutalistButtonVariant.accent
             : NeobrutalistButtonVariant.secondary,
-        expand: true,
+        selected: selected,
         onPressed: () => setState(() => _scoreScaleMode = scoreMode),
       );
     }
 
-    return Row(
+    return NeobrutalistButtonGroup.tabs(
+      fill: true,
+      spacing: AppDimens.spaceMd,
       children: [
-        Expanded(
-          child: option('Por ponderación', Icons.percent_rounded, false),
-        ),
-        const SizedBox(width: AppDimens.spaceMd),
-        Expanded(child: option('Por puntaje', Icons.scoreboard_rounded, true)),
+        option('Por ponderación', Icons.percent_rounded, false),
+        option('Por puntaje', Icons.scoreboard_rounded, true),
       ],
     );
   }
@@ -2364,14 +2363,15 @@ class _NormalGradeCard extends StatelessWidget {
               ),
             ],
             const SizedBox(height: 8),
-            Row(
+            Wrap(
+              spacing: 8,
+              runSpacing: 8,
               children: [
                 _MiniActionButton(
                   label: 'AGREGAR SUBNOTA',
                   icon: Icons.add_rounded,
                   onPressed: onAddChild,
                 ),
-                const SizedBox(width: 8),
                 _MiniActionButton(
                   label: 'ELIMINAR',
                   icon: Icons.remove_rounded,
@@ -2394,18 +2394,20 @@ class _ConfidenceSwitch extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    // 26 px de ancho son muy pocos para acertar con el dedo.
+    final compact = context.isCompact;
     return Row(
       mainAxisSize: MainAxisSize.min,
       children: [1, 2, 3].map((v) {
         final selected = v == value;
         return Padding(
-          padding: EdgeInsets.only(left: v == 1 ? 0 : 3),
+          padding: EdgeInsets.only(left: v == 1 ? 0 : (compact ? 6 : 3)),
           child: InkWell(
             onTap: () => onChanged(v),
             borderRadius: BorderRadius.circular(4),
             child: Container(
-              width: 26,
-              height: 30,
+              width: compact ? 40 : 26,
+              height: compact ? 40 : 30,
               alignment: Alignment.center,
               decoration: BoxDecoration(
                 color: selected ? AppColors.text : AppColors.surface,
@@ -2415,7 +2417,7 @@ class _ConfidenceSwitch extends StatelessWidget {
               child: Text(
                 '$v',
                 style: TextStyle(
-                  fontSize: 11,
+                  fontSize: compact ? 13 : 11,
                   fontWeight: FontWeight.w900,
                   color: selected ? AppColors.surface : AppColors.text,
                 ),
@@ -2552,7 +2554,7 @@ class _ScoreAndWeightRow extends StatelessWidget {
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         Row(
-          crossAxisAlignment: CrossAxisAlignment.start,
+          crossAxisAlignment: CrossAxisAlignment.end,
           children: [
             Expanded(
               child: Column(
@@ -2576,7 +2578,11 @@ class _ScoreAndWeightRow extends StatelessWidget {
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  Text('PONDERACIÓN (%)', style: labelStyle),
+                  // Con texto ampliado se partía en «PONDERACI / ÓN (%)».
+                  FittedBox(
+                    fit: BoxFit.scaleDown,
+                    child: Text('PONDERACIÓN (%)', style: labelStyle),
+                  ),
                   const SizedBox(height: AppDimens.spaceXs),
                   _NumericInput(
                     controller: weightController,

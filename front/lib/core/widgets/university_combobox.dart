@@ -48,6 +48,14 @@ class _ComboOption {
 
 const _otherOption = _ComboOption(null);
 
+/// Teclas con que RawAutocomplete mueve la opción destacada.
+final _navigationKeys = {
+  LogicalKeyboardKey.arrowUp,
+  LogicalKeyboardKey.arrowDown,
+  LogicalKeyboardKey.pageUp,
+  LogicalKeyboardKey.pageDown,
+};
+
 class _UniversityComboboxState extends State<UniversityCombobox> {
   final _searchController = TextEditingController();
   final _otherController = TextEditingController();
@@ -57,11 +65,17 @@ class _UniversityComboboxState extends State<UniversityCombobox> {
   ChileUniversity? _selected;
   bool _isOther = false;
 
+  /// Se movió por la lista con el teclado desde que entró al campo o desde lo
+  /// último que escribió.
+  bool _navigated = false;
+
   @override
   void initState() {
     super.initState();
     _applyExternal(widget.controller.text);
     widget.controller.addListener(_onExternalChange);
+    _searchFocus.onKeyEvent = _onSearchKey;
+    _searchFocus.addListener(_onSearchFocusChange);
   }
 
   @override
@@ -138,6 +152,7 @@ class _UniversityComboboxState extends State<UniversityCombobox> {
   /// Escribir en el buscador invalida la opción confirmada hasta que se
   /// elija otra de la lista (evita guardar un texto a medio escribir).
   void _onSearchTyped(String text) {
+    _navigated = false;
     if (text == _confirmedLabel) return;
     // Escribir el nombre oficial completo (o pegarlo/autocompletarlo)
     // equivale a elegirlo. Las siglas no: ahí se debe tocar la opción.
@@ -153,14 +168,36 @@ class _UniversityComboboxState extends State<UniversityCombobox> {
     _publish();
   }
 
+  void _onSearchFocusChange() => _navigated = false;
+
+  KeyEventResult _onSearchKey(FocusNode node, KeyEvent event) {
+    if (event is! KeyUpEvent && _navigationKeys.contains(event.logicalKey)) {
+      _navigated = true;
+    }
+    return KeyEventResult.ignored; // La destacada la mueve RawAutocomplete.
+  }
+
+  /// RawAutocomplete siempre tiene una opción destacada y la elige al enviar
+  /// el campo. Sin haber escrito ni navegado, eso cambiaría la institución sin
+  /// querer: se conserva lo que había, sea una universidad, "Otra" o nada.
+  void _onSearchSubmitted(VoidCallback selectHighlighted) {
+    if (_navigated || _searchController.text != _confirmedLabel) {
+      selectHighlighted();
+    }
+  }
+
   Iterable<_ComboOption> _buildOptions(TextEditingValue value) {
     // Con la opción ya elegida se muestra la lista completa para poder
-    // cambiarla sin borrar el texto a mano.
+    // cambiarla sin borrar el texto a mano. La elegida va primero porque al
+    // abrir se destaca la primera.
     final query = value.text == _confirmedLabel ? '' : value.text;
-    return [
+    final options = [
       for (final u in searchChileUniversities(query)) _ComboOption(u),
       _otherOption,
     ];
+    final chosen = options.indexWhere((o) => o.label == value.text);
+    if (chosen > 0) options.insert(0, options.removeAt(chosen));
+    return options;
   }
 
   String? _validateSearch(String? text) {
@@ -206,6 +243,13 @@ class _UniversityComboboxState extends State<UniversityCombobox> {
             textEditingController: _searchController,
             focusNode: _searchFocus,
             displayStringForOption: (o) => o.label,
+            // El teclado en pantalla deja el campo pegado a él: la lista se
+            // abre hacia donde haya lugar, para no taparlo.
+            optionsViewOpenDirection: switch (Theme.of(context).platform) {
+              TargetPlatform.android ||
+              TargetPlatform.iOS => OptionsViewOpenDirection.mostSpace,
+              _ => OptionsViewOpenDirection.down,
+            },
             optionsBuilder: _buildOptions,
             onSelected: _onSelected,
             fieldViewBuilder: (context, controller, focusNode, onSubmit) {
@@ -219,7 +263,7 @@ class _UniversityComboboxState extends State<UniversityCombobox> {
                   style: _fieldStyle,
                   cursorColor: AppColors.text,
                   onChanged: _onSearchTyped,
-                  onFieldSubmitted: (_) => onSubmit(),
+                  onFieldSubmitted: (_) => _onSearchSubmitted(onSubmit),
                   validator: _validateSearch,
                   decoration: appInputDecoration(widget.hint).copyWith(
                     prefixIcon: Icon(
@@ -280,96 +324,91 @@ class _OptionsPanel extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final highlighted = AutocompleteHighlightedOption.of(context);
-    return Align(
-      alignment: Alignment.topLeft,
-      child: Padding(
-        padding: const EdgeInsets.only(top: 4),
-        child: Material(
-          color: AppColors.surface,
-          child: Container(
-            width: width,
-            constraints: const BoxConstraints(maxHeight: 280),
-            decoration: BoxDecoration(
-              color: AppColors.surface,
-              border: Border.all(
-                color: AppColors.outline,
-                width: AppDimens.borderWidth,
-              ),
-              boxShadow: [AppShadows.hard4],
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 4),
+      child: Material(
+        color: AppColors.surface,
+        child: Container(
+          width: width,
+          constraints: const BoxConstraints(maxHeight: 280),
+          decoration: BoxDecoration(
+            color: AppColors.surface,
+            border: Border.all(
+              color: AppColors.outline,
+              width: AppDimens.borderWidth,
             ),
-            child: ListView.builder(
-              padding: EdgeInsets.zero,
-              shrinkWrap: true,
-              itemCount: options.length,
-              itemBuilder: (context, index) {
-                final option = options[index];
-                final u = option.university;
-                return InkWell(
-                  key: ValueKey('university-option-${u?.acronym ?? 'other'}'),
-                  onTap: () => onSelected(option),
-                  child: Container(
-                    color: index == highlighted
-                        ? AppColors.accentYellow
-                        : Colors.transparent,
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 14,
-                      vertical: 10,
-                    ),
-                    child: Row(
-                      children: [
-                        Icon(
-                          u == null
-                              ? Icons.edit_note_rounded
-                              : Icons.school_rounded,
-                          size: 18,
-                          color: index == highlighted
-                              ? AppColors.onAccent
-                              : AppColors.text,
-                        ),
-                        const SizedBox(width: 10),
-                        Expanded(
-                          child: Text(
-                            u == null
-                                ? 'Otra (escribir mi institución)'
-                                : u.name,
-                            style: TextStyle(
-                              fontWeight: FontWeight.w700,
-                              fontSize: 13,
-                              color: index == highlighted
-                                  ? AppColors.onAccent
-                                  : AppColors.text,
-                            ),
-                          ),
-                        ),
-                        if (u != null)
-                          Container(
-                            padding: const EdgeInsets.symmetric(
-                              horizontal: 6,
-                              vertical: 2,
-                            ),
-                            decoration: BoxDecoration(
-                              color: AppColors.bg,
-                              border: Border.all(
-                                color: AppColors.outline,
-                                width: 1.5,
-                              ),
-                            ),
-                            child: Text(
-                              u.acronym,
-                              style: TextStyle(
-                                fontSize: 10,
-                                fontWeight: FontWeight.w900,
-                                color: AppColors.text,
-                                letterSpacing: 0.4,
-                              ),
-                            ),
-                          ),
-                      ],
-                    ),
+            boxShadow: [AppShadows.hard4],
+          ),
+          child: ListView.builder(
+            padding: EdgeInsets.zero,
+            shrinkWrap: true,
+            itemCount: options.length,
+            itemBuilder: (context, index) {
+              final option = options[index];
+              final u = option.university;
+              return InkWell(
+                key: ValueKey('university-option-${u?.acronym ?? 'other'}'),
+                onTap: () => onSelected(option),
+                child: Container(
+                  color: index == highlighted
+                      ? AppColors.accentYellow
+                      : Colors.transparent,
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 14,
+                    vertical: 10,
                   ),
-                );
-              },
-            ),
+                  child: Row(
+                    children: [
+                      Icon(
+                        u == null
+                            ? Icons.edit_note_rounded
+                            : Icons.school_rounded,
+                        size: 18,
+                        color: index == highlighted
+                            ? AppColors.onAccent
+                            : AppColors.text,
+                      ),
+                      const SizedBox(width: 10),
+                      Expanded(
+                        child: Text(
+                          u == null ? 'Otra (escribir mi institución)' : u.name,
+                          style: TextStyle(
+                            fontWeight: FontWeight.w700,
+                            fontSize: 13,
+                            color: index == highlighted
+                                ? AppColors.onAccent
+                                : AppColors.text,
+                          ),
+                        ),
+                      ),
+                      if (u != null)
+                        Container(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 6,
+                            vertical: 2,
+                          ),
+                          decoration: BoxDecoration(
+                            color: AppColors.bg,
+                            border: Border.all(
+                              color: AppColors.outline,
+                              width: 1.5,
+                            ),
+                          ),
+                          child: Text(
+                            u.acronym,
+                            style: TextStyle(
+                              fontSize: 10,
+                              fontWeight: FontWeight.w900,
+                              color: AppColors.text,
+                              letterSpacing: 0.4,
+                            ),
+                          ),
+                        ),
+                    ],
+                  ),
+                ),
+              );
+            },
           ),
         ),
       ),

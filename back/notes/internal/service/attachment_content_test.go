@@ -23,12 +23,10 @@ func TestAttachmentContentSharePolicy(t *testing.T) {
 			if _, err := shares.Create(ctx, note.ID, group, false, mode, 0); err != nil {
 				t.Fatal(err)
 			}
-			if mode == "restricted" {
-				if _, _, _, err := svc.GetAttachmentContent(ctx, reader, note.ID, att.ID); err == nil {
-					t.Fatal("nonmember got bytes")
-				}
-				social.AddMember(reader, group)
+			if _, _, _, err := svc.GetAttachmentContent(ctx, reader, note.ID, att.ID); err == nil {
+				t.Fatal("nonmember got bytes")
 			}
+			social.AddMember(reader, group)
 			storage.Disconnect(reader)
 			if _, _, _, err := svc.GetAttachmentContent(ctx, reader, note.ID, att.ID); err != nil {
 				t.Fatal(err)

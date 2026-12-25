@@ -335,6 +335,18 @@ func startGin(groupSvc *service.GroupService, todoH *httpHandler.TodoHandler, sp
 
 	protected := r.Group("")
 	protected.Use(authMw.RequireAuth())
+	pushRepo := repository.PushRepository{Pool: pool}
+	var push *service.PushService
+	if cfg.FCMProjectID != "" {
+		var err error
+		push, err = service.NewPushService(pushRepo, cfg.FCMProjectID, cfg.FCMCredentials)
+		if err != nil {
+			log.Print("FCM desactivado: revisar credenciales de Google")
+		} else {
+			go push.Run(context.Background())
+		}
+	}
+	httpHandler.RegisterPushRoutes(protected, pushRepo, push != nil)
 	{
 		groupHandler.RegisterRoutes(protected)
 		viewH.RegisterRoutes(protected) // payloads de vistas (2_3_14 y 2_3_15)

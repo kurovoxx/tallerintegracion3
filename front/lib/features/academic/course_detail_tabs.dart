@@ -650,6 +650,7 @@ class _ContentsTabState extends State<ContentsTab> {
     Map<String, String?>? result;
     await showNeobrutalistDialog<void>(
       context: context,
+      controllers: [titleCtrl, bodyCtrl],
       dialog: NeobrutalistDialog(
         title: current == null ? 'Nueva unidad' : 'Editar unidad',
         confirmLabel: current == null ? 'Crear unidad' : 'Guardar cambios',
@@ -691,8 +692,6 @@ class _ContentsTabState extends State<ContentsTab> {
         },
       ),
     );
-    titleCtrl.dispose();
-    bodyCtrl.dispose();
     if (result == null || !mounted) return;
     try {
       if (current == null) {
@@ -836,41 +835,37 @@ class _ContentsTabState extends State<ContentsTab> {
             borderRadius: BorderRadius.circular(AppDimens.radius),
             boxShadow: AppShadows.card,
           ),
-          child: Row(
-            children: [
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      'CONTENIDO DEL CURSO',
-                      style: TextStyle(
-                        fontSize: 11,
-                        fontWeight: FontWeight.w900,
-                        letterSpacing: 0.8,
-                        color: AppColors.text,
-                      ),
-                    ),
-                    const SizedBox(height: AppDimens.spaceXs),
-                    Text(
-                      'Unidades',
-                      style: TextStyle(
-                        fontSize: context.isCompact ? 22 : 24,
-                        fontWeight: FontWeight.w900,
-                        letterSpacing: -0.5,
-                        color: AppColors.text,
-                      ),
-                    ),
-                  ],
+          child: NeobrutalistTitleRow(
+            title: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  'CONTENIDO DEL CURSO',
+                  style: TextStyle(
+                    fontSize: 11,
+                    fontWeight: FontWeight.w900,
+                    letterSpacing: 0.8,
+                    color: AppColors.text,
+                  ),
                 ),
-              ),
-              NeobrutalistButton(
-                label: 'Agregar',
-                icon: Icons.add_rounded,
-                variant: NeobrutalistButtonVariant.primary,
-                onPressed: () => _showEditDialog(),
-              ),
-            ],
+                const SizedBox(height: AppDimens.spaceXs),
+                Text(
+                  'Unidades',
+                  style: TextStyle(
+                    fontSize: context.isCompact ? 22 : 24,
+                    fontWeight: FontWeight.w900,
+                    letterSpacing: -0.5,
+                    color: AppColors.text,
+                  ),
+                ),
+              ],
+            ),
+            trailing: NeobrutalistButton(
+              label: 'Agregar',
+              icon: Icons.add_rounded,
+              variant: NeobrutalistButtonVariant.primary,
+              onPressed: () => _showEditDialog(),
+            ),
           ),
         ),
         const SizedBox(height: AppDimens.spaceXl),
@@ -903,24 +898,60 @@ class _ContentsTabState extends State<ContentsTab> {
     );
   }
 
+  /// Título y acciones de una sección de la unidad. En el celular las acciones
+  /// van debajo: al lado, «EVALUACIONES» se partía en dos líneas.
+  Widget _unitSectionHeader(
+    String title, {
+    required Widget add,
+    Widget? refresh,
+  }) {
+    if (!context.isCompact) {
+      return Row(
+        children: [
+          Expanded(child: _sectionTitle(title)),
+          const SizedBox(width: AppDimens.spaceSm),
+          if (refresh != null) ...[
+            refresh,
+            const SizedBox(width: AppDimens.spaceSm),
+          ],
+          add,
+        ],
+      );
+    }
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Align(alignment: Alignment.centerLeft, child: _sectionTitle(title)),
+        const SizedBox(height: AppDimens.spaceSm),
+        Row(
+          children: [
+            Expanded(child: add),
+            if (refresh != null) ...[
+              const SizedBox(width: AppDimens.spaceSm),
+              refresh,
+            ],
+          ],
+        ),
+      ],
+    );
+  }
+
   Widget _unitNotesSection(AcademicContent unit) {
     final notes = _unitNotes[unit.id];
     final error = _unitNotesErrors[unit.id];
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        Row(
-          children: [
-            Expanded(child: _sectionTitle('APUNTES')),
-            NeobrutalistButton(
-              key: ValueKey('add-unit-note-${unit.id}'),
-              label: 'Apuntes',
-              icon: Icons.add_rounded,
-              variant: NeobrutalistButtonVariant.accent,
-              semanticLabel: 'Asociar o crear apunte para ${unit.title}',
-              onPressed: () => _manageUnitNotes(unit),
-            ),
-          ],
+        _unitSectionHeader(
+          'APUNTES',
+          add: NeobrutalistButton(
+            key: ValueKey('add-unit-note-${unit.id}'),
+            label: 'Apuntes',
+            icon: Icons.add_rounded,
+            variant: NeobrutalistButtonVariant.accent,
+            semanticLabel: 'Asociar o crear apunte para ${unit.title}',
+            onPressed: () => _manageUnitNotes(unit),
+          ),
         ),
         const SizedBox(height: AppDimens.spaceSm),
         if (_loadingUnitNotes.contains(unit.id))
@@ -1013,25 +1044,22 @@ class _ContentsTabState extends State<ContentsTab> {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        Row(
-          children: [
-            Expanded(child: _sectionTitle('EVALUACIONES')),
-            NeobrutalistIconButton(
-              key: ValueKey('refresh-unit-grades-${unit.id}'),
-              icon: Icons.refresh_rounded,
-              tooltip: 'Actualizar evaluaciones',
-              onPressed: () => _loadUnitGrades(unit),
-            ),
-            const SizedBox(width: AppDimens.spaceSm),
-            NeobrutalistButton(
-              key: ValueKey('add-unit-grade-${unit.id}'),
-              label: 'Evaluación',
-              icon: Icons.add_rounded,
-              variant: NeobrutalistButtonVariant.accent,
-              semanticLabel: 'Asociar evaluación a ${unit.title}',
-              onPressed: () => _manageUnitGrades(unit),
-            ),
-          ],
+        _unitSectionHeader(
+          'EVALUACIONES',
+          refresh: NeobrutalistIconButton(
+            key: ValueKey('refresh-unit-grades-${unit.id}'),
+            icon: Icons.refresh_rounded,
+            tooltip: 'Actualizar evaluaciones',
+            onPressed: () => _loadUnitGrades(unit),
+          ),
+          add: NeobrutalistButton(
+            key: ValueKey('add-unit-grade-${unit.id}'),
+            label: 'Evaluación',
+            icon: Icons.add_rounded,
+            variant: NeobrutalistButtonVariant.accent,
+            semanticLabel: 'Asociar evaluación a ${unit.title}',
+            onPressed: () => _manageUnitGrades(unit),
+          ),
         ),
         const SizedBox(height: AppDimens.spaceSm),
         if (_loadingUnitGrades.contains(unit.id))
@@ -1083,6 +1111,72 @@ class _ContentsTabState extends State<ContentsTab> {
     final percentLabel =
         '${percent.toStringAsFixed(2).replaceFirst(RegExp(r'\.?0+$'), '')}%';
     final graded = score != null;
+    // En el celular (o con texto ampliado) los datos y botones van debajo:
+    // junto al nombre casi no le dejaban ancho.
+    final stacked = _stackedRows;
+    final name = Text(
+      grade.name,
+      maxLines: 2,
+      overflow: TextOverflow.ellipsis,
+      style: TextStyle(
+        fontSize: 13,
+        fontWeight: FontWeight.w800,
+        color: AppColors.text,
+      ),
+    );
+    final details = <Widget>[
+      Text(
+        percentLabel,
+        key: ValueKey('unit-grade-percent-${grade.id}'),
+        style: TextStyle(
+          fontSize: 12,
+          fontWeight: FontWeight.w900,
+          color: AppColors.text,
+        ),
+      ),
+      const SizedBox(width: AppDimens.spaceSm),
+      ConstrainedBox(
+        constraints: const BoxConstraints(minWidth: 32),
+        child: Text(
+          scoreLabel,
+          key: ValueKey('unit-grade-score-${grade.id}'),
+          textAlign: TextAlign.center,
+          style: TextStyle(
+            fontSize: 12,
+            fontWeight: FontWeight.w900,
+            color: AppColors.text,
+          ),
+        ),
+      ),
+      Tooltip(
+        message: graded ? 'Evaluación calificada' : 'Evaluación pendiente',
+        child: Icon(
+          graded
+              ? Icons.check_circle_rounded
+              : Icons.radio_button_unchecked_rounded,
+          key: ValueKey('unit-grade-check-${grade.id}'),
+          size: 20,
+          color: graded ? AppColors.successDeep : AppColors.muted,
+        ),
+      ),
+      stacked ? const Spacer() : const SizedBox(width: AppDimens.spaceSm),
+      NeobrutalistIconButton(
+        key: ValueKey('edit-unit-grade-${grade.id}'),
+        icon: Icons.edit_rounded,
+        tooltip: 'Ingresar o cambiar nota',
+        size: 44,
+        variant: NeobrutalistButtonVariant.secondary,
+        onPressed: () => _editUnitGradeScore(unit, grade),
+      ),
+      const SizedBox(width: AppDimens.spaceSm),
+      NeobrutalistIconButton(
+        icon: Icons.link_off_rounded,
+        tooltip: 'Quitar evaluación de esta unidad',
+        size: 44,
+        variant: NeobrutalistButtonVariant.secondary,
+        onPressed: () => _unlinkUnitGrade(unit, grade),
+      ),
+    ];
 
     return Container(
       key: ValueKey('unit-grade-row-${grade.id}'),
@@ -1097,80 +1191,53 @@ class _ContentsTabState extends State<ContentsTab> {
         borderRadius: BorderRadius.circular(AppDimens.radius),
         boxShadow: AppShadows.badge,
       ),
-      child: Row(
-        children: [
-          Expanded(
-            child: Text(
-              grade.name,
-              maxLines: 2,
-              overflow: TextOverflow.ellipsis,
-              style: TextStyle(
-                fontSize: 13,
-                fontWeight: FontWeight.w800,
-                color: AppColors.text,
-              ),
+      child: stacked
+          ? Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                name,
+                const SizedBox(height: AppDimens.spaceSm),
+                Row(children: details),
+              ],
+            )
+          : Row(
+              children: [
+                Expanded(child: name),
+                const SizedBox(width: AppDimens.spaceSm),
+                ...details,
+              ],
             ),
-          ),
-          const SizedBox(width: AppDimens.spaceSm),
-          Text(
-            percentLabel,
-            key: ValueKey('unit-grade-percent-${grade.id}'),
-            style: TextStyle(
-              fontSize: 12,
-              fontWeight: FontWeight.w900,
-              color: AppColors.text,
-            ),
-          ),
-          const SizedBox(width: AppDimens.spaceSm),
-          SizedBox(
-            width: 32,
-            child: Text(
-              scoreLabel,
-              key: ValueKey('unit-grade-score-${grade.id}'),
-              textAlign: TextAlign.center,
-              style: TextStyle(
-                fontSize: 12,
-                fontWeight: FontWeight.w900,
-                color: AppColors.text,
-              ),
-            ),
-          ),
-          Tooltip(
-            message: graded ? 'Evaluación calificada' : 'Evaluación pendiente',
-            child: Icon(
-              graded
-                  ? Icons.check_circle_rounded
-                  : Icons.radio_button_unchecked_rounded,
-              key: ValueKey('unit-grade-check-${grade.id}'),
-              size: 20,
-              color: graded ? AppColors.successDeep : AppColors.muted,
-            ),
-          ),
-          const SizedBox(width: AppDimens.spaceSm),
-          NeobrutalistIconButton(
-            key: ValueKey('edit-unit-grade-${grade.id}'),
-            icon: Icons.edit_rounded,
-            tooltip: 'Ingresar o cambiar nota',
-            size: 44,
-            variant: NeobrutalistButtonVariant.secondary,
-            onPressed: () => _editUnitGradeScore(unit, grade),
-          ),
-          NeobrutalistIconButton(
-            icon: Icons.link_off_rounded,
-            tooltip: 'Quitar evaluación de esta unidad',
-            size: 44,
-            variant: NeobrutalistButtonVariant.secondary,
-            onPressed: () => _unlinkUnitGrade(unit, grade),
-          ),
-        ],
-      ),
     );
   }
+
+  /// Estado y botones en una segunda línea: el nombre usa todo el ancho.
+  bool get _stackedRows => context.isCompact || context.hasLargeText;
 
   /// Fila acordeón: check persistente + título/cuerpo + editar + borrar.
   /// Al expandirse muestra la descripción completa y las secciones de
   /// apuntes y evaluaciones asociadas.
   Widget _checkRow(AcademicContent c) {
+    final stacked = _stackedRows;
+    final badge = NeobrutalistBadge(
+      label: c.done ? 'Completada' : 'Pendiente',
+      compact: true,
+      tone: c.done ? NeobrutalistTone.success : NeobrutalistTone.pending,
+    );
+    final buttons = <Widget>[
+      NeobrutalistIconButton(
+        tooltip: 'Editar',
+        icon: Icons.edit_rounded,
+        variant: NeobrutalistButtonVariant.secondary,
+        onPressed: () => _showEditDialog(current: c),
+      ),
+      const SizedBox(width: AppDimens.spaceSm),
+      NeobrutalistIconButton(
+        tooltip: 'Eliminar',
+        icon: Icons.delete_rounded,
+        variant: NeobrutalistButtonVariant.secondary,
+        onPressed: () => _delete(c),
+      ),
+    ];
     return Container(
       margin: const EdgeInsets.only(bottom: AppDimens.spaceLg),
       decoration: BoxDecoration(
@@ -1186,6 +1253,14 @@ class _ContentsTabState extends State<ContentsTab> {
         type: MaterialType.transparency,
         child: ExpansionTile(
           initiallyExpanded: false,
+          tilePadding: stacked
+              ? const EdgeInsets.fromLTRB(
+                  AppDimens.spaceXs,
+                  AppDimens.spaceSm,
+                  AppDimens.spaceMd,
+                  AppDimens.spaceSm,
+                )
+              : null,
           onExpansionChanged: (expanded) {
             if (expanded) {
               if (!_unitNotes.containsKey(c.id) &&
@@ -1229,14 +1304,10 @@ class _ContentsTabState extends State<ContentsTab> {
                             ),
                           ),
                         ),
-                        const SizedBox(width: AppDimens.spaceSm),
-                        NeobrutalistBadge(
-                          label: c.done ? 'Completada' : 'Pendiente',
-                          compact: true,
-                          tone: c.done
-                              ? NeobrutalistTone.success
-                              : NeobrutalistTone.pending,
-                        ),
+                        if (!stacked) ...[
+                          const SizedBox(width: AppDimens.spaceSm),
+                          badge,
+                        ],
                       ],
                     ),
                     if (c.body != null && c.body!.isNotEmpty)
@@ -1253,21 +1324,27 @@ class _ContentsTabState extends State<ContentsTab> {
                           ),
                         ),
                       ),
+                    if (stacked)
+                      Padding(
+                        padding: const EdgeInsets.only(top: AppDimens.spaceSm),
+                        child: Row(
+                          children: [
+                            Expanded(
+                              child: FittedBox(
+                                alignment: Alignment.centerLeft,
+                                fit: BoxFit.scaleDown,
+                                child: badge,
+                              ),
+                            ),
+                            const SizedBox(width: AppDimens.spaceSm),
+                            ...buttons,
+                          ],
+                        ),
+                      ),
                   ],
                 ),
               ),
-              NeobrutalistIconButton(
-                tooltip: 'Editar',
-                icon: Icons.edit_rounded,
-                variant: NeobrutalistButtonVariant.secondary,
-                onPressed: () => _showEditDialog(current: c),
-              ),
-              NeobrutalistIconButton(
-                tooltip: 'Eliminar',
-                icon: Icons.delete_rounded,
-                variant: NeobrutalistButtonVariant.secondary,
-                onPressed: () => _delete(c),
-              ),
+              if (!stacked) ...buttons,
             ],
           ),
           children: [
@@ -1540,12 +1617,7 @@ class _EvaluationsTabState extends State<EvaluationsTab> {
     final ctrl = TextEditingController(text: grade.name);
     final name = await showDialog<String>(
       context: context,
-      builder: (ctx) => AlertDialog(
-        backgroundColor: AppColors.surface,
-        shape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.circular(AppDimens.radius),
-          side: BorderSide(color: AppColors.outline, width: 3),
-        ),
+      builder: (ctx) => NeobrutalistFormDialog(
         title: Text(
           'RENOMBRAR NOTA',
           style: TextStyle(
@@ -1554,14 +1626,17 @@ class _EvaluationsTabState extends State<EvaluationsTab> {
             color: AppColors.text,
           ),
         ),
-        content: TextField(
-          controller: ctrl,
-          style: TextStyle(
-            fontWeight: FontWeight.w700,
-            fontSize: 13,
-            color: AppColors.text,
+        content: DialogControllers(
+          controllers: [ctrl],
+          child: TextField(
+            controller: ctrl,
+            style: TextStyle(
+              fontWeight: FontWeight.w700,
+              fontSize: 13,
+              color: AppColors.text,
+            ),
+            decoration: appInputDecoration('Nombre de la evaluación'),
           ),
-          decoration: appInputDecoration('Nombre de la evaluación'),
         ),
         actions: [
           NeobrutalistButton(
@@ -1578,7 +1653,6 @@ class _EvaluationsTabState extends State<EvaluationsTab> {
         ],
       ),
     );
-    ctrl.dispose();
     if (name == null || !mounted) return;
     if (name.isEmpty) {
       showAppErrorDialog(
@@ -1851,7 +1925,10 @@ class _EvaluationsTabState extends State<EvaluationsTab> {
                     runSpacing: AppDimens.spaceXs,
                     children: [
                       NeobrutalistBadge(
-                        label: 'Ponderación $weightPct',
+                        // Con texto ampliado se partía a mitad de palabra.
+                        label: context.isCompact && context.hasLargeText
+                            ? 'Pond. $weightPct'
+                            : 'Ponderación $weightPct',
                         tone: NeobrutalistTone.neutral,
                       ),
                       NeobrutalistBadge(

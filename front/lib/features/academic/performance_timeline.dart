@@ -398,27 +398,24 @@ class _PerformanceTimelineCardState extends State<PerformanceTimelineCard> {
   }
 
   Widget _buildPeriodTabs() {
-    Widget tab(String label, PerformancePeriod p) {
+    NeobrutalistButton tab(String label, PerformancePeriod p) {
       final selected = _period == p;
-      return Expanded(
-        child: NeobrutalistButton(
-          key: ValueKey('performance-tab-${p.name}'),
-          label: label,
-          variant: selected
-              ? NeobrutalistButtonVariant.accent
-              : NeobrutalistButtonVariant.secondary,
-          expand: true,
-          onPressed: () => setState(() => _period = p),
-        ),
+      return NeobrutalistButton(
+        key: ValueKey('performance-tab-${p.name}'),
+        label: label,
+        variant: selected
+            ? NeobrutalistButtonVariant.accent
+            : NeobrutalistButtonVariant.secondary,
+        selected: selected,
+        onPressed: () => setState(() => _period = p),
       );
     }
 
-    return Row(
+    return NeobrutalistButtonGroup.tabs(
+      fill: true,
       children: [
         tab('Semana', PerformancePeriod.week),
-        const SizedBox(width: AppDimens.spaceSm),
         tab('Mes', PerformancePeriod.month),
-        const SizedBox(width: AppDimens.spaceSm),
         tab('Semestre', PerformancePeriod.semester),
       ],
     );

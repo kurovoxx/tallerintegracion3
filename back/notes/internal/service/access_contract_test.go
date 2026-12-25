@@ -16,7 +16,7 @@ func TestGetAccessTypedContract(t *testing.T) {
 	}{
 		{"private owner", "private", "", "owner", true},
 		{"public reader", "public", "", "public", false},
-		{"link reader", "private", "link", "link", false},
+		{"link legacy member", "private", "link", "restricted", false},
 		{"restricted member", "private", "restricted", "restricted", false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -32,9 +32,7 @@ func TestGetAccessTypedContract(t *testing.T) {
 				if _, err := shared.Create(ctx, note.ID, group, false, tc.share, 0); err != nil {
 					t.Fatal(err)
 				}
-				if tc.share == "restricted" {
-					social.AddMember(reader, group)
-				}
+				social.AddMember(reader, group)
 			}
 			if tc.owner {
 				reader = owner
@@ -119,10 +117,11 @@ func TestGetAccessDriveSyncStatusFromManagedPermissions(t *testing.T) {
 // TestGetAccessDriveConnectionRequiredOnlyForOwner fija la semántica estricta de
 // la conexión OAuth: solo el autor de una nota no pública (access_mode=owner)
 // depende de su token de Drive, así que es el único caso donde la respuesta
-// declara DriveConnectionRequired=true. Para link y restricted el archivo se
-// sirve con la autorización de la aplicación, de modo que la falta de conexión
-// del lector no se reporta. El estado de convergencia derivado de
-// notes.drive_managed_permissions no se altera en ningún caso.
+// declara DriveConnectionRequired=true. Para restricted (incluido el share
+// legacy link) el archivo se sirve con la autorización de la aplicación, de
+// modo que la falta de conexión del lector no se reporta. El estado de
+// convergencia derivado de notes.drive_managed_permissions no se altera en
+// ningún caso.
 func TestGetAccessDriveConnectionRequiredOnlyForOwner(t *testing.T) {
 	for _, tc := range []struct {
 		name, visibility, share, mode, permissionStatus, wantSync string
@@ -130,7 +129,7 @@ func TestGetAccessDriveConnectionRequiredOnlyForOwner(t *testing.T) {
 	}{
 		{"owner sin conexión", "private", "", "owner", model.PermissionSyncInSync, DriveSyncStatusSynced, true, true},
 		{"owner de nota pública sin conexión", "public", "", "owner", model.PermissionSyncInSync, DriveSyncStatusSynced, true, false},
-		{"link reader sin conexión con permisos pending", "private", "link", "link", model.PermissionSyncPending, DriveSyncStatusPending, false, false},
+		{"link legacy member sin conexión con permisos pending", "private", "link", "restricted", model.PermissionSyncPending, DriveSyncStatusPending, false, false},
 		{"restricted member sin conexión con permisos failed", "private", "restricted", "restricted", model.PermissionSyncFailed, DriveSyncStatusFailed, false, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -146,9 +145,7 @@ func TestGetAccessDriveConnectionRequiredOnlyForOwner(t *testing.T) {
 				if _, err := shared.Create(ctx, note.ID, group, false, tc.share, 0); err != nil {
 					t.Fatal(err)
 				}
-				if tc.share == "restricted" {
-					social.AddMember(reader, group)
-				}
+				social.AddMember(reader, group)
 			}
 			if _, err := shared.UpsertManagedPermission(ctx, &model.DriveManagedPermission{
 				NoteID:         note.ID,
@@ -241,15 +238,15 @@ func TestGetAccessDriveAccessVerified(t *testing.T) {
 	}
 }
 
-// TestGetAccessDoesNotVerifyDriveForReaders fija que link, restricted y public
-// no consultan Drive: el solicitante abre la nota con la autorización de la
-// aplicación, así que VerifyFileAccess no debe invocarse ni siquiera cuando el
-// lector no tiene conexión OAuth.
+// TestGetAccessDoesNotVerifyDriveForReaders fija que restricted (y el share
+// legacy link), y public no consultan Drive: el solicitante abre la nota con la
+// autorización de la aplicación, así que VerifyFileAccess no debe invocarse ni
+// siquiera cuando el lector no tiene conexión OAuth.
 func TestGetAccessDoesNotVerifyDriveForReaders(t *testing.T) {
 	for _, tc := range []struct {
 		name, visibility, share, mode string
 	}{
-		{"link reader", "private", "link", "link"},
+		{"link legacy member", "private", "link", "restricted"},
 		{"restricted member", "private", "restricted", "restricted"},
 		{"public reader", "public", "", "public"},
 		{"owner de nota pública", "public", "", "owner"},
@@ -267,9 +264,7 @@ func TestGetAccessDoesNotVerifyDriveForReaders(t *testing.T) {
 				if _, err := shared.Create(ctx, note.ID, group, false, tc.share, 0); err != nil {
 					t.Fatal(err)
 				}
-				if tc.share == "restricted" {
-					social.AddMember(reader, group)
-				}
+				social.AddMember(reader, group)
 			}
 			if tc.mode == "owner" {
 				reader = owner
@@ -298,8 +293,8 @@ func TestGetAccessDoesNotVerifyDriveForReaders(t *testing.T) {
 
 // TestGetAccessDriveConnectionRequiredOnlyForOAuth fija la semántica fina: la
 // bandera solo se activa por falta de conexión OAuth, no por un 403 de permisos
-// de Drive (p. ej. un lector link cuyo archivo aún no está compartido con su
-// cuenta) ni por una nota ausente en Drive.
+// de Drive (p. ej. un lector restricted o legacy link cuyo archivo aún no está
+// compartido con su cuenta) ni por una nota ausente en Drive.
 func TestGetAccessDriveConnectionRequiredOnlyForOAuth(t *testing.T) {
 	for _, tc := range []struct {
 		name    string
@@ -309,7 +304,7 @@ func TestGetAccessDriveConnectionRequiredOnlyForOAuth(t *testing.T) {
 		{"lector con conexión y archivo ausente en Drive", false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			svc, driveMock, notes, _, _, _, shared, _ := newTestService()
+			svc, driveMock, notes, _, _, _, shared, social := newTestService()
 			ctx := context.Background()
 			owner, reader, group := uuid.NewString(), uuid.NewString(), uuid.NewString()
 			fileID := "access-contract-missing"
@@ -327,12 +322,13 @@ func TestGetAccessDriveConnectionRequiredOnlyForOAuth(t *testing.T) {
 			if _, err := shared.Create(ctx, note.ID, group, false, "link", 0); err != nil {
 				t.Fatal(err)
 			}
+			social.AddMember(reader, group)
 			access, err := svc.GetAccess(ctx, reader, note.ID)
 			if err != nil {
 				t.Fatal(err)
 			}
-			if access.AccessMode != "link" {
-				t.Fatalf("access_mode = %q, want link", access.AccessMode)
+			if access.AccessMode != "restricted" {
+				t.Fatalf("access_mode = %q, want restricted", access.AccessMode)
 			}
 			if access.DriveConnectionRequired {
 				t.Fatalf("DriveConnectionRequired = true sin falta de OAuth: %+v", access)

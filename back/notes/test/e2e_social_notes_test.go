@@ -361,41 +361,31 @@ func TestE2EShareRestrictedThenUnshareAllCleansUp(t *testing.T) {
 	}
 }
 
-// Flujo link: el acceso Link es mediado por Sigma, nunca otorga anyone/reader
-// en Drive; el barrido legacy por ID vacío verifica que no quede ACL pública y
-// UnshareAll limpia el share sin revocar identidades nominales.
-func TestE2EShareLinkThenUnshareAllRevokesLink(t *testing.T) {
+// Contrato: ShareNote solo acepta access_mode restricted; link se rechaza con
+// InvalidArgument antes de persistir share o tocar Drive/ACL.
+func TestE2EShareLinkRejected(t *testing.T) {
 	e := newE2E(t)
 	ctx := context.Background()
 	owner, group := uuid.NewString(), uuid.NewString()
 	e.social.addMember(group, owner, "admin")
 
-	noteID := e.createNote(t, owner, "apunte E2E link")
-	if _, err := e.client.ShareNote(e.userCtx(t, owner), &notesv1.ShareNoteRequest{
+	noteID := e.createNote(t, owner, "apunte E2E link rechazado")
+	_, err := e.client.ShareNote(e.userCtx(t, owner), &notesv1.ShareNoteRequest{
 		NoteId: noteID, GroupId: group, AccessMode: "link",
-	}); err != nil {
-		t.Fatalf("share link: %v", err)
-	}
+	})
+	wantCode(t, err, codes.InvalidArgument)
 	if len(e.drive.LinkGrantCalls) != 0 || len(e.drive.GrantCalls) != 0 {
-		t.Fatalf("link no debe otorgar ACL en Drive: links=%v grants=%v", e.drive.LinkGrantCalls, e.drive.GrantCalls)
+		t.Fatalf("link rechazado no debe otorgar ACL en Drive: links=%v grants=%v", e.drive.LinkGrantCalls, e.drive.GrantCalls)
+	}
+	if len(e.drive.RevokeIDCalls) != 0 || len(e.drive.RevokeCalls) != 0 {
+		t.Fatalf("link rechazado no debe revocar ACL en Drive: ids=%v emails=%v", e.drive.RevokeIDCalls, e.drive.RevokeCalls)
 	}
 	if rows, _ := e.shared.ListManagedPermissions(ctx, noteID); len(rows) != 0 {
-		t.Fatalf("link no debe persistir filas anyone/email: %+v", rows)
-	}
-	if len(e.drive.RevokeIDCalls) == 0 || e.drive.RevokeIDCalls[0].PermissionID != "" {
-		t.Fatalf("link debe barrer el ACL legacy por ID vacío: %v", e.drive.RevokeIDCalls)
-	}
-	if _, err := e.client.UnshareAll(e.internalCtx(), &notesv1.UnshareAllRequest{
-		UserId: owner, GroupId: group,
-	}); err != nil {
-		t.Fatalf("unshare all: %v", err)
+		t.Fatalf("link rechazado no debe persistir filas anyone/email: %+v", rows)
 	}
 	shares, _, _ := e.shared.ListByGroup(ctx, group, 10, "")
 	if len(shares) != 0 {
-		t.Fatalf("share link no limpiado: %+v", shares)
-	}
-	if len(e.drive.RevokeCalls) != 0 {
-		t.Fatalf("unshare link no debe revocar por correo: %v", e.drive.RevokeCalls)
+		t.Fatalf("link rechazado no debe persistir share: %+v", shares)
 	}
 }
 
@@ -411,7 +401,7 @@ func TestE2EShareFailClosedWhenSocialDown(t *testing.T) {
 	noteID := e.createNote(t, owner, "apunte E2E fail-closed")
 
 	_, err := e.client.ShareNote(e.userCtx(t, owner), &notesv1.ShareNoteRequest{
-		NoteId: noteID, GroupId: group, AccessMode: "link",
+		NoteId: noteID, GroupId: group, AccessMode: "restricted",
 	})
 	wantCode(t, err, codes.Internal)
 
@@ -440,7 +430,7 @@ func TestE2EShareNotMemberIsPermissionDenied(t *testing.T) {
 	noteID := e.createNote(t, owner, "apunte E2E no-miembro")
 
 	_, err := e.client.ShareNote(e.userCtx(t, owner), &notesv1.ShareNoteRequest{
-		NoteId: noteID, GroupId: group, AccessMode: "link",
+		NoteId: noteID, GroupId: group, AccessMode: "restricted",
 	})
 	wantCode(t, err, codes.PermissionDenied)
 
@@ -486,7 +476,7 @@ func TestE2EUnshareAllOnlyAffectsTargetUser(t *testing.T) {
 	otherNote := e.createNote(t, other, "nota other")
 	for _, s := range []struct{ uid, note string }{{owner, ownerNote}, {other, otherNote}} {
 		if _, err := e.client.ShareNote(e.userCtx(t, s.uid), &notesv1.ShareNoteRequest{
-			NoteId: s.note, GroupId: group, AccessMode: "link",
+			NoteId: s.note, GroupId: group, AccessMode: "restricted",
 		}); err != nil {
 			t.Fatalf("share %s: %v", s.uid, err)
 		}

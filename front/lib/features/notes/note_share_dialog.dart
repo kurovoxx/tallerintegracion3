@@ -5,6 +5,7 @@ import '../../core/services/notes_sharing_service.dart';
 import '../../core/services/social_service.dart';
 import '../../core/theme/app_theme.dart';
 import '../../core/widgets/app_error_dialog.dart';
+import '../../core/widgets/app_toast.dart';
 import '../../core/widgets/neobrutalism.dart';
 import '../../core/widgets/public_link_dialog.dart';
 import 'notes_api.dart' as notes;
@@ -14,11 +15,8 @@ enum _ShareDestination { group, link }
 Future<void> showNoteShareFlow({
   required BuildContext context,
   required String noteId,
-  required String noteTitle,
-  bool isPublic = false,
   SocialService? socialService,
   NotesSharingService? sharingService,
-  notes.NotesApi? notesApi,
 }) async {
   final destination = await showNeobrutalistDialog<_ShareDestination>(
     context: context,
@@ -74,22 +72,12 @@ Future<void> showNoteShareFlow({
   }
   if (group == null || !context.mounted) return;
 
-  final mode = await showNeobrutalistDialog<String>(
-    context: context,
-    dialog: _ShareModeDialog(noteTitle: noteTitle, groupName: group.name),
-  );
-  if (mode == null || !context.mounted) return;
-
   final ownsSharing = sharingService == null;
   final sharing = sharingService ?? NotesSharingService();
   try {
-    await sharing.shareNote(
-      noteId: noteId,
-      groupId: group.groupId,
-      accessMode: mode,
-    );
+    await sharing.shareNote(noteId: noteId, groupId: group.groupId);
     if (!context.mounted) return;
-    _snack(context, 'Apunte compartido con "${group.name}".');
+    showAppSuccessToast(context, 'Apunte compartido con "${group.name}".');
   } on NotesApiException catch (e) {
     if (!context.mounted) return;
     if (e.statusCode == 403 || e.code == 'forbidden') {
@@ -98,63 +86,19 @@ Future<void> showNoteShareFlow({
         dialog: const _SharePermissionDialog(),
       );
     } else {
-      _snack(context, e.message, error: true);
+      _showShareError(context, e.message);
     }
   } catch (_) {
     if (!context.mounted) return;
-    _snack(context, 'No se pudo compartir el apunte.', error: true);
+    _showShareError(context, 'No se pudo compartir el apunte.');
   } finally {
     if (ownsSharing) sharing.dispose();
   }
 }
 
-void _snack(BuildContext context, String message, {bool error = false}) {
+void _showShareError(BuildContext context, String message) {
   if (!context.mounted) return;
-  if (error) {
-    showAppErrorDialog(context, message: message);
-    return;
-  }
-  ScaffoldMessenger.of(context).showSnackBar(
-    SnackBar(
-      backgroundColor: AppColors.border,
-      content: Text(
-        message,
-        style: TextStyle(color: AppColors.surface, fontWeight: FontWeight.w800),
-      ),
-    ),
-  );
-}
-
-class _ShareDestinationDialog extends StatelessWidget {
-  const _ShareDestinationDialog();
-
-  @override
-  Widget build(BuildContext context) {
-    return NeobrutalistDialog(
-      title: 'Compartir',
-      content: Column(
-        mainAxisSize: MainAxisSize.min,
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          NeobrutalistButton(
-            label: 'A grupo',
-            icon: Icons.group_rounded,
-            variant: NeobrutalistButtonVariant.secondary,
-            expand: true,
-            onPressed: () => Navigator.of(context).pop(_ShareDestination.group),
-          ),
-          const SizedBox(height: AppDimens.spaceSm),
-          NeobrutalistButton(
-            label: 'Link',
-            icon: Icons.link_rounded,
-            variant: NeobrutalistButtonVariant.secondary,
-            expand: true,
-            onPressed: () => Navigator.of(context).pop(_ShareDestination.link),
-          ),
-        ],
-      ),
-    );
-  }
+  showAppErrorDialog(context, message: message);
 }
 
 class _GroupPickerDialog extends StatefulWidget {
@@ -197,7 +141,7 @@ class _GroupPickerDialogState extends State<_GroupPickerDialog> {
   @override
   Widget build(BuildContext context) {
     return NeobrutalistDialog(
-      title: 'Compartir: a grupo',
+      title: 'Compartir con un grupo',
       cancelLabel: 'Cancelar',
       content: _content(),
     );
@@ -231,10 +175,16 @@ class _GroupPickerDialogState extends State<_GroupPickerDialog> {
         textAlign: TextAlign.center,
       );
     }
+    // En el celular se desplaza el diálogo: con dos scrolls el último grupo
+    // podía quedar tapado.
+    final scrollsAll = context.scrollsWholePage;
     return ConstrainedBox(
-      constraints: const BoxConstraints(maxHeight: 300),
+      constraints: BoxConstraints(
+        maxHeight: scrollsAll ? double.infinity : 300,
+      ),
       child: ListView.separated(
         shrinkWrap: true,
+        physics: scrollsAll ? const NeverScrollableScrollPhysics() : null,
         itemCount: groups.length,
         separatorBuilder: (_, _) => const SizedBox(height: AppDimens.spaceSm),
         itemBuilder: (context, index) {
@@ -267,99 +217,6 @@ class _GroupPickerDialogState extends State<_GroupPickerDialog> {
             ),
           );
         },
-      ),
-    );
-  }
-}
-
-class _ShareModeDialog extends StatefulWidget {
-  const _ShareModeDialog({required this.noteTitle, required this.groupName});
-
-  final String noteTitle;
-  final String groupName;
-
-  @override
-  State<_ShareModeDialog> createState() => _ShareModeDialogState();
-}
-
-class _ShareModeDialogState extends State<_ShareModeDialog> {
-  String _mode = NotesSharingService.accessModeLink;
-
-  @override
-  Widget build(BuildContext context) {
-    return NeobrutalistDialog(
-      title: 'Compartir apunte',
-      cancelLabel: 'Cancelar',
-      confirmLabel: 'Compartir',
-      closeOnConfirm: false,
-      onConfirm: () => Navigator.of(context).pop(_mode),
-      content: Column(
-        mainAxisSize: MainAxisSize.min,
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          Text(
-            'Vas a compartir "${widget.noteTitle}" con "${widget.groupName}".',
-            style: TextStyle(
-              fontWeight: FontWeight.w700,
-              fontSize: 13,
-              color: AppColors.text,
-            ),
-          ),
-          const SizedBox(height: AppDimens.spaceMd),
-          const Text(
-            'MODO',
-            style: TextStyle(
-              fontSize: 12,
-              fontWeight: FontWeight.w900,
-              letterSpacing: 0.5,
-            ),
-          ),
-          const SizedBox(height: AppDimens.spaceSm),
-          Wrap(
-            spacing: AppDimens.spaceSm,
-            runSpacing: AppDimens.spaceSm,
-            children: [
-              NeobrutalistButton(
-                label: 'Link',
-                icon: Icons.link_rounded,
-                variant: _mode == NotesSharingService.accessModeLink
-                    ? NeobrutalistButtonVariant.accent
-                    : NeobrutalistButtonVariant.secondary,
-                padding: const EdgeInsets.symmetric(
-                  horizontal: AppDimens.spaceMd,
-                  vertical: AppDimens.spaceSm,
-                ),
-                onPressed: () =>
-                    setState(() => _mode = NotesSharingService.accessModeLink),
-              ),
-              NeobrutalistButton(
-                label: 'Restricted',
-                icon: Icons.group_rounded,
-                variant: _mode == NotesSharingService.accessModeRestricted
-                    ? NeobrutalistButtonVariant.accent
-                    : NeobrutalistButtonVariant.secondary,
-                padding: const EdgeInsets.symmetric(
-                  horizontal: AppDimens.spaceMd,
-                  vertical: AppDimens.spaceSm,
-                ),
-                onPressed: () => setState(
-                  () => _mode = NotesSharingService.accessModeRestricted,
-                ),
-              ),
-            ],
-          ),
-          const SizedBox(height: AppDimens.spaceSm),
-          Text(
-            _mode == NotesSharingService.accessModeLink
-                ? NotesSharingService.linkModeDescription
-                : NotesSharingService.restrictedModeDescription,
-            style: TextStyle(
-              fontSize: 11,
-              fontWeight: FontWeight.w600,
-              color: AppColors.muted,
-            ),
-          ),
-        ],
       ),
     );
   }

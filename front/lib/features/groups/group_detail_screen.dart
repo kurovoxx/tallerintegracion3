@@ -54,15 +54,16 @@ class _GroupDetailScreenState extends State<GroupDetailScreen>
 
   int _currentIndex = 0;
 
-  final List<String> _tabs = const [
-    'CHAT',
-    'HOJA SPRINT',
-    'KANBAN',
-    'AGENDAR',
-    'APUNTES',
-    'DISCORD',
-    'GITHUB',
-    'MIEMBROS',
+  // Mismo orden que los hijos del TabBarView.
+  static const _tabs = <(String, IconData)>[
+    ('CHAT', Icons.chat_bubble_rounded),
+    ('HOJA SPRINT', Icons.assignment_rounded),
+    ('KANBAN', Icons.view_kanban_rounded),
+    ('AGENDAR', Icons.event_rounded),
+    ('APUNTES', Icons.description_rounded),
+    ('DISCORD', Icons.forum_rounded),
+    ('GITHUB', Icons.hub_rounded),
+    ('MIEMBROS', Icons.group_rounded),
   ];
 
   late final SocialService _service;
@@ -177,6 +178,7 @@ class _GroupDetailScreenState extends State<GroupDetailScreen>
 
     final saved = await showNeobrutalistDialog<bool>(
       context: context,
+      controllers: [nameCtrl, descCtrl],
       // Mientras guarda no se cierra tocando fuera (evita perder el estado).
       barrierDismissible: false,
       dialog: StatefulBuilder(
@@ -382,9 +384,6 @@ class _GroupDetailScreenState extends State<GroupDetailScreen>
         },
       ),
     );
-    nameCtrl.dispose();
-    descCtrl.dispose();
-
     if (saved == true && mounted) {
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
@@ -578,13 +577,16 @@ class _GroupDetailScreenState extends State<GroupDetailScreen>
 
   Widget _buildScreen(BuildContext context, String? groupId) {
     final uct = AppThemeController.isUct;
-    final compact =
-        context.isCompact || MediaQuery.textScalerOf(context).scale(1) > 1.3;
+    final compact = context.isCompact || context.hasLargeText;
+    final typing = context.keyboardLeavesNoRoom;
+    final secondRow = groupId != null && compact && _isAdmin;
     final controls = Row(
-      mainAxisSize: MainAxisSize.min,
+      mainAxisSize: secondRow ? MainAxisSize.max : MainAxisSize.min,
       children: [
         if (_isAdmin && groupId != null) ...[
           Flexible(
+            // En su propia fila el menú ocupa todo el ancho libre.
+            fit: secondRow ? FlexFit.tight : FlexFit.loose,
             child: GroupPermissionsMenu(groupId: groupId, service: _service),
           ),
           const SizedBox(width: AppDimens.spaceMd),
@@ -605,170 +607,234 @@ class _GroupDetailScreenState extends State<GroupDetailScreen>
           ),
       ],
     );
-    final secondRow = groupId != null && compact && _isAdmin;
     return Scaffold(
       backgroundColor: AppColors.bg,
-      appBar: AppBar(
-        backgroundColor: AppColors.appBarBg,
-        foregroundColor: AppColors.appBarFg,
-        elevation: 0,
-        scrolledUnderElevation: 0,
-        shape: Border(
-          bottom: BorderSide(color: AppColors.appBarBorder, width: uct ? 3 : 2),
-        ),
-        leading: IconButton(
-          icon: Icon(Icons.arrow_back_rounded, color: AppColors.appBarFg),
-          onPressed: () => Navigator.of(context).pop(),
-        ),
-        title: _buildHeaderTitle(groupId),
-        toolbarHeight: 64,
-        bottom: secondRow
-            ? PreferredSize(
-                preferredSize: const Size.fromHeight(64),
-                child: Padding(
-                  padding: const EdgeInsets.only(
-                    left: AppDimens.spaceMd,
-                    right: AppDimens.spaceMd,
-                    bottom: AppDimens.spaceSm,
-                  ),
-                  child: Align(
-                    alignment: Alignment.centerRight,
-                    child: controls,
-                  ),
+      appBar: typing && context.isShort
+          ? null
+          : AppBar(
+              backgroundColor: AppColors.appBarBg,
+              foregroundColor: AppColors.appBarFg,
+              elevation: 0,
+              scrolledUnderElevation: 0,
+              shape: Border(
+                bottom: BorderSide(
+                  color: AppColors.appBarBorder,
+                  width: uct ? 3 : 2,
                 ),
-              )
-            : null,
-        actions: [
-          if (groupId != null && !secondRow)
-            Padding(
-              padding: const EdgeInsets.only(right: AppDimens.spaceMd),
-              child: controls,
-            ),
-          if (_isAdmin)
-            IconButton(
-              icon: Icon(Icons.edit_rounded, color: AppColors.appBarFg),
-              onPressed: _openEditGroupDialog,
-              tooltip: 'Editar grupo',
-            ),
-        ],
-      ),
-      body: Column(
-        children: [
-          // Barra de pestañas neobrutalista horizontally scrollable
-          Container(
-            // UCT: franja azul como el menú principal del portal.
-            color: uct ? AppColors.primary : AppColors.surface,
-            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
-            child: SingleChildScrollView(
-              scrollDirection: Axis.horizontal,
-              child: Row(
-                children: List.generate(_tabs.length, (i) {
-                  final selected = i == _currentIndex;
-                  final tabFg = selected
-                      ? AppColors.onAccent
-                      : (uct ? AppColors.onPrimary : AppColors.text);
-                  IconData icon;
-                  switch (i) {
-                    case 0:
-                      icon = Icons.chat_bubble_rounded;
-                      break;
-                    case 1:
-                      icon = Icons.forum_rounded;
-                      break;
-                    case 2:
-                      icon = Icons.assignment_rounded;
-                      break;
-                    case 3:
-                      icon = Icons.view_kanban_rounded;
-                      break;
-                    case 4:
-                      icon = Icons.event_rounded;
-                      break;
-                    case 5:
-                      icon = Icons.description_rounded;
-                      break;
-                    case 6:
-                      icon = Icons.hub_rounded;
-                      break;
-                    case 7:
-                      icon = Icons.group_rounded;
-                      break;
-                    default:
-                      icon = Icons.circle;
-                  }
-                  return Padding(
-                    padding: const EdgeInsets.only(right: 8),
-                    child: GestureDetector(
-                      onTap: () {
-                        _tabController.animateTo(i);
-                        setState(() => _currentIndex = i);
-                      },
-                      child: Container(
-                        padding: const EdgeInsets.symmetric(
-                          horizontal: 14,
-                          vertical: 8,
+              ),
+              leading: IconButton(
+                icon: Icon(Icons.arrow_back_rounded, color: AppColors.appBarFg),
+                onPressed: () => Navigator.of(context).pop(),
+              ),
+              title: _buildHeaderTitle(groupId),
+              toolbarHeight: 64,
+              bottom: secondRow && !typing
+                  ? PreferredSize(
+                      preferredSize: const Size.fromHeight(64),
+                      child: Padding(
+                        padding: const EdgeInsets.only(
+                          left: AppDimens.spaceMd,
+                          right: AppDimens.spaceMd,
+                          bottom: AppDimens.spaceSm,
                         ),
-                        decoration: BoxDecoration(
-                          color: selected
-                              ? AppColors.accentYellow
-                              : (uct ? Colors.transparent : AppColors.surface),
-                          border: Border.all(
-                            color: !uct
-                                ? AppColors.outline
-                                : (selected
-                                      ? AppColors.accentYellow
-                                      : AppColors.onPrimaryMuted),
-                            width: uct ? 1 : 2,
-                          ),
-                          borderRadius: BorderRadius.circular(
-                            uct ? AppDimens.radiusSoft : 0,
-                          ),
-                          boxShadow: uct
-                              ? null
-                              : (selected
-                                    ? [AppShadows.hard3]
-                                    : [AppShadows.hard2]),
-                        ),
-                        child: Row(
-                          mainAxisSize: MainAxisSize.min,
-                          children: [
-                            Icon(icon, size: 14, color: tabFg),
-                            const SizedBox(width: 6),
-                            Text(
-                              _tabs[i],
-                              style: TextStyle(
-                                fontSize: 11,
-                                fontWeight: FontWeight.w900,
-                                color: tabFg,
-                                letterSpacing: 0.3,
-                              ),
-                            ),
-                          ],
+                        child: Align(
+                          alignment: Alignment.centerRight,
+                          child: controls,
                         ),
                       ),
-                    ),
-                  );
-                }),
+                    )
+                  : null,
+              actions: [
+                if (groupId != null && !secondRow)
+                  Padding(
+                    padding: const EdgeInsets.only(right: AppDimens.spaceMd),
+                    child: controls,
+                  ),
+                if (_isAdmin)
+                  IconButton(
+                    icon: Icon(Icons.edit_rounded, color: AppColors.appBarFg),
+                    onPressed: _openEditGroupDialog,
+                    tooltip: 'Editar grupo',
+                  ),
+              ],
+            ),
+      body: Column(
+        children: [
+          if (!typing) ...[
+            _GroupTabBar(
+              tabs: _tabs,
+              selected: _currentIndex,
+              onSelected: (i) {
+                _tabController.animateTo(i);
+                setState(() => _currentIndex = i);
+              },
+            ),
+            if (!uct) Container(height: 2, color: AppColors.outline),
+          ],
+          Expanded(
+            // La barra del sistema tapaba el final de las pestañas (con la de
+            // tres botones de Android, el botón «Compartir un apunte»).
+            child: SafeArea(
+              child: TabBarView(
+                controller: _tabController,
+                children: [
+                  GroupChatTab(groupId: groupId, service: _service),
+                  SprintSheetScreen(groupId: groupId, service: _service),
+                  KanbanScreen(groupId: groupId, service: _service),
+                  ScheduleMeetingScreen(groupId: groupId, service: _service),
+                  GroupNotesTab(groupId: groupId),
+                  GroupDiscordTab(groupId: groupId, service: _service),
+                  GroupGitHubTab(groupId: groupId),
+                  GroupMembersTab(groupId: groupId, service: _service),
+                ],
               ),
             ),
           ),
-          if (!uct) Container(height: 2, color: AppColors.outline),
-          Expanded(
-            child: TabBarView(
-              controller: _tabController,
-              children: [
-                GroupChatTab(groupId: groupId, service: _service),
-                SprintSheetScreen(groupId: groupId, service: _service),
-                KanbanScreen(groupId: groupId, service: _service),
-                ScheduleMeetingScreen(groupId: groupId, service: _service),
-                GroupNotesTab(groupId: groupId),
-                GroupDiscordTab(groupId: groupId, service: _service),
-                GroupGitHubTab(groupId: groupId),
-                GroupMembersTab(groupId: groupId, service: _service),
-              ],
+        ],
+      ),
+    );
+  }
+}
+
+/// Barra de pestañas del grupo. Se desplaza en horizontal y siempre deja a la
+/// vista la pestaña activa, también al cambiarla deslizando el contenido.
+class _GroupTabBar extends StatefulWidget {
+  const _GroupTabBar({
+    required this.tabs,
+    required this.selected,
+    required this.onSelected,
+  });
+
+  final List<(String, IconData)> tabs;
+  final int selected;
+  final ValueChanged<int> onSelected;
+
+  @override
+  State<_GroupTabBar> createState() => _GroupTabBarState();
+}
+
+class _GroupTabBarState extends State<_GroupTabBar> {
+  late final _keys = [for (final _ in widget.tabs) GlobalKey()];
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    // También al girar el celular y cuando la barra vuelve después de escribir.
+    MediaQuery.sizeOf(context);
+    _showSelected(Duration.zero);
+  }
+
+  @override
+  void didUpdateWidget(_GroupTabBar oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.selected == widget.selected) return;
+    _showSelected(
+      MediaQuery.disableAnimationsOf(context)
+          ? Duration.zero
+          : AppMotion.expand,
+    );
+  }
+
+  void _showSelected(Duration duration) {
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      final tab = _keys[widget.selected].currentContext;
+      if (tab == null) return;
+      // Centrada: así asoman las vecinas y se nota que hay más pestañas.
+      Scrollable.ensureVisible(
+        tab,
+        alignment: 0.5,
+        duration: duration,
+        curve: AppMotion.standard,
+      );
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final uct = AppThemeController.isUct;
+    return ColoredBox(
+      // UCT: franja azul como el menú principal del portal.
+      color: uct ? AppColors.primary : AppColors.surface,
+      child: SingleChildScrollView(
+        scrollDirection: Axis.horizontal,
+        // El margen va dentro del scroll: las pestañas llegan al borde de la
+        // pantalla en vez de cortarse antes.
+        padding: const EdgeInsets.symmetric(
+          horizontal: AppDimens.spaceMd,
+          vertical: AppDimens.spaceXs,
+        ),
+        child: Row(
+          children: [
+            for (var i = 0; i < widget.tabs.length; i++) ...[
+              if (i > 0) const SizedBox(width: AppDimens.spaceSm),
+              KeyedSubtree(key: _keys[i], child: _tab(i, uct)),
+            ],
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _tab(int i, bool uct) {
+    final (label, icon) = widget.tabs[i];
+    final selected = i == widget.selected;
+    final foreground = selected
+        ? AppColors.onAccent
+        : (uct ? AppColors.onPrimary : AppColors.text);
+    return Semantics(
+      button: true,
+      selected: selected,
+      child: ClickCursor(
+        child: GestureDetector(
+          behavior: HitTestBehavior.opaque,
+          onTap: () => widget.onSelected(i),
+          // La pieza mide menos que su área táctil (48 dp, guía 5.4).
+          child: Container(
+            constraints: const BoxConstraints(
+              minHeight: kMinInteractiveDimension,
+            ),
+            alignment: Alignment.center,
+            child: Container(
+              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 9),
+              decoration: BoxDecoration(
+                color: selected
+                    ? AppColors.accentYellow
+                    : (uct ? Colors.transparent : AppColors.surface),
+                border: Border.all(
+                  color: !uct
+                      ? AppColors.outline
+                      : (selected
+                            ? AppColors.accentYellow
+                            : AppColors.onPrimaryMuted),
+                  width: uct ? 1 : 2,
+                ),
+                borderRadius: BorderRadius.circular(
+                  uct ? AppDimens.radiusSoft : 0,
+                ),
+                boxShadow: uct
+                    ? null
+                    : (selected ? [AppShadows.hard3] : [AppShadows.hard2]),
+              ),
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Icon(icon, size: 14, color: foreground),
+                  const SizedBox(width: 6),
+                  Text(
+                    label,
+                    style: TextStyle(
+                      fontSize: 11,
+                      fontWeight: FontWeight.w900,
+                      color: foreground,
+                      letterSpacing: 0.3,
+                    ),
+                  ),
+                ],
+              ),
             ),
           ),
-        ],
+        ),
       ),
     );
   }
@@ -957,6 +1023,7 @@ class _GroupDiscordTabState extends State<GroupDiscordTab>
     var saving = false;
     final saved = await showNeobrutalistDialog<bool>(
       context: context,
+      controllers: [serverCtrl, inviteCtrl, webhookCtrl],
       dialog: StatefulBuilder(
         builder: (ctx, setD) => NeobrutalistDialog(
           title: 'CONFIGURAR DISCORD',
@@ -1034,9 +1101,6 @@ class _GroupDiscordTabState extends State<GroupDiscordTab>
         ),
       ),
     );
-    serverCtrl.dispose();
-    inviteCtrl.dispose();
-    webhookCtrl.dispose();
     if (saved == true && mounted) {
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
@@ -1136,39 +1200,46 @@ class _GroupDiscordTabState extends State<GroupDiscordTab>
                         Row(
                           mainAxisSize: MainAxisSize.min,
                           children: [
-                            InkWell(
-                              onTap: _openInvite,
-                              child: Container(
-                                padding: const EdgeInsets.symmetric(
-                                  horizontal: 20,
-                                  vertical: 12,
-                                ),
-                                decoration: BoxDecoration(
-                                  color: AppColors.surface,
-                                  border: Border.all(
-                                    color: AppColors.outline,
-                                    width: 2,
+                            Flexible(
+                              child: InkWell(
+                                onTap: _openInvite,
+                                child: Container(
+                                  padding: const EdgeInsets.symmetric(
+                                    horizontal: 20,
+                                    vertical: 12,
                                   ),
-                                  boxShadow: [AppShadows.hard3],
-                                ),
-                                child: Row(
-                                  mainAxisSize: MainAxisSize.min,
-                                  children: [
-                                    Icon(
-                                      Icons.forum_rounded,
-                                      size: 18,
-                                      color: AppColors.discord,
+                                  decoration: BoxDecoration(
+                                    color: AppColors.surface,
+                                    border: Border.all(
+                                      color: AppColors.outline,
+                                      width: 2,
                                     ),
-                                    SizedBox(width: 8),
-                                    Text(
-                                      'ABRIR DISCORD',
-                                      style: TextStyle(
-                                        fontWeight: FontWeight.w900,
-                                        fontSize: 12,
+                                    boxShadow: [AppShadows.hard3],
+                                  ),
+                                  child: Row(
+                                    mainAxisSize: MainAxisSize.min,
+                                    children: [
+                                      Icon(
+                                        Icons.forum_rounded,
+                                        size: 18,
                                         color: AppColors.discord,
                                       ),
-                                    ),
-                                  ],
+                                      SizedBox(width: 8),
+                                      Flexible(
+                                        child: FittedBox(
+                                          fit: BoxFit.scaleDown,
+                                          child: Text(
+                                            'ABRIR DISCORD',
+                                            style: TextStyle(
+                                              fontWeight: FontWeight.w900,
+                                              fontSize: 12,
+                                              color: AppColors.discord,
+                                            ),
+                                          ),
+                                        ),
+                                      ),
+                                    ],
+                                  ),
                                 ),
                               ),
                             ),

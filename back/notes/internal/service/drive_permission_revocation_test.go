@@ -2,6 +2,7 @@ package service
 
 import (
 	"context"
+	"errors"
 	"strings"
 	"sync"
 	"testing"
@@ -696,12 +697,17 @@ func TestLinkToRestrictedSwitchRemovesAnyonePermission(t *testing.T) {
 	}
 	legacyGrants := len(d.LinkGrantCalls)
 
-	linkShare, err := svc.Share(ctx, owner, n.ID, group, "link")
+	// Share legacy link creado directo en el store (el contrato de Share solo
+	// acepta restricted); la convergencia lo sincroniza y barre el ACL legacy.
+	linkShare, err := svc.shared.Create(ctx, n.ID, group, false, "link", 0)
 	if err != nil {
-		t.Fatalf("share link: %v", err)
+		t.Fatalf("persistir share link legacy: %v", err)
 	}
-	if linkShare.PermissionSyncStatus != model.PermissionSyncInSync {
-		t.Fatalf("share link debe quedar in_sync: %+v", linkShare)
+	if err := svc.reconcileNotePermissions(ctx, n.ID); err != nil {
+		t.Fatalf("converger share link legacy: %v", err)
+	}
+	if shares, _ := svc.shared.ListByNote(ctx, n.ID); len(shares) != 1 || shares[0].PermissionSyncStatus != model.PermissionSyncInSync {
+		t.Fatalf("share link legacy debe quedar in_sync: %+v", shares)
 	}
 	if len(d.LinkGrantCalls) != legacyGrants {
 		t.Fatalf("link no debe otorgar nuevo anyone/reader: %v", d.LinkGrantCalls)
@@ -807,12 +813,16 @@ func TestRestrictedToLinkSwitchRemovesIndividualsKeepsOwner(t *testing.T) {
 		t.Fatalf("fila individual obsoleta debe eliminarse")
 	}
 
-	linkShare, err := svc.Share(ctx, owner, n.ID, group, "link")
-	if err != nil {
-		t.Fatalf("share link tras restricted: %v", err)
+	// Share legacy link creado directo en el store; la convergencia lo
+	// sincroniza y barre por ID vacío el ACL público residual.
+	if _, err := svc.shared.Create(ctx, n.ID, group, false, "link", 0); err != nil {
+		t.Fatalf("persistir share link legacy: %v", err)
 	}
-	if linkShare.PermissionSyncStatus != model.PermissionSyncInSync {
-		t.Fatalf("share link debe quedar in_sync: %+v", linkShare)
+	if err := svc.reconcileNotePermissions(ctx, n.ID); err != nil {
+		t.Fatalf("converger share link legacy: %v", err)
+	}
+	if shares, _ := svc.shared.ListByNote(ctx, n.ID); len(shares) != 1 || shares[0].PermissionSyncStatus != model.PermissionSyncInSync {
+		t.Fatalf("share link legacy debe quedar in_sync: %+v", shares)
 	}
 	if len(d.LinkGrantCalls) != 0 {
 		t.Fatalf("link nunca debe conceder anyone/reader: %+v", d.LinkGrantCalls)
@@ -920,11 +930,14 @@ func TestLegacyAnyoneSweepByReconcilerRetriesAndIsolatesRestricted(t *testing.T)
 		owner, group := uuid.NewString(), uuid.NewString()
 		social.AddAdmin(owner, group)
 		n := createPrivateNote(t, svc, owner)
-		if _, err := svc.Share(ctx, owner, n.ID, group, "link"); err != nil {
+		if _, err := svc.shared.Create(ctx, n.ID, group, false, "link", 0); err != nil {
 			t.Fatal(err)
 		}
+		if err := svc.reconcileNotePermissions(ctx, n.ID); err != nil {
+			t.Fatalf("converger share link legacy: %v", err)
+		}
 		if got := len(rec.idCallSnapshot()); got != 1 || rec.idCallSnapshot()[0].PermissionID != "" {
-			t.Fatalf("share link inicial debe barrer por ID vacío: %+v", rec.idCallSnapshot())
+			t.Fatalf("share link legacy inicial debe barrer por ID vacío: %+v", rec.idCallSnapshot())
 		}
 		// Simula un proceso reiniciado (memo vacío) con ACL público residual
 		// en el archivo (p. ej. creado por la estrategia anterior).
@@ -1011,12 +1024,17 @@ func TestLegacyAnyoneSweepFailurePersistsFailedAndRetries(t *testing.T) {
 			}
 			rec.setIDError("", &drive.DriveError{Code: tc.code, Message: "sweep failed"})
 
-			sh, err := svc.Share(ctx, owner, n.ID, group, "link")
-			if err != nil || sh == nil {
-				t.Fatalf("share link debe persistir DB-first: %v %v", sh, err)
+			if _, err := svc.shared.Create(ctx, n.ID, group, false, "link", 0); err != nil {
+				t.Fatalf("persistir share link legacy: %v", err)
 			}
-			if sh.PermissionSyncStatus != model.PermissionSyncFailed {
-				t.Fatalf("share debe quedar failed: %+v", sh)
+			if err := svc.reconcileNotePermissions(ctx, n.ID); err == nil {
+				t.Fatal("reconcile debe fallar mientras Drive falla")
+			} else if !errors.Is(err, ErrDriveUnavailable) {
+				t.Fatalf("reconcile err = %v; want ErrDriveUnavailable", err)
+			}
+			shares0, _ := svc.shared.ListByNote(ctx, n.ID)
+			if len(shares0) != 1 || shares0[0].PermissionSyncStatus != model.PermissionSyncFailed {
+				t.Fatalf("share debe quedar failed: %+v", shares0)
 			}
 			idCalls := rec.idCallSnapshot()
 			if len(idCalls) != tc.wantAttempts {
@@ -1098,12 +1116,15 @@ func TestLegacyAnyoneStoredIDInvalidFallsBackToEmptySweep(t *testing.T) {
 			}
 			rec.setIDError(staleID, &drive.DriveError{Code: code, Message: "permission id rejected"})
 
-			sh, err := svc.Share(ctx, owner, n.ID, group, "link")
-			if err != nil || sh == nil {
-				t.Fatalf("share link: %v %v", sh, err)
+			if _, err := svc.shared.Create(ctx, n.ID, group, false, "link", 0); err != nil {
+				t.Fatalf("persistir share link legacy: %v", err)
 			}
-			if sh.PermissionSyncStatus != model.PermissionSyncInSync {
-				t.Fatalf("share debe converger in_sync: %+v", sh)
+			if err := svc.reconcileNotePermissions(ctx, n.ID); err != nil {
+				t.Fatalf("reconcile share link legacy: %v", err)
+			}
+			shares, _ := svc.shared.ListByNote(ctx, n.ID)
+			if len(shares) != 1 || shares[0].PermissionSyncStatus != model.PermissionSyncInSync {
+				t.Fatalf("share debe converger in_sync: %+v", shares)
 			}
 			idCalls := rec.idCallSnapshot()
 			if len(idCalls) != 2 || idCalls[0].PermissionID != staleID || idCalls[1].PermissionID != "" {
@@ -1144,12 +1165,17 @@ func TestLegacyAnyoneStoredIDInvalidFallsBackToEmptySweep(t *testing.T) {
 		}
 		rec.setIDError(staleID, &drive.DriveError{Code: 403, Message: "forbidden"})
 
-		sh, err := svc.Share(ctx, owner, n.ID, group, "link")
-		if err != nil || sh == nil {
-			t.Fatalf("share link: %v %v", sh, err)
+		if _, err := svc.shared.Create(ctx, n.ID, group, false, "link", 0); err != nil {
+			t.Fatalf("persistir share link legacy: %v", err)
 		}
-		if sh.PermissionSyncStatus != model.PermissionSyncFailed {
-			t.Fatalf("share debe quedar failed: %+v", sh)
+		if err := svc.reconcileNotePermissions(ctx, n.ID); err == nil {
+			t.Fatal("reconcile debe fallar con 403 de Drive")
+		} else if !errors.Is(err, ErrDriveUnavailable) {
+			t.Fatalf("reconcile err = %v; want ErrDriveUnavailable", err)
+		}
+		shares, _ := svc.shared.ListByNote(ctx, n.ID)
+		if len(shares) != 1 || shares[0].PermissionSyncStatus != model.PermissionSyncFailed {
+			t.Fatalf("share debe quedar failed: %+v", shares)
 		}
 		idCalls := rec.idCallSnapshot()
 		if len(idCalls) != 1 || idCalls[0].PermissionID != staleID {
@@ -1179,7 +1205,10 @@ func TestLinkAnyoneSweepMemoInvalidation(t *testing.T) {
 		owner, group := uuid.NewString(), uuid.NewString()
 		social.AddAdmin(owner, group)
 		n := createPrivateNote(t, svc, owner)
-		if _, err := svc.Share(ctx, owner, n.ID, group, "link"); err != nil {
+		if _, err := svc.shared.Create(ctx, n.ID, group, false, "link", 0); err != nil {
+			t.Fatal(err)
+		}
+		if err := svc.reconcileNotePermissions(ctx, n.ID); err != nil {
 			t.Fatal(err)
 		}
 		fileID := *n.ExternalFileID
@@ -1200,7 +1229,10 @@ func TestLinkAnyoneSweepMemoInvalidation(t *testing.T) {
 		owner, group := uuid.NewString(), uuid.NewString()
 		social.AddAdmin(owner, group)
 		n := createPrivateNote(t, svc, owner)
-		if _, err := svc.Share(ctx, owner, n.ID, group, "link"); err != nil {
+		if _, err := svc.shared.Create(ctx, n.ID, group, false, "link", 0); err != nil {
+			t.Fatal(err)
+		}
+		if err := svc.reconcileNotePermissions(ctx, n.ID); err != nil {
 			t.Fatal(err)
 		}
 		fileID := *n.ExternalFileID
@@ -1238,7 +1270,10 @@ func TestLinkAnyoneSweepMemoInvalidation(t *testing.T) {
 		social.AddAdmin(owner, group)
 		n := createPrivateNote(t, svc, owner)
 		oldFile := *n.ExternalFileID
-		if _, err := svc.Share(ctx, owner, n.ID, group, "link"); err != nil {
+		if _, err := svc.shared.Create(ctx, n.ID, group, false, "link", 0); err != nil {
+			t.Fatal(err)
+		}
+		if err := svc.reconcileNotePermissions(ctx, n.ID); err != nil {
 			t.Fatal(err)
 		}
 		if got := len(rec.idCallSnapshot()); got != 1 || rec.idCallSnapshot()[0].FileID != oldFile {

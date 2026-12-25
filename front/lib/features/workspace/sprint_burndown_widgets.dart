@@ -10,6 +10,7 @@ import 'package:flutter/foundation.dart' show listEquals, visibleForTesting;
 import 'package:flutter/material.dart';
 
 import '../../core/theme/app_theme.dart';
+import '../../core/widgets/neobrutalism.dart';
 import 'sprint_burndown_math.dart';
 
 /// Gráfico Burndown del sprint con sus métricas, el banner de ritmo global y
@@ -47,6 +48,34 @@ class SprintBurndownChart extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final configuration = SprintMetricTile(
+      label: 'CONFIGURACIÓN',
+      value: '$sprintName • ${dayLabels.length} días',
+      bg: AppColors.accentYellow,
+    );
+    final metrics = <Widget>[
+      SprintMetricTile(
+        label: 'HORAS ESTIMADAS',
+        value: '${totalEstimate.toStringAsFixed(1)}h',
+        bg: AppColors.surfaceLow,
+      ),
+      SprintMetricTile(
+        label: 'HORAS REALES IMPUTADAS',
+        value: '${totalUsed.toStringAsFixed(1)}h',
+        bg: AppColors.infoTint,
+      ),
+      SprintMetricTile(
+        label: 'HORAS RECOMENDADAS POR DÍA',
+        value: _recommendedValue(),
+        caption: _recommendedCaption(),
+        bg: AppColors.surface,
+      ),
+      SprintMetricTile(
+        label: 'HORAS RESTANTES',
+        value: '${totalRemaining.toStringAsFixed(1)}h',
+        bg: AppColors.subjectPeach,
+      ),
+    ];
     return Container(
       decoration: BoxDecoration(
         color: AppColors.surface,
@@ -58,38 +87,18 @@ class SprintBurndownChart extends StatelessWidget {
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            Wrap(
-              spacing: 10,
-              runSpacing: 10,
-              children: [
-                SprintMetricTile(
-                  label: 'CONFIGURACIÓN',
-                  value: '$sprintName • ${dayLabels.length} días',
-                  bg: AppColors.accentYellow,
-                ),
-                SprintMetricTile(
-                  label: 'HORAS ESTIMADAS',
-                  value: '${totalEstimate.toStringAsFixed(1)}h',
-                  bg: AppColors.surfaceLow,
-                ),
-                SprintMetricTile(
-                  label: 'HORAS REALES IMPUTADAS',
-                  value: '${totalUsed.toStringAsFixed(1)}h',
-                  bg: AppColors.infoTint,
-                ),
-                SprintMetricTile(
-                  label: 'HORAS RECOMENDADAS POR DÍA',
-                  value: _recommendedValue(),
-                  caption: _recommendedCaption(),
-                  bg: AppColors.surface,
-                ),
-                SprintMetricTile(
-                  label: 'HORAS RESTANTES',
-                  value: '${totalRemaining.toStringAsFixed(1)}h',
-                  bg: AppColors.subjectPeach,
-                ),
-              ],
-            ),
+            // En el celular el nombre del sprint ocupa su propia fila y el
+            // resto va en columnas iguales.
+            if (context.isCompact) ...[
+              SizedBox(width: double.infinity, child: configuration),
+              const SizedBox(height: AppDimens.spaceMd),
+              NeobrutalistTileGrid(minTileWidth: 108, children: metrics),
+            ] else
+              Wrap(
+                spacing: 10,
+                runSpacing: 10,
+                children: [configuration, ...metrics],
+              ),
             const SizedBox(height: 10),
             if (goal.trim().isNotEmpty) ...[
               Text(
@@ -679,7 +688,7 @@ class SprintMetricTile extends StatelessWidget {
     final labelColor = isAccentBg ? AppColors.onAccent : AppColors.mutedStrong;
     final valueColor = isAccentBg ? AppColors.onAccent : AppColors.text;
     return Container(
-      width: 150,
+      width: context.isCompact ? null : 150,
       padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 10),
       decoration: BoxDecoration(
         color: bg,
@@ -691,7 +700,7 @@ class SprintMetricTile extends StatelessWidget {
         children: [
           Text(
             label,
-            maxLines: 2,
+            maxLines: context.isCompact ? 3 : 2,
             overflow: TextOverflow.ellipsis,
             style: TextStyle(
               fontSize: 9,
@@ -703,7 +712,7 @@ class SprintMetricTile extends StatelessWidget {
           const SizedBox(height: 4),
           Text(
             value,
-            maxLines: 1,
+            maxLines: context.isCompact ? 2 : 1,
             overflow: TextOverflow.ellipsis,
             style: TextStyle(
               fontSize: 15,

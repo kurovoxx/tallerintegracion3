@@ -352,29 +352,7 @@ class _ScheduleMeetingScreenState extends State<ScheduleMeetingScreen>
                             ),
                           ),
                           const SizedBox(height: AppDimens.spaceMd),
-                          Row(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              Expanded(
-                                child: _buildPickerBox(
-                                  label: 'FECHA',
-                                  icon: Icons.calendar_month_rounded,
-                                  value:
-                                      '${_selectedDate.day}/${_selectedDate.month}/${_selectedDate.year}',
-                                  onTap: _pickDate,
-                                ),
-                              ),
-                              const SizedBox(width: AppDimens.spaceMd),
-                              Expanded(
-                                child: _buildPickerBox(
-                                  label: 'HORA',
-                                  icon: Icons.access_time_rounded,
-                                  value: _selectedTime.format(context),
-                                  onTap: _pickTime,
-                                ),
-                              ),
-                            ],
-                          ),
+                          _buildDateTimePickers(),
                           const SizedBox(height: AppDimens.spaceMd),
                           const AppFieldLabel('ENLACE / SALA'),
                           const SizedBox(height: AppDimens.spaceSm),
@@ -757,6 +735,40 @@ class _ScheduleMeetingScreenState extends State<ScheduleMeetingScreen>
     );
   }
 
+  Widget _buildDateTimePickers() {
+    final date = _buildPickerBox(
+      label: 'FECHA',
+      icon: Icons.calendar_month_rounded,
+      value: '${_selectedDate.day}/${_selectedDate.month}/${_selectedDate.year}',
+      onTap: _pickDate,
+    );
+    final time = _buildPickerBox(
+      label: 'HORA',
+      icon: Icons.access_time_rounded,
+      value: _selectedTime.format(context),
+      onTap: _pickTime,
+    );
+    // Con texto muy ampliado no caben lado a lado.
+    if (context.isCompact && context.hasLargeText) {
+      return Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          date,
+          const SizedBox(height: AppDimens.spaceMd),
+          time,
+        ],
+      );
+    }
+    return Row(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Expanded(child: date),
+        const SizedBox(width: AppDimens.spaceMd),
+        Expanded(child: time),
+      ],
+    );
+  }
+
   Widget _buildPickerBox({
     required String label,
     required IconData icon,
@@ -791,22 +803,27 @@ class _ScheduleMeetingScreenState extends State<ScheduleMeetingScreen>
                   Icon(icon, size: 17, color: AppColors.text),
                   const SizedBox(width: AppDimens.spaceSm),
                   Expanded(
-                    child: Text(
-                      value,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: TextStyle(
-                        fontWeight: FontWeight.w900,
-                        fontSize: 13,
-                        color: AppColors.text,
+                    child: FittedBox(
+                      fit: BoxFit.scaleDown,
+                      alignment: Alignment.centerLeft,
+                      child: Text(
+                        value,
+                        maxLines: 1,
+                        style: TextStyle(
+                          fontWeight: FontWeight.w900,
+                          fontSize: 13,
+                          color: AppColors.text,
+                        ),
                       ),
                     ),
                   ),
-                  Icon(
-                    Icons.expand_more_rounded,
-                    size: 16,
-                    color: AppColors.text,
-                  ),
+                  // En el celular ese ancho lo necesita la fecha completa.
+                  if (!context.isCompact)
+                    Icon(
+                      Icons.expand_more_rounded,
+                      size: 16,
+                      color: AppColors.text,
+                    ),
                 ],
               ),
             ),
@@ -901,13 +918,17 @@ class _MemberStickerChipState extends State<_MemberStickerChip> {
                   color: AppColors.text,
                 ),
                 const SizedBox(width: AppDimens.spaceXs),
-                Text(
-                  widget.label.toUpperCase(),
-                  style: TextStyle(
-                    fontSize: 11,
-                    fontWeight: FontWeight.w900,
-                    letterSpacing: 0.6,
-                    color: AppColors.text,
+                Flexible(
+                  child: Text(
+                    widget.label.toUpperCase(),
+                    maxLines: 2,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                      fontSize: 11,
+                      fontWeight: FontWeight.w900,
+                      letterSpacing: 0.6,
+                      color: AppColors.text,
+                    ),
                   ),
                 ),
               ],

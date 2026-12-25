@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -10,6 +11,7 @@ import '../../core/services/session_manager.dart';
 import '../../core/services/social_service.dart';
 import '../../core/theme/app_theme.dart';
 import '../../core/widgets/app_error_dialog.dart';
+import '../../core/widgets/neobrutalism.dart';
 import '../groups/group_refresh.dart';
 
 // Chat grupal con Stream: token real de GET /groups/:id/stream-token,
@@ -253,30 +255,31 @@ class _GroupChatScreenState extends State<GroupChatScreen>
     return Scaffold(
       backgroundColor: AppColors.bg,
       body: SafeArea(
-        child: Column(
-          children: [
-            _buildHeader(isDesktop),
-            Expanded(
-              child: Container(
-                margin: EdgeInsets.symmetric(
-                  horizontal: isDesktop ? 24 : 12,
-                  vertical: 8,
-                ),
-                decoration: BoxDecoration(
-                  color: AppColors.surface,
-                  border: Border.all(
-                    color: AppColors.outline,
-                    width: AppDimens.borderWidth,
+        child: LayoutBuilder(
+          builder: (context, box) => Column(
+            children: [
+              // Con el celular acostado, el poco alto es para los mensajes.
+              if (box.maxHeight >= 240) _buildHeader(isDesktop),
+              Expanded(
+                child: Container(
+                  margin: EdgeInsets.symmetric(
+                    horizontal: isDesktop ? 24 : 12,
+                    vertical: 8,
                   ),
-                  borderRadius: BorderRadius.circular(AppDimens.radius),
-                  boxShadow: [
-                    AppShadows.hard3,
-                  ],
+                  decoration: BoxDecoration(
+                    color: AppColors.surface,
+                    border: Border.all(
+                      color: AppColors.outline,
+                      width: AppDimens.borderWidth,
+                    ),
+                    borderRadius: BorderRadius.circular(AppDimens.radius),
+                    boxShadow: [AppShadows.hard3],
+                  ),
+                  child: _buildBody(),
                 ),
-                child: _buildBody(),
               ),
-            ),
-          ],
+            ],
+          ),
         ),
       ),
     );
@@ -289,59 +292,57 @@ class _GroupChatScreenState extends State<GroupChatScreen>
         horizontal: isDesktop ? 24 : 16,
         vertical: 12,
       ),
-      child: Row(
-        children: [
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(
-                  'CHAT GRUPAL',
-                  style: TextStyle(
-                    fontSize: 18,
-                    fontWeight: FontWeight.w900,
-                    color: AppColors.text,
-                    letterSpacing: -0.5,
-                  ),
-                ),
-                Text(
-                  'Conversación del grupo',
-                  style: TextStyle(
-                    fontSize: 12,
-                    fontWeight: FontWeight.w700,
-                    color: AppColors.muted,
-                  ),
-                ),
-              ],
+      child: NeobrutalistTitleRow(
+        gap: 0,
+        title: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(
+              'CHAT GRUPAL',
+              style: TextStyle(
+                fontSize: 18,
+                fontWeight: FontWeight.w900,
+                color: AppColors.text,
+                letterSpacing: -0.5,
+              ),
             ),
+            Text(
+              'Conversación del grupo',
+              style: TextStyle(
+                fontSize: 12,
+                fontWeight: FontWeight.w700,
+                color: AppColors.muted,
+              ),
+            ),
+          ],
+        ),
+        trailing: Container(
+          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+          decoration: BoxDecoration(
+            color: AppColors.bg,
+            border: Border.all(color: AppColors.outline, width: 2),
+            borderRadius: BorderRadius.circular(20),
           ),
-          Container(
-            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
-            decoration: BoxDecoration(
-              color: AppColors.bg,
-              border: Border.all(color: AppColors.outline, width: 2),
-              borderRadius: BorderRadius.circular(20),
-            ),
-            child: Row(
-              children: [
-                Icon(
-                  Icons.circle,
-                  size: 8,
-                  color: live ? AppColors.success : AppColors.error,
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Icon(
+                Icons.circle,
+                size: 8,
+                color: live ? AppColors.success : AppColors.error,
+              ),
+              const SizedBox(width: 6),
+              Text(
+                live ? 'EN LÍNEA' : 'DESCONECTADO',
+                style: TextStyle(
+                  fontSize: 10,
+                  fontWeight: FontWeight.w900,
+                  color: AppColors.text,
                 ),
-                const SizedBox(width: 6),
-                Text(
-                  live ? 'EN LÍNEA' : 'DESCONECTADO',
-                  style: TextStyle(
-                    fontSize: 10,
-                    fontWeight: FontWeight.w900,
-                    color: AppColors.text,
-                  ),
-                ),
-              ],
-            ),
+              ),
+            ],
           ),
-        ],
+        ),
       ),
     );
   }
@@ -391,32 +392,41 @@ class _GroupChatScreenState extends State<GroupChatScreen>
           ),
         );
       case _ChatPhase.live:
-        return Column(
-          children: [
-            Expanded(
-              child: _messages.isEmpty
-                  ? Center(
-                      child: Text(
-                        'Aún no hay mensajes. Escribe el primero.',
-                        textAlign: TextAlign.center,
-                        style: TextStyle(
-                          fontSize: 12,
-                          fontWeight: FontWeight.w600,
-                          color: AppColors.mutedStrong,
+        return LayoutBuilder(
+          builder: (context, box) => Column(
+            children: [
+              Expanded(
+                child: _messages.isEmpty
+                    ? Center(
+                        child: Text(
+                          'Aún no hay mensajes. Escribe el primero.',
+                          textAlign: TextAlign.center,
+                          style: TextStyle(
+                            fontSize: 12,
+                            fontWeight: FontWeight.w600,
+                            color: AppColors.mutedStrong,
+                          ),
                         ),
+                      )
+                    : ListView.builder(
+                        controller: _scroll,
+                        padding: const EdgeInsets.all(12),
+                        itemCount: _messages.length,
+                        itemBuilder: (context, i) =>
+                            _MessageBubble(message: _messages[i]),
                       ),
-                    )
-                  : ListView.builder(
-                      controller: _scroll,
-                      padding: const EdgeInsets.all(12),
-                      itemCount: _messages.length,
-                      itemBuilder: (context, i) =>
-                          _MessageBubble(message: _messages[i]),
-                    ),
-            ),
-            Divider(color: AppColors.border, thickness: 2, height: 1),
-            _buildInput(),
-          ],
+              ),
+              Divider(color: AppColors.border, thickness: 2, height: 1),
+              // Un mensaje de varias líneas se desplaza dentro de su campo
+              // cuando el teclado deja poco alto.
+              ConstrainedBox(
+                constraints: BoxConstraints(
+                  maxHeight: math.max(0, box.maxHeight - 1),
+                ),
+                child: _buildInput(),
+              ),
+            ],
+          ),
         );
     }
   }

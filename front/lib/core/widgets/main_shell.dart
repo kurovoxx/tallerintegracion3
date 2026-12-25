@@ -22,6 +22,8 @@ import '../../features/study/study_zone_screen.dart';
 import '../models/social_models.dart';
 import '../models/profile_models.dart';
 import '../services/profile_service.dart';
+import '../services/mobile_notifications.dart';
+import '../services/session_manager.dart';
 import '../services/social_service.dart';
 import '../theme/app_theme.dart';
 import 'color_mode_toggle.dart';
@@ -90,6 +92,10 @@ class _MainShellState extends State<MainShell> {
   late int _selectedIndex;
   bool _isCollapsed = false;
   final GlobalKey<ScaffoldState> _scaffoldKey = GlobalKey<ScaffoldState>();
+
+  /// Al girar el celular el menú pasa de cajón a barra lateral: con la misma
+  /// clave, la página conserva lo escrito, la posición y la pestaña abierta.
+  final GlobalKey _canvasKey = GlobalKey();
   final GlobalKey<AllNotesScreenState> _notesKey =
       GlobalKey<AllNotesScreenState>();
 
@@ -107,6 +113,7 @@ class _MainShellState extends State<MainShell> {
   int _unreadNotifications = 0;
   bool _loadingUnread = false;
   Timer? _unreadTimer;
+  AppLifecycleListener? _notificationLifecycle;
 
   @override
   void initState() {
@@ -123,6 +130,15 @@ class _MainShellState extends State<MainShell> {
     _loadSidebar();
     _loadProfile();
     _loadPlatformRole();
+    if (MobileNotifications.supported) {
+      final push = MobileNotifications.instance.push;
+      push.inboxRequested.addListener(_openPush);
+      push.tokenChanged.addListener(_loadUnreadNotifications);
+      WidgetsBinding.instance.addPostFrameCallback((_) => _openPush());
+      _notificationLifecycle = AppLifecycleListener(
+        onResume: _loadUnreadNotifications,
+      );
+    }
     _loadUnreadNotifications();
     _unreadTimer = Timer.periodic(
       const Duration(minutes: 1),
@@ -157,11 +173,25 @@ class _MainShellState extends State<MainShell> {
     _loadSidebar();
   }
 
+  void _openPush() {
+    final request = MobileNotifications.instance.push.inboxRequested;
+    if (!mounted || !request.value) return;
+    request.value = false;
+    _openInbox();
+  }
+
+  bool _inboxOpen = false;
   void _openInbox() async {
+    if (_inboxOpen) return;
+    _inboxOpen = true;
     await showNeobrutalistDialog<void>(
       context: context,
-      dialog: NotificationInbox(service: _social),
+      dialog: NotificationInbox(
+        service: _social,
+        onEnabled: _loadUnreadNotifications,
+      ),
     );
+    _inboxOpen = false;
     // Marcar leídas o eliminar dentro del diálogo cambia el puntito.
     if (!mounted) return;
     await _loadUnreadNotifications();
@@ -172,6 +202,7 @@ class _MainShellState extends State<MainShell> {
   Future<void> _loadUnreadNotifications() async {
     if (_loadingUnread) return;
     _loadingUnread = true;
+    final user = SessionManager.currentUserId;
     try {
       // En paralelo: además de bajar latencia, comparte la petición de
       // invitaciones con la pantalla de Inicio si coincide al arrancar.
@@ -184,6 +215,16 @@ class _MainShellState extends State<MainShell> {
       if (unread != _unreadNotifications) {
         setState(() => _unreadNotifications = unread);
       }
+      if (MobileNotifications.supported &&
+          user != null &&
+          user == SessionManager.currentUserId) {
+        await MobileNotifications.instance.sync(
+          user,
+          items,
+          invitations,
+          jwt: SessionManager.token,
+        );
+      }
     } catch (_) {
       // Silencioso: el indicador se reintenta en el próximo ciclo.
     } finally {
@@ -194,6 +235,12 @@ class _MainShellState extends State<MainShell> {
   @override
   void dispose() {
     _unreadTimer?.cancel();
+    _notificationLifecycle?.dispose();
+    if (MobileNotifications.supported) {
+      final push = MobileNotifications.instance.push;
+      push.inboxRequested.removeListener(_openPush);
+      push.tokenChanged.removeListener(_loadUnreadNotifications);
+    }
     ProfileService.current.removeListener(_onProfileChanged);
     SocialService.groupsChanged.removeListener(_onGroupsChanged);
     if (widget._serviceOverride == null) _social.dispose();
@@ -410,15 +457,22 @@ class _MainShellState extends State<MainShell> {
     return Scaffold(
       key: _scaffoldKey,
       backgroundColor: AppColors.bg,
-      appBar: _buildAppBar(isDesktop: isDesktop),
+      appBar: context.isShort && context.keyboardLeavesNoRoom
+          ? null
+          : _buildAppBar(isDesktop: isDesktop),
       drawer: isDesktop ? null : _buildDrawer(),
       // El FAB de creación es contextual: solo en la pestaña de Notas.
       floatingActionButton: isCompact && _selectedIndex == _notesIndex
           ? NeobrutalistFab(tooltip: 'Nueva Nota', onPressed: _openNoteDialog)
           : null,
-      body: _buildBody(
-        isDesktop: isDesktop,
-        showRail: breakpoint == AppBreakpoint.medium,
+      body: SafeArea(
+        left: false,
+        right: false,
+        bottom: false,
+        child: _buildBody(
+          isDesktop: isDesktop,
+          showRail: breakpoint == AppBreakpoint.medium,
+        ),
       ),
     );
   }
@@ -479,15 +533,18 @@ class _MainShellState extends State<MainShell> {
           ),
           const SizedBox(width: AppDimens.spaceSm),
           Flexible(
-            child: Text(
-              'SIGMA ACADEMY',
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-              style: TextStyle(
-                fontWeight: FontWeight.w900,
-                fontSize: 16,
-                color: AppColors.appBarFg,
-                letterSpacing: -0.5,
+            // En pantallas angostas el nombre se achica en vez de cortarse.
+            child: FittedBox(
+              fit: BoxFit.scaleDown,
+              child: Text(
+                'SIGMA ACADEMY',
+                maxLines: 1,
+                style: TextStyle(
+                  fontWeight: FontWeight.w900,
+                  fontSize: 16,
+                  color: AppColors.appBarFg,
+                  letterSpacing: -0.5,
+                ),
               ),
             ),
           ),
@@ -533,6 +590,9 @@ class _MainShellState extends State<MainShell> {
     final width = collapsed
         ? AppDimens.sidebarCollapsed
         : AppDimens.sidebarExpanded;
+    // Con el celular acostado la cámara queda de este lado: la barra reserva
+    // ese espacio y la página no lo vuelve a descontar.
+    final cutout = MediaQuery.paddingOf(context).left;
 
     return Row(
       crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -540,7 +600,7 @@ class _MainShellState extends State<MainShell> {
         AnimatedContainer(
           duration: AppMotion.expand,
           curve: AppMotion.shell,
-          width: width,
+          width: width + cutout,
           decoration: BoxDecoration(
             color: AppColors.surface,
             border: Border(
@@ -552,15 +612,28 @@ class _MainShellState extends State<MainShell> {
             // Hard-edge sin blur: el borde de tinta proyecta sombra sólida.
             boxShadow: <BoxShadow>[AppShadows.hardRight],
           ),
-          child: _buildSidebarContent(isCollapsed: collapsed),
+          child: SafeArea(
+            top: false,
+            right: false,
+            child: _buildSidebarContent(isCollapsed: collapsed),
+          ),
         ),
-        Expanded(child: _buildCanvas()),
+        Expanded(
+          child: Builder(
+            builder: (context) => MediaQuery.removePadding(
+              context: context,
+              removeLeft: true,
+              child: _buildCanvas(),
+            ),
+          ),
+        ),
       ],
     );
   }
 
   Widget _buildCanvas() {
     return MaxWidthContainer(
+      key: _canvasKey,
       padding: EdgeInsets.zero,
       child: _pages[_selectedIndex],
     );
@@ -581,14 +654,34 @@ class _MainShellState extends State<MainShell> {
   }
 
   Widget _buildSidebarContent({required bool isCollapsed}) {
+    final footer = <Widget>[
+      Divider(
+        color: AppColors.border,
+        thickness: AppDimens.borderWidth,
+        height: 1,
+      ),
+      _buildProfileFooter(isCollapsed: isCollapsed),
+    ];
+    // Con el celular acostado el perfil va al final de la lista: fijo, le
+    // quitaba al menú un tercio del alto.
+    final footerInList = context.isShort;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: <Widget>[
         Expanded(
           child: ListView.builder(
             padding: const EdgeInsets.symmetric(vertical: AppDimens.spaceSm),
-            itemCount: _navItems.length,
+            itemCount: _navItems.length + (footerInList ? 1 : 0),
             itemBuilder: (BuildContext context, int index) {
+              if (index == _navItems.length) {
+                return Padding(
+                  padding: const EdgeInsets.only(top: AppDimens.spaceSm),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: footer,
+                  ),
+                );
+              }
               final item = _navItems[index];
               final isSelected = item.pageIndex == _selectedIndex;
               final showSectionHeader =
@@ -627,12 +720,7 @@ class _MainShellState extends State<MainShell> {
             },
           ),
         ),
-        Divider(
-          color: AppColors.border,
-          thickness: AppDimens.borderWidth,
-          height: 1,
-        ),
-        _buildProfileFooter(isCollapsed: isCollapsed),
+        if (!footerInList) ...footer,
       ],
     );
   }

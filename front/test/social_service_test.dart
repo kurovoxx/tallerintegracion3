@@ -298,6 +298,186 @@ void main() {
     expect(d.description, 'Desc real');
   });
 
+  test('createTodo/updateTodo/createSprintTask/updateSprintTask envían description', () async {
+    SessionManager.saveSession('jwt-test', {'id': 'u'});
+    addTearDown(SessionManager.clear);
+    const gid = '11111111-1111-1111-1111-111111111111';
+    const tid = '22222222-2222-4222-8222-222222222222';
+    final bodies = <Map<String, dynamic>>[];
+    final service = SocialService(
+      client: MockClient((request) async {
+        bodies.add(jsonDecode(request.body) as Map<String, dynamic>);
+        final task = {
+          'id': tid,
+          'group_id': gid,
+          'board_id': 'board',
+          'board_name': 'General',
+          'sheet_id': 'sheet',
+          'title': 'T',
+          'status': 'todo',
+          'assigned_to': 'u',
+          'description': null,
+        };
+        return http.Response(
+          jsonEncode({'data': task}),
+          request.method == 'POST' ? 201 : 200,
+          headers: {'content-type': 'application/json'},
+        );
+      }),
+    );
+    addTearDown(service.dispose);
+
+    final todo = await service.createTodo(
+      groupId: gid,
+      title: 'T',
+      description: '  Detalle kanban  ',
+    );
+    expect(todo.description, isNull);
+    expect(bodies.last['description'], 'Detalle kanban');
+
+    await service.createTodo(groupId: gid, title: 'T');
+    expect(bodies.last.containsKey('description'), isFalse);
+
+    await service.updateTodo(
+      groupId: gid,
+      taskId: tid,
+      status: 'done',
+      description: '',
+    );
+    expect(bodies.last['status'], 'done');
+    expect(bodies.last['description'], '');
+
+    await service.updateTodo(groupId: gid, taskId: tid, status: 'todo');
+    expect(bodies.last.containsKey('description'), isFalse);
+
+    await service.createSprintTask(
+      groupId: gid,
+      title: 'T',
+      assignedTo: 'u',
+      description: '  Detalle sprint  ',
+    );
+    expect(bodies.last['description'], 'Detalle sprint');
+
+    await service.createSprintTask(
+      groupId: gid,
+      title: 'T',
+      assignedTo: 'u',
+    );
+    expect(bodies.last.containsKey('description'), isFalse);
+
+    await service.updateSprintTask(
+      groupId: gid,
+      taskId: tid,
+      title: 'Otro',
+      description: '  Nuevo  ',
+    );
+    expect(bodies.last['title'], 'Otro');
+    expect(bodies.last['description'], 'Nuevo');
+
+    await service.updateSprintTask(
+      groupId: gid,
+      taskId: tid,
+      title: 'Otro',
+    );
+    expect(bodies.last.containsKey('description'), isFalse);
+  });
+
+  test('errores con code raíz se propagan con mensaje del backend', () async {
+    SessionManager.saveSession('jwt-test', {'id': 'u'});
+    addTearDown(SessionManager.clear);
+    const gid = '11111111-1111-1111-1111-111111111111';
+    var calls = 0;
+    final service = SocialService(
+      client: MockClient((request) async {
+        calls++;
+        const headers = {'content-type': 'application/json; charset=utf-8'};
+        if (calls == 1) {
+          return http.Response(
+            jsonEncode(<String, dynamic>{
+              'error': 'El título no puede superar los 300 caracteres.',
+              'code': 'title_too_long',
+            }),
+            400,
+            headers: headers,
+          );
+        }
+        if (calls == 2) {
+          return http.Response(
+            jsonEncode(<String, dynamic>{
+              'error': 'El título es obligatorio.',
+              'code': 'invalid_title',
+            }),
+            400,
+            headers: headers,
+          );
+        }
+        if (calls == 3) {
+          return http.Response(
+            jsonEncode(<String, dynamic>{
+              'error': 'sin permiso',
+              'code': 'forbidden',
+            }),
+            403,
+            headers: headers,
+          );
+        }
+        return http.Response(
+          jsonEncode(<String, dynamic>{
+            'error': {'code': 'nested_code', 'message': 'Error anidado'},
+          }),
+          400,
+          headers: headers,
+        );
+      }),
+    );
+    addTearDown(service.dispose);
+
+    await expectLater(
+      service.createTodo(groupId: gid, title: 'T', description: 'D'),
+      throwsA(
+        isA<SocialApiException>()
+            .having((e) => e.statusCode, 'statusCode', 400)
+            .having((e) => e.code, 'code', 'title_too_long')
+            .having(
+              (e) => e.message,
+              'message',
+              'El título no puede superar los 300 caracteres.',
+            ),
+      ),
+    );
+    await expectLater(
+      service.updateTodo(groupId: gid, taskId: 't1', title: 'T'),
+      throwsA(
+        isA<SocialApiException>()
+            .having((e) => e.statusCode, 'statusCode', 400)
+            .having((e) => e.code, 'code', 'invalid_title')
+            .having((e) => e.message, 'message', 'El título es obligatorio.'),
+      ),
+    );
+    await expectLater(
+      service.createTodo(groupId: gid, title: 'T'),
+      throwsA(
+        isA<SocialApiException>()
+            .having((e) => e.statusCode, 'statusCode', 403)
+            .having((e) => e.code, 'code', 'forbidden')
+            .having(
+              (e) => e.message,
+              'message',
+              'Acceso denegado (403). Debes ser miembro del grupo.',
+            ),
+      ),
+    );
+    await expectLater(
+      service.createTodo(groupId: gid, title: 'T'),
+      throwsA(
+        isA<SocialApiException>()
+            .having((e) => e.statusCode, 'statusCode', 400)
+            .having((e) => e.code, 'code', 'nested_code')
+            .having((e) => e.message, 'message', 'Error anidado'),
+      ),
+    );
+  });
+
   test('sin sesión lanza no_session sin hacer HTTP', () async {
     SessionManager.clear();
     var calls = 0;

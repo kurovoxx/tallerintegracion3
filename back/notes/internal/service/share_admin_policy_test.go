@@ -19,19 +19,19 @@ func TestShare_SoloAdminsDelGrupo(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := svc.Share(ctx, member, noteM.ID, group, "link"); err == nil {
+	if _, err := svc.Share(ctx, member, noteM.ID, group, "restricted"); err == nil {
 		t.Fatal("un miembro común no debe poder compartir")
 	} else if se, ok := err.(*ServiceError); !ok || se.Code != "forbidden" {
 		t.Fatalf("esperaba forbidden, got %v", err)
 	}
 
 	noteS, _ := svc.Create(ctx, stranger, "De extraño", nil, "private", stringPtr("x"), "")
-	if _, err := svc.Share(ctx, stranger, noteS.ID, group, "link"); err == nil {
+	if _, err := svc.Share(ctx, stranger, noteS.ID, group, "restricted"); err == nil {
 		t.Fatal("un no miembro no debe poder compartir")
 	}
 
 	noteA, _ := svc.Create(ctx, admin, "De admin", nil, "private", stringPtr("x"), "")
-	shared, err := svc.Share(ctx, admin, noteA.ID, group, "link")
+	shared, err := svc.Share(ctx, admin, noteA.ID, group, "restricted")
 	if err != nil {
 		t.Fatalf("el admin sí puede compartir: %v", err)
 	}
@@ -53,7 +53,7 @@ func TestShare_MiembroConPermisoDelegado(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	shared, err := svc.Share(ctx, sharer, n.ID, group, "link")
+	shared, err := svc.Share(ctx, sharer, n.ID, group, "restricted")
 	if err != nil {
 		t.Fatalf("el miembro con permiso delegado debe poder compartir: %v", err)
 	}
@@ -62,7 +62,7 @@ func TestShare_MiembroConPermisoDelegado(t *testing.T) {
 	}
 
 	n2, _ := svc.Create(ctx, other, "Sin permiso", nil, "private", stringPtr("x"), "")
-	if _, err := svc.Share(ctx, other, n2.ID, group, "link"); err == nil {
+	if _, err := svc.Share(ctx, other, n2.ID, group, "restricted"); err == nil {
 		t.Fatal("un miembro sin permiso no debe poder compartir")
 	}
 }

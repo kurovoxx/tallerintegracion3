@@ -140,7 +140,9 @@ spec:
           resources:
             requests: {cpu: 25m, memory: 64Mi}
             limits: {cpu: 100m, memory: 128Mi}
-          envFrom: [{secretRef: {name: ti3-secrets}}]
+          # ti3-fcm (opcional): push móvil, solo para Social.
+          # Ver documentation/notificaciones_moviles.md.
+          envFrom: [{secretRef: {name: ti3-secrets}}, {secretRef: {name: ti3-fcm, optional: true}}]
           env:
             - {name: PORT, value: "8083"}
             - {name: SOCIAL_PORT, value: "8083"}

@@ -703,13 +703,22 @@ class _HomeScreenState extends State<HomeScreen> {
               const SizedBox(height: AppDimens.spaceMd),
           ],
           if (visibleGroups.isNotEmpty)
-            _responsiveGrid(
-              maxColumns: 3,
-              minItemWidth: 150,
-              children: [
-                for (final group in visibleGroups) _buildGroupCard(group),
-              ],
-            ),
+            if (context.isCompact)
+              // Mismo alto por fila aunque un nombre ocupe dos líneas.
+              NeobrutalistTileGrid(
+                minTileWidth: 150,
+                children: [
+                  for (final group in visibleGroups) _buildGroupCard(group),
+                ],
+              )
+            else
+              _responsiveGrid(
+                maxColumns: 3,
+                minItemWidth: 150,
+                children: [
+                  for (final group in visibleGroups) _buildGroupCard(group),
+                ],
+              ),
           if (hiddenGroups > 0) ...[
             const SizedBox(height: AppDimens.spaceSm),
             Text(
@@ -821,6 +830,18 @@ class _HomeScreenState extends State<HomeScreen> {
   Widget _buildGroupCard(GroupCard group) {
     final isAdmin = group.role == 'admin';
     final description = (group.description ?? '').trim();
+    // En el celular el nombre va debajo de los íconos, con todo el ancho.
+    final compact = context.isCompact;
+    final name = Text(
+      group.name,
+      maxLines: compact ? 2 : 1,
+      overflow: TextOverflow.ellipsis,
+      style: TextStyle(
+        fontSize: 12.5,
+        fontWeight: FontWeight.w900,
+        color: AppColors.text,
+      ),
+    );
     final card = Container(
       key: ValueKey('home-group-${group.groupId}'),
       padding: const EdgeInsets.all(AppDimens.spaceMd),
@@ -839,22 +860,12 @@ class _HomeScreenState extends State<HomeScreen> {
             children: [
               Icon(Icons.group_outlined, size: 16, color: AppColors.text),
               const SizedBox(width: AppDimens.spaceXs),
-              Expanded(
-                child: Text(
-                  group.name,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: TextStyle(
-                    fontSize: 12.5,
-                    fontWeight: FontWeight.w900,
-                    color: AppColors.text,
-                  ),
-                ),
-              ),
+              Expanded(child: compact ? const SizedBox.shrink() : name),
               const SizedBox(width: AppDimens.spaceXs),
               Icon(Icons.north_east_rounded, size: 14, color: AppColors.text),
             ],
           ),
+          if (compact) ...[const SizedBox(height: 6), name],
           const SizedBox(height: 6),
           Text(
             description.isNotEmpty
@@ -1141,29 +1152,31 @@ class _HomeScreenState extends State<HomeScreen> {
               ),
               boxShadow: AppShadows.badge,
             ),
-            child: Column(
-              mainAxisAlignment: MainAxisAlignment.center,
-              children: [
-                Text(
-                  day,
-                  style: TextStyle(
-                    fontSize: 16,
-                    fontWeight: FontWeight.w900,
-                    height: 1,
-                    color: AppColors.text,
+            child: FittedBox(
+              fit: BoxFit.scaleDown,
+              child: Column(
+                children: [
+                  Text(
+                    day,
+                    style: TextStyle(
+                      fontSize: 16,
+                      fontWeight: FontWeight.w900,
+                      height: 1,
+                      color: AppColors.text,
+                    ),
                   ),
-                ),
-                const SizedBox(height: 2),
-                Text(
-                  month,
-                  style: TextStyle(
-                    fontSize: 8,
-                    fontWeight: FontWeight.w900,
-                    letterSpacing: 0.4,
-                    color: AppColors.text,
+                  const SizedBox(height: 2),
+                  Text(
+                    month,
+                    style: TextStyle(
+                      fontSize: 8,
+                      fontWeight: FontWeight.w900,
+                      letterSpacing: 0.4,
+                      color: AppColors.text,
+                    ),
                   ),
-                ),
-              ],
+                ],
+              ),
             ),
           ),
           const SizedBox(width: AppDimens.spaceMd),

@@ -374,6 +374,7 @@ class _GroupGitHubTabState extends State<GroupGitHubTab>
                     child: NeobrutalistButton(
                       key: ValueKey('github-repo-${repo.fullName}'),
                       label: repo.fullName,
+                      labelLines: 3,
                       icon: repo.isPrivate
                           ? Icons.lock_rounded
                           : Icons.public_rounded,

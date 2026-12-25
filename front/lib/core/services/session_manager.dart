@@ -1,7 +1,10 @@
+import 'dart:async';
 import 'dart:convert';
 
 import 'package:flutter/foundation.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+
+import 'mobile_notifications.dart';
 
 enum TokenUpdateResult {
   rotationAppliedAndPersisted,
@@ -176,11 +179,17 @@ class SessionManager {
   }
 
   static Future<void> clear() async {
+    final previousToken = _token;
     _token = null;
     _refreshToken = null;
     _user = null;
     _rememberMe = false;
     revision.value++;
+    // Sin esperar: da de baja el push por red y no debe demorar el cierre de
+    // sesión. Si la app se cierra antes, main() repite la limpieza al arrancar.
+    unawaited(
+      MobileNotifications.instance.clearOtherSession(null, jwt: previousToken),
+    );
     await _serializePersistence(() async {
       final preferences = await SharedPreferences.getInstance();
       await _clearPersistence(preferences);

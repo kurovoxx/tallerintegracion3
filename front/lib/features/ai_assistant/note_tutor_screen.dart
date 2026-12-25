@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:math' as math;
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
@@ -718,7 +719,9 @@ class _NoteTutorScreenState extends State<NoteTutorScreen> {
       backgroundColor: Colors.transparent,
       builder: (sheetContext) => StatefulBuilder(
         builder: (context, setSheet) => Padding(
-          padding: const EdgeInsets.all(AppDimens.gutter),
+          padding:
+              const EdgeInsets.all(AppDimens.gutter) +
+              EdgeInsets.only(bottom: MediaQuery.paddingOf(context).bottom),
           child: ConstrainedBox(
             constraints: BoxConstraints(
               maxHeight: MediaQuery.sizeOf(context).height * 0.7,
@@ -1029,18 +1032,29 @@ class _NoteTutorScreenState extends State<NoteTutorScreen> {
 
   @override
   Widget build(BuildContext context) {
+    final typing = MediaQuery.viewInsetsOf(context).bottom > 0;
     return Scaffold(
       backgroundColor: AppColors.bg,
       body: SafeArea(
         child: LayoutBuilder(
           builder: (context, box) {
             final wide = box.maxWidth >= kNoteTutorWideLayout;
+            // Celular acostado con el teclado abierto: solo cabe la pregunta.
+            final scale = MediaQuery.textScalerOf(context).scale(14) / 14;
+            final tight = typing && box.maxHeight < 240 * scale;
             final chat = Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: <Widget>[
-                _buildHeader(wide: wide),
+                if (!tight) _buildHeader(wide: wide),
                 Expanded(child: _buildConversation()),
-                _buildComposer(),
+                // Una pregunta larga se desplaza dentro del campo en vez de
+                // salirse de la pantalla.
+                ConstrainedBox(
+                  constraints: BoxConstraints(
+                    maxHeight: math.max(0, box.maxHeight - 1),
+                  ),
+                  child: _buildComposer(tight: tight),
+                ),
               ],
             );
             if (!wide) {
@@ -1688,7 +1702,7 @@ class _NoteTutorScreenState extends State<NoteTutorScreen> {
     );
   }
 
-  Widget _buildComposer() {
+  Widget _buildComposer({required bool tight}) {
     final length = _input.text.characters.length;
     return Container(
       decoration: BoxDecoration(
@@ -1707,67 +1721,74 @@ class _NoteTutorScreenState extends State<NoteTutorScreen> {
         AppDimens.spaceMd,
       ),
       child: Column(
+        mainAxisSize: MainAxisSize.min,
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: <Widget>[
-          Row(
-            crossAxisAlignment: CrossAxisAlignment.end,
-            children: <Widget>[
-              Expanded(
-                child: CallbackShortcuts(
-                  // Enter envía; Shift+Enter inserta un salto de línea.
-                  bindings: <ShortcutActivator, VoidCallback>{
-                    const SingleActivator(LogicalKeyboardKey.enter): () {
-                      if (_canSend) _send();
+          Flexible(
+            child: Row(
+              crossAxisAlignment: CrossAxisAlignment.end,
+              children: <Widget>[
+                Expanded(
+                  child: CallbackShortcuts(
+                    // Enter envía; Shift+Enter inserta un salto de línea.
+                    bindings: <ShortcutActivator, VoidCallback>{
+                      const SingleActivator(LogicalKeyboardKey.enter): () {
+                        if (_canSend) _send();
+                      },
+                      const SingleActivator(
+                        LogicalKeyboardKey.numpadEnter,
+                      ): () {
+                        if (_canSend) _send();
+                      },
                     },
-                    const SingleActivator(LogicalKeyboardKey.numpadEnter): () {
-                      if (_canSend) _send();
-                    },
-                  },
-                  child: TextField(
-                    key: const Key('note-tutor-input'),
-                    controller: _input,
-                    focusNode: _focus,
-                    enabled: !_blocked,
-                    minLines: 1,
-                    maxLines: 5,
-                    maxLength: kNoteTutorMaxQuestionChars,
-                    maxLengthEnforcement: MaxLengthEnforcement.enforced,
-                    keyboardType: TextInputType.multiline,
-                    textInputAction: TextInputAction.newline,
-                    buildCounter:
-                        (
-                          _, {
-                          required int currentLength,
-                          required bool isFocused,
-                          required int? maxLength,
-                        }) => null,
-                    style: TextStyle(
-                      fontSize: 14,
-                      fontWeight: FontWeight.w600,
-                      color: AppColors.text,
-                    ),
-                    decoration: appInputDecoration(
-                      _blocked
-                          ? 'El tutor no está disponible para este apunte'
-                          : 'Pregunta sobre este apunte…',
+                    child: TextField(
+                      key: const Key('note-tutor-input'),
+                      controller: _input,
+                      focusNode: _focus,
+                      enabled: !_blocked,
+                      minLines: 1,
+                      maxLines: 5,
+                      maxLength: kNoteTutorMaxQuestionChars,
+                      maxLengthEnforcement: MaxLengthEnforcement.enforced,
+                      keyboardType: TextInputType.multiline,
+                      textInputAction: TextInputAction.newline,
+                      buildCounter:
+                          (
+                            _, {
+                            required int currentLength,
+                            required bool isFocused,
+                            required int? maxLength,
+                          }) => null,
+                      style: TextStyle(
+                        fontSize: 14,
+                        fontWeight: FontWeight.w600,
+                        color: AppColors.text,
+                      ),
+                      decoration: appInputDecoration(
+                        _blocked
+                            ? 'El tutor no está disponible para este apunte'
+                            : 'Pregunta sobre este apunte…',
+                      ),
                     ),
                   ),
                 ),
-              ),
-              const SizedBox(width: AppDimens.spaceSm),
-              NeobrutalistButton(
-                key: const Key('note-tutor-send'),
-                label: _sending
-                    ? (_reading.isNotEmpty ? 'Leyendo adjuntos…' : 'Pensando…')
-                    : 'Preguntar',
-                icon: Icons.send_rounded,
-                semanticLabel: 'Enviar pregunta al tutor de IA',
-                onPressed: _canSend ? () => _send() : null,
-              ),
-            ],
+                const SizedBox(width: AppDimens.spaceSm),
+                NeobrutalistButton(
+                  key: const Key('note-tutor-send'),
+                  label: _sending
+                      ? (_reading.isNotEmpty
+                            ? 'Leyendo adjuntos…'
+                            : 'Pensando…')
+                      : 'Preguntar',
+                  icon: Icons.send_rounded,
+                  semanticLabel: 'Enviar pregunta al tutor de IA',
+                  onPressed: _canSend ? () => _send() : null,
+                ),
+              ],
+            ),
           ),
           // Indicación discreta: cómo pedir que lea los archivos del apunte.
-          if ((_attachmentStatus?.available ?? 0) > 0) ...<Widget>[
+          if (!tight && (_attachmentStatus?.available ?? 0) > 0) ...<Widget>[
             const SizedBox(height: AppDimens.spaceXs),
             Row(
               key: const Key('note-tutor-attachments-hint'),
@@ -1795,8 +1816,9 @@ class _NoteTutorScreenState extends State<NoteTutorScreen> {
               ],
             ),
           ],
-          if (_showKeyboardHint ||
-              length > kNoteTutorMaxQuestionChars * 0.8) ...<Widget>[
+          if (!tight &&
+              (_showKeyboardHint ||
+                  length > kNoteTutorMaxQuestionChars * 0.8)) ...<Widget>[
             const SizedBox(height: AppDimens.spaceXs),
             Row(
               children: <Widget>[

@@ -147,7 +147,8 @@ class _CurriculumScreenState extends State<CurriculumScreen> {
     try {
       await Future.delayed(const Duration(milliseconds: 620));
       if (await _loadFromBackend()) {
-        _syncWithCoursesService();
+        // Lo recién leído ya es la malla completa: no se mezcla con lo que
+        // tenga el servicio, que puede ser de ejemplo o más antiguo.
         if (!mounted) return;
         setState(() => _isLoading = false);
         return;
@@ -360,7 +361,10 @@ class _CurriculumScreenState extends State<CurriculumScreen> {
   /// Refleja en la malla el estado de los cursos registrados en Mis Cursos:
   /// los cursos que ya existen (por código o id) sincronizan su estado y
   /// créditos; los nuevos se insertan en el semestre en curso (6to).
+  /// Solo vale entre cursos de la misma malla: los de ejemplo nunca se mezclan
+  /// con los del backend, ni los de una cuenta con los de otra.
   void _syncWithCoursesService() {
+    if (CoursesService.instance.curriculumId != _curriculumId) return;
     final courses = CoursesService.instance.courses;
     if (courses.isEmpty) return;
     for (final course in courses) {
@@ -456,6 +460,7 @@ class _CurriculumScreenState extends State<CurriculumScreen> {
     final confirm = await showDialog<bool>(
       context: context,
       builder: (ctx) => AlertDialog(
+        insetPadding: const EdgeInsets.all(AppDimens.spaceXl),
         backgroundColor: AppColors.surface,
         shape: RoundedRectangleBorder(
           borderRadius: BorderRadius.circular(AppDimens.radius),
@@ -477,7 +482,7 @@ class _CurriculumScreenState extends State<CurriculumScreen> {
             color: AppColors.muted,
           ),
         ),
-        actions: [
+        actions: neobrutalistDialogActions(ctx, [
           NeobrutalistButton(
             label: 'Cancelar',
             variant: NeobrutalistButtonVariant.secondary,
@@ -488,7 +493,7 @@ class _CurriculumScreenState extends State<CurriculumScreen> {
             variant: NeobrutalistButtonVariant.danger,
             onPressed: () => Navigator.of(ctx).pop(true),
           ),
-        ],
+        ]),
       ),
     );
     if (confirm != true) return;
@@ -982,6 +987,7 @@ class _CurriculumScreenState extends State<CurriculumScreen> {
     final confirm = await showDialog<bool>(
       context: context,
       builder: (ctx) => AlertDialog(
+        insetPadding: const EdgeInsets.all(AppDimens.spaceXl),
         backgroundColor: AppColors.surface,
         shape: RoundedRectangleBorder(
           borderRadius: BorderRadius.circular(AppDimens.radius),
@@ -1003,7 +1009,7 @@ class _CurriculumScreenState extends State<CurriculumScreen> {
             color: AppColors.muted,
           ),
         ),
-        actions: [
+        actions: neobrutalistDialogActions(ctx, [
           NeobrutalistButton(
             label: 'Cancelar',
             variant: NeobrutalistButtonVariant.secondary,
@@ -1014,7 +1020,7 @@ class _CurriculumScreenState extends State<CurriculumScreen> {
             variant: NeobrutalistButtonVariant.danger,
             onPressed: () => Navigator.of(ctx).pop(true),
           ),
-        ],
+        ]),
       ),
     );
     if (confirm != true) return;
@@ -1063,6 +1069,15 @@ class _CurriculumScreenState extends State<CurriculumScreen> {
     final isDesktop = width > AppDimens.breakpointDesktop;
     final isMobile = width < _kMobileBreakpoint;
     final canPop = Navigator.of(context).canPop();
+    final padding = EdgeInsets.fromLTRB(
+      isDesktop ? AppDimens.spaceXl : AppDimens.spaceLg,
+      AppDimens.spaceXl,
+      isDesktop ? AppDimens.spaceXl : AppDimens.spaceLg,
+      AppDimens.spaceXxl,
+    );
+    // En el celular el margen va dentro del scroll: el contenido llega al
+    // borde inferior y no se recortan las sombras.
+    final scrollsAll = context.scrollsWholePage;
 
     return Scaffold(
       backgroundColor: AppColors.bg,
@@ -1071,13 +1086,9 @@ class _CurriculumScreenState extends State<CurriculumScreen> {
             ? _buildErrorState()
             : MaxWidthContainer(
                 maxWidth: AppDimens.contentMaxWidth,
-                padding: EdgeInsets.fromLTRB(
-                  isDesktop ? AppDimens.spaceXl : AppDimens.spaceLg,
-                  AppDimens.spaceXl,
-                  isDesktop ? AppDimens.spaceXl : AppDimens.spaceLg,
-                  AppDimens.spaceXxl,
-                ),
+                padding: scrollsAll ? EdgeInsets.zero : padding,
                 child: SingleChildScrollView(
+                  padding: scrollsAll ? padding : EdgeInsets.zero,
                   physics: const BouncingScrollPhysics(),
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -1148,10 +1159,12 @@ class _CurriculumScreenState extends State<CurriculumScreen> {
     }
     semesterKeys.sort();
 
-    // En móvil la columna se compacta (285 dp, 450 dp de alto) para que
-    // quepa cómodamente en pantallas de 360-412 dp de ancho; en desktop
-    // conserva los 350 dp de presencia técnica.
-    final columnHeight = isMobile ? 450.0 : 520.0;
+    // En móvil la columna se compacta (285 dp) para que quepa cómodamente en
+    // pantallas de 360-412 dp de ancho y mide lo que ocupan sus ramos: con un
+    // alto fijo, su lista interna se quedaba con el gesto y la página no bajaba.
+    // En desktop conserva los 350 dp de presencia técnica.
+    final scrollsAll = context.scrollsWholePage;
+    final columnHeight = scrollsAll ? null : 520.0;
     final columnWidth = isMobile
         ? _kSemesterColumnWidthMobile
         : _kSemesterColumnWidth;
@@ -1166,6 +1179,20 @@ class _CurriculumScreenState extends State<CurriculumScreen> {
         child: _buildSemesterControls(isMobile),
       ),
     ];
+    // Repinta los hilos al desplazar la malla o una columna.
+    final scroller = NotificationListener<Notification>(
+      onNotification: (n) {
+        if (n is ScrollNotification || n is ScrollMetricsNotification) {
+          _linkScrollTick.value++;
+        }
+        return false;
+      },
+      child: _buildSemesterScroller(
+        columns,
+        isDesktop: isDesktop,
+        isMobile: isMobile,
+      ),
+    );
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -1175,23 +1202,7 @@ class _CurriculumScreenState extends State<CurriculumScreen> {
           child: Stack(
             key: _linkCanvasKey,
             children: [
-              Positioned.fill(
-                // Repinta los hilos al desplazar la malla o una columna.
-                child: NotificationListener<Notification>(
-                  onNotification: (n) {
-                    if (n is ScrollNotification ||
-                        n is ScrollMetricsNotification) {
-                      _linkScrollTick.value++;
-                    }
-                    return false;
-                  },
-                  child: _buildSemesterScroller(
-                    columns,
-                    isDesktop: isDesktop,
-                    isMobile: isMobile,
-                  ),
-                ),
-              ),
+              if (scrollsAll) scroller else Positioned.fill(child: scroller),
               Positioned.fill(child: _buildLinksOverlay()),
             ],
           ),
@@ -1244,7 +1255,7 @@ class _CurriculumScreenState extends State<CurriculumScreen> {
             PointerDeviceKind.trackpad,
           },
         ),
-        child: isDesktop
+        child: isDesktop || context.scrollsWholePage
             ? SingleChildScrollView(
                 controller: _horizontalScrollController,
                 scrollDirection: Axis.horizontal,
@@ -1256,7 +1267,11 @@ class _CurriculumScreenState extends State<CurriculumScreen> {
                     for (var i = 0; i < columns.length; i++) ...[
                       columns[i],
                       if (i != columns.length - 1)
-                        const SizedBox(width: AppDimens.spaceLg),
+                        SizedBox(
+                          width: isMobile
+                              ? AppDimens.spaceMd
+                              : AppDimens.spaceLg,
+                        ),
                     ],
                   ],
                 ),
@@ -1267,9 +1282,8 @@ class _CurriculumScreenState extends State<CurriculumScreen> {
                 physics: const BouncingScrollPhysics(),
                 padding: const EdgeInsets.only(bottom: 12, top: 4, right: 4),
                 itemCount: columns.length,
-                separatorBuilder: (_, _) => SizedBox(
-                  width: isMobile ? AppDimens.spaceMd : AppDimens.spaceLg,
-                ),
+                separatorBuilder: (_, _) =>
+                    const SizedBox(width: AppDimens.spaceLg),
                 itemBuilder: (context, idx) => columns[idx],
               ),
       ),
@@ -1658,12 +1672,7 @@ class _AddSubjectDialogState extends State<_AddSubjectDialog> {
 
   @override
   Widget build(BuildContext context) {
-    return AlertDialog(
-      backgroundColor: AppColors.surface,
-      shape: RoundedRectangleBorder(
-        borderRadius: BorderRadius.circular(AppDimens.radius),
-        side: BorderSide(color: AppColors.outline, width: 3),
-      ),
+    return NeobrutalistFormDialog(
       title: Text(
         'AÑADIR RAMO · SEMESTRE ${widget.semester}',
         style: TextStyle(
@@ -1869,7 +1878,25 @@ class _SemesterColumn extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final isMobile = MediaQuery.of(context).size.width < _kMobileBreakpoint;
+    final scrollsAll = context.scrollsWholePage;
     final isEmpty = ramos.isEmpty;
+    final content = isEmpty
+        ? _buildEmpty()
+        : scrollsAll
+        ? Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              for (final (i, ramo) in ramos.indexed) ...[
+                if (i > 0) SizedBox(height: isMobile ? 8 : 10),
+                cardBuilder(ramo),
+              ],
+            ],
+          )
+        : ListView.separated(
+            itemCount: ramos.length,
+            separatorBuilder: (_, _) => const SizedBox(height: 10),
+            itemBuilder: (context, i) => cardBuilder(ramos[i]),
+          );
     return Container(
       decoration: BoxDecoration(
         color: isEmpty
@@ -1939,48 +1966,15 @@ class _SemesterColumn extends StatelessWidget {
             ),
           ),
           SizedBox(height: isMobile ? 8 : 12),
-          Expanded(
-            child: isEmpty
-                ? Column(
-                    mainAxisAlignment: MainAxisAlignment.center,
-                    children: [
-                      Container(
-                        width: 56,
-                        height: 56,
-                        decoration: BoxDecoration(
-                          color: AppColors.surface,
-                          border: Border.all(
-                            color: AppColors.outline,
-                            width: 2,
-                            style: BorderStyle.solid,
-                          ),
-                          borderRadius: BorderRadius.circular(AppDimens.radius),
-                        ),
-                        child: Icon(
-                          Icons.drag_indicator_rounded,
-                          size: 28,
-                          color: AppColors.muted,
-                        ),
-                      ),
-                      const SizedBox(height: 12),
-                      Text(
-                        'Arrastra ramos aquí o añade nuevos.',
-                        textAlign: TextAlign.center,
-                        style: TextStyle(
-                          fontWeight: FontWeight.w800,
-                          fontSize: 11,
-                          color: AppColors.muted,
-                        ),
-                      ),
-                    ],
-                  )
-                : ListView.separated(
-                    itemCount: ramos.length,
-                    separatorBuilder: (_, _) =>
-                        SizedBox(height: isMobile ? 8 : 10),
-                    itemBuilder: (context, i) => cardBuilder(ramos[i]),
-                  ),
-          ),
+          if (!scrollsAll)
+            Expanded(child: content)
+          else if (isEmpty)
+            Padding(
+              padding: const EdgeInsets.symmetric(vertical: AppDimens.spaceXl),
+              child: content,
+            )
+          else
+            content,
           SizedBox(height: isMobile ? 8 : 12),
           InkWell(
             onTap: onAdd,
@@ -2015,6 +2009,42 @@ class _SemesterColumn extends StatelessWidget {
           ),
         ],
       ),
+    );
+  }
+
+  Widget _buildEmpty() {
+    return Column(
+      mainAxisAlignment: MainAxisAlignment.center,
+      children: [
+        Container(
+          width: 56,
+          height: 56,
+          decoration: BoxDecoration(
+            color: AppColors.surface,
+            border: Border.all(
+              color: AppColors.outline,
+              width: 2,
+              style: BorderStyle.solid,
+            ),
+            borderRadius: BorderRadius.circular(AppDimens.radius),
+          ),
+          child: Icon(
+            Icons.drag_indicator_rounded,
+            size: 28,
+            color: AppColors.muted,
+          ),
+        ),
+        const SizedBox(height: 12),
+        Text(
+          'Arrastra ramos aquí o añade nuevos.',
+          textAlign: TextAlign.center,
+          style: TextStyle(
+            fontWeight: FontWeight.w800,
+            fontSize: 11,
+            color: AppColors.muted,
+          ),
+        ),
+      ],
     );
   }
 }
@@ -2080,6 +2110,11 @@ class _CurriculumCard extends StatelessWidget {
     }
 
     final requisiteLabel = this.requisiteLabel;
+
+    // En el celular los íconos de 20 px reciben el toque en 36 px.
+    Widget touchArea(Widget icon) => isMobile
+        ? SizedBox(width: 36, height: 36, child: Center(child: icon))
+        : icon;
 
     return Container(
       decoration: BoxDecoration(
@@ -2218,37 +2253,41 @@ class _CurriculumCard extends StatelessWidget {
                     ],
                   ),
                 ),
-                SizedBox(width: isMobile ? 6 : 8),
+                if (!isMobile) const SizedBox(width: 8),
                 Column(
                   children: [
                     InkWell(
                       onTap: onCycle,
                       borderRadius: BorderRadius.circular(4),
-                      child: Icon(
-                        statusIcon,
-                        size: isMobile ? 20 : 22,
-                        color: statusIconColor,
+                      child: touchArea(
+                        Icon(
+                          statusIcon,
+                          size: isMobile ? 20 : 22,
+                          color: statusIconColor,
+                        ),
                       ),
                     ),
-                    SizedBox(height: isMobile ? 4 : 6),
+                    if (!isMobile) const SizedBox(height: 6),
                     InkWell(
                       onTap: onRemove,
                       borderRadius: BorderRadius.circular(4),
-                      child: Container(
-                        padding: const EdgeInsets.all(4),
-                        decoration: BoxDecoration(
-                          border: Border.all(
-                            color: AppColors.outline.withValues(alpha: 0.5),
-                            width: 1,
+                      child: touchArea(
+                        Container(
+                          padding: const EdgeInsets.all(4),
+                          decoration: BoxDecoration(
+                            border: Border.all(
+                              color: AppColors.outline.withValues(alpha: 0.5),
+                              width: 1,
+                            ),
+                            borderRadius: BorderRadius.circular(
+                              AppDimens.radiusChip,
+                            ),
                           ),
-                          borderRadius: BorderRadius.circular(
-                            AppDimens.radiusChip,
+                          child: Icon(
+                            Icons.close_rounded,
+                            size: 12,
+                            color: AppColors.muted,
                           ),
-                        ),
-                        child: Icon(
-                          Icons.close_rounded,
-                          size: 12,
-                          color: AppColors.muted,
                         ),
                       ),
                     ),

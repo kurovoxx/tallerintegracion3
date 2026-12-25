@@ -18,9 +18,9 @@ WHERE id = $1 LIMIT 1;
 
 -- name: CreateSprintSheetTask :one
 INSERT INTO social.sprint_sheet_tasks (
-  sheet_id, assignee_user_id, title, priority, status, estimated_hours
+  sheet_id, assignee_user_id, title, priority, status, estimated_hours, description
 ) VALUES (
-  $1, $2, $3, $4, $5, $6
+  $1, $2, $3, $4, $5, $6, $7
 ) RETURNING *;
 
 -- name: ListSprintSheetTasksByGroup :many
@@ -40,6 +40,7 @@ UPDATE social.sprint_sheet_tasks SET
   priority = $4,
   status = $5,
   estimated_hours = $6,
+  description = $7,
   updated_at = now()
 WHERE id = $1
 RETURNING *;

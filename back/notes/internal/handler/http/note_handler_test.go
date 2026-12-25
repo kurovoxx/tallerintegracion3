@@ -407,7 +407,7 @@ func TestHandlerShareAndGroupNotes(t *testing.T) {
 	nid := cre["note_id"]
 	// share
 	w2 := httptest.NewRecorder()
-	shareBody := fmt.Sprintf(`{"group_id":"%s","access_mode":"link"}`, groupID)
+	shareBody := fmt.Sprintf(`{"group_id":"%s","access_mode":"restricted"}`, groupID)
 	req2 := httptest.NewRequest(http.MethodPost, "/notes/"+nid+"/share", bytes.NewBufferString(shareBody))
 	req2.Header.Set("Content-Type", "application/json")
 	req2.Header.Set("Authorization", "Bearer "+at)
@@ -463,7 +463,7 @@ func TestHandlerUnshareAll(t *testing.T) {
 	json.Unmarshal(w.Body.Bytes(), &cre)
 	nid := cre["note_id"]
 	w2 := httptest.NewRecorder()
-	req2 := httptest.NewRequest(http.MethodPost, "/notes/"+nid+"/share", bytes.NewBufferString(fmt.Sprintf(`{"group_id":"%s","access_mode":"link"}`, groupID)))
+	req2 := httptest.NewRequest(http.MethodPost, "/notes/"+nid+"/share", bytes.NewBufferString(fmt.Sprintf(`{"group_id":"%s","access_mode":"restricted"}`, groupID)))
 	req2.Header.Set("Content-Type", "application/json")
 	req2.Header.Set("Authorization", "Bearer "+at)
 	r.ServeHTTP(w2, req2)
@@ -681,7 +681,7 @@ func TestConcurrentLikes(t *testing.T) {
 	_ = svc
 }
 
-func TestAccessModeLinkVsRestricted(t *testing.T) {
+func TestAccessModeRestrictedOnly(t *testing.T) {
 	r, _, _, social := setupRouter()
 	author := uuid.NewString()
 	nonMember := uuid.NewString()
@@ -692,7 +692,6 @@ func TestAccessModeLinkVsRestricted(t *testing.T) {
 	at := genToken(author, "student")
 	nt := genToken(nonMember, "student")
 	mt := genToken(member, "student")
-	// link
 	w := httptest.NewRecorder()
 	req := httptest.NewRequest(http.MethodPost, "/notes", bytes.NewBufferString(`{"title":"LinkH","visibility":"private","content":"link"}`))
 	req.Header.Set("Content-Type", "application/json")
@@ -701,21 +700,22 @@ func TestAccessModeLinkVsRestricted(t *testing.T) {
 	var cre map[string]string
 	json.Unmarshal(w.Body.Bytes(), &cre)
 	nidLink := cre["note_id"]
+	// link ya no es un modo válido: debe rechazarse con 400 invalid_access_mode.
 	w2 := httptest.NewRecorder()
 	req2 := httptest.NewRequest(http.MethodPost, "/notes/"+nidLink+"/share", bytes.NewBufferString(fmt.Sprintf(`{"group_id":"%s","access_mode":"link"}`, groupID)))
 	req2.Header.Set("Content-Type", "application/json")
 	req2.Header.Set("Authorization", "Bearer "+at)
 	r.ServeHTTP(w2, req2)
-	if w2.Code != 201 {
-		t.Fatalf("share link %d %s", w2.Code, w2.Body.String())
+	if w2.Code != http.StatusBadRequest {
+		t.Fatalf("share link esperaba 400 got %d %s", w2.Code, w2.Body.String())
 	}
-	// nonMember debe leer con link
+	// La nota sigue privada y sin shares: un tercero no puede leerla (404).
 	w3 := httptest.NewRecorder()
 	req3 := httptest.NewRequest(http.MethodGet, "/notes/"+nidLink, nil)
 	req3.Header.Set("Authorization", "Bearer "+nt)
 	r.ServeHTTP(w3, req3)
-	if w3.Code != 200 {
-		t.Fatalf("nonMember link expected 200 got %d %s", w3.Code, w3.Body.String())
+	if w3.Code != 404 {
+		t.Fatalf("nonMember sin share vigente esperaba 404 got %d %s", w3.Code, w3.Body.String())
 	}
 	// restricted
 	w4 := httptest.NewRecorder()
@@ -801,7 +801,7 @@ func TestListGroupNotesOrdering(t *testing.T) {
 	nMemberLow := createNote("MemberLowH", atMember)
 	share := func(nid, tok string) {
 		w := httptest.NewRecorder()
-		req := httptest.NewRequest(http.MethodPost, "/notes/"+nid+"/share", bytes.NewBufferString(fmt.Sprintf(`{"group_id":"%s","access_mode":"link"}`, groupID)))
+		req := httptest.NewRequest(http.MethodPost, "/notes/"+nid+"/share", bytes.NewBufferString(fmt.Sprintf(`{"group_id":"%s","access_mode":"restricted"}`, groupID)))
 		req.Header.Set("Content-Type", "application/json")
 		req.Header.Set("Authorization", "Bearer "+tok)
 		r.ServeHTTP(w, req)
@@ -813,19 +813,22 @@ func TestListGroupNotesOrdering(t *testing.T) {
 	share(nAdminLow, atAdmin)
 	share(nMemberHigh, atMember)
 	share(nMemberLow, atMember)
-	// likes: AdminHigh 5, AdminLow 1, MemberHigh 10, MemberLow 2
-	for i := 0; i < 5; i++ {
-		_ = svc.Like(context.Background(), uuid.NewString(), nAdminHigh)
+	// likes: AdminHigh 5, AdminLow 1, MemberHigh 10, MemberLow 2.
+	// Con shares restricted los likers deben pertenecer al grupo.
+	likeAsMember := func(nid string, count int) {
+		t.Helper()
+		for i := 0; i < count; i++ {
+			liker := uuid.NewString()
+			social.AddMember(liker, groupID)
+			if err := svc.Like(context.Background(), liker, nid); err != nil {
+				t.Fatalf("like %d sobre %s falló: %v", i, nid, err)
+			}
+		}
 	}
-	for i := 0; i < 1; i++ {
-		_ = svc.Like(context.Background(), uuid.NewString(), nAdminLow)
-	}
-	for i := 0; i < 10; i++ {
-		_ = svc.Like(context.Background(), uuid.NewString(), nMemberHigh)
-	}
-	for i := 0; i < 2; i++ {
-		_ = svc.Like(context.Background(), uuid.NewString(), nMemberLow)
-	}
+	likeAsMember(nAdminHigh, 5)
+	likeAsMember(nAdminLow, 1)
+	likeAsMember(nMemberHigh, 10)
+	likeAsMember(nMemberLow, 2)
 	// Ajustar shared_at manualmente para orden determinístico
 	sharedStore.SetSharedAt(nAdminHigh, parseTimeHandler("2026-01-10T10:00:00Z"))
 	sharedStore.SetIsAdminNote(nAdminHigh, true)
@@ -869,10 +872,8 @@ func TestListGroupNotesOrdering(t *testing.T) {
 	nTieOld := createNote("TieOldH", atMember)
 	share(nTieRecent, atMember)
 	share(nTieOld, atMember)
-	for i := 0; i < 3; i++ {
-		_ = svc.Like(context.Background(), uuid.NewString(), nTieRecent)
-		_ = svc.Like(context.Background(), uuid.NewString(), nTieOld)
-	}
+	likeAsMember(nTieRecent, 3)
+	likeAsMember(nTieOld, 3)
 	sharedStore.SetSharedAt(nTieRecent, parseTimeHandler("2026-01-10T13:00:00Z"))
 	sharedStore.SetIsAdminNote(nTieRecent, false)
 	sharedStore.SetSharedAt(nTieOld, parseTimeHandler("2026-01-10T10:30:00Z"))
@@ -1306,12 +1307,11 @@ func TestGroupNotesLikeFromMember(t *testing.T) {
 	}
 }
 
-// GET /groups/:id/notes y POST /notes/:id/share exponen link_url solo para
-// vínculos Link cuando hay origen configurado; Restricted y el modo sin origen
-// conservan el contrato previo sin el campo.
-func TestGroupNoteLinkURLOnlyForLinkShares(t *testing.T) {
-	r, svc, _, social := setupRouter()
-	svc.SetPublicAppURL("https://sigma.test/")
+// POST /notes/:id/share y GET /groups/:id/notes ya no exponen access_mode ni
+// link_url: los shares son restringidos a miembros y la respuesta solo incluye
+// shared_note_id y permission_sync_status.
+func TestShareAndGroupNotesOmitAccessModeAndLinkURL(t *testing.T) {
+	r, _, _, social := setupRouter()
 	owner := uuid.NewString()
 	member := uuid.NewString()
 	groupID := uuid.NewString()
@@ -1354,60 +1354,51 @@ func TestGroupNoteLinkURLOnlyForLinkShares(t *testing.T) {
 		return resp
 	}
 
-	linkNote := createNote("Link URL")
-	linkResp := share(linkNote, "link")
-	wantLink := "https://sigma.test/notes/" + linkNote
-	if linkResp["link_url"] != wantLink {
-		t.Fatalf("POST share link_url = %v; want %s", linkResp["link_url"], wantLink)
-	}
-	if linkResp["shared_note_id"] == "" || linkResp["shared_note_id"] == nil {
-		t.Fatalf("POST share sin shared_note_id: %v", linkResp)
+	linkNote := createNote("Link rechazado")
+	wLink := do(http.MethodPost, "/notes/"+linkNote+"/share", ownerTok,
+		fmt.Sprintf(`{"group_id":"%s","access_mode":"link"}`, groupID))
+	if wLink.Code != http.StatusBadRequest || !strings.Contains(wLink.Body.String(), `"invalid_access_mode"`) {
+		t.Fatalf("link debe rechazarse con 400 invalid_access_mode: %d %s", wLink.Code, wLink.Body.String())
 	}
 
-	restrictedNote := createNote("Restricted sin URL")
+	restrictedNote := createNote("Restricted")
 	restrictedResp := share(restrictedNote, "restricted")
-	if _, present := restrictedResp["link_url"]; present {
-		t.Fatalf("Restricted no debe emitir link_url: %v", restrictedResp)
+	if restrictedResp["shared_note_id"] == "" || restrictedResp["shared_note_id"] == nil {
+		t.Fatalf("POST share sin shared_note_id: %v", restrictedResp)
+	}
+	for _, field := range []string{"link_url", "access_mode"} {
+		if _, present := restrictedResp[field]; present {
+			t.Fatalf("POST share no debe emitir %s: %v", field, restrictedResp)
+		}
 	}
 
-	list := func() map[string]map[string]interface{} {
-		t.Helper()
-		w := do(http.MethodGet, "/groups/"+groupID+"/notes", memberTok, "")
-		if w.Code != http.StatusOK {
-			t.Fatalf("list: %d %s", w.Code, w.Body.String())
-		}
-		var resp struct {
-			Notes []map[string]interface{} `json:"notes"`
-		}
-		if err := json.Unmarshal(w.Body.Bytes(), &resp); err != nil {
-			t.Fatal(err)
-		}
-		byID := make(map[string]map[string]interface{}, len(resp.Notes))
-		for _, it := range resp.Notes {
-			byID[it["id"].(string)] = it
-		}
-		return byID
+	w := do(http.MethodGet, "/groups/"+groupID+"/notes", memberTok, "")
+	if w.Code != http.StatusOK {
+		t.Fatalf("list: %d %s", w.Code, w.Body.String())
 	}
-
-	byID := list()
-	if got := byID[linkNote]["link_url"]; got != wantLink {
-		t.Fatalf("list Link link_url = %v; want %s", got, wantLink)
+	var resp struct {
+		Notes []map[string]interface{} `json:"notes"`
 	}
-	if _, present := byID[restrictedNote]["link_url"]; present {
-		t.Fatalf("list Restricted no debe emitir link_url: %v", byID[restrictedNote])
+	if err := json.Unmarshal(w.Body.Bytes(), &resp); err != nil {
+		t.Fatal(err)
 	}
-
-	// Sin origen configurado se omite link_url (contrato legacy).
-	svc.SetPublicAppURL("")
-	byID = list()
-	if _, present := byID[linkNote]["link_url"]; present {
-		t.Fatalf("sin origen configurado no debe emitir link_url: %v", byID[linkNote])
+	if len(resp.Notes) != 1 || resp.Notes[0]["id"] != restrictedNote {
+		t.Fatalf("solo debe listarse la nota con share vigente: %v", resp.Notes)
+	}
+	item := resp.Notes[0]
+	if item["shared_note_id"] != restrictedResp["shared_note_id"] {
+		t.Fatalf("shared_note_id inesperado: %v", item)
+	}
+	for _, field := range []string{"link_url", "access_mode"} {
+		if _, present := item[field]; present {
+			t.Fatalf("list no debe emitir %s: %v", field, item)
+		}
 	}
 }
 
-// GET /groups/:id/notes expone access_mode, shared_note_id y
-// permission_sync_status de cada nota compartida para distinguir Link de
-// Restricted y permitir retirar shares propios tras recargar.
+// GET /groups/:id/notes expone shared_note_id y permission_sync_status de cada
+// nota compartida para retirar shares propios tras recargar, sin exponer modos
+// de acceso ni URLs.
 func TestListGroupNotesEmitsShareMetadata(t *testing.T) {
 	r, _, _, social := setupRouter()
 	owner := uuid.NewString()
@@ -1447,8 +1438,8 @@ func TestListGroupNotesEmitsShareMetadata(t *testing.T) {
 		return cre["note_id"], sh["shared_note_id"]
 	}
 
-	linkNote, linkShareID := createAndShare("Link note", "link")
-	restrictedNote, restrictedShareID := createAndShare("Restricted note", "restricted")
+	noteA, shareA := createAndShare("Primera nota", "restricted")
+	noteB, shareB := createAndShare("Segunda nota", "restricted")
 
 	w := do(http.MethodGet, "/groups/"+groupID+"/notes", memberTok, "")
 	if w.Code != http.StatusOK {
@@ -1467,29 +1458,29 @@ func TestListGroupNotesEmitsShareMetadata(t *testing.T) {
 	for _, it := range resp.Notes {
 		byID[it["id"].(string)] = it
 	}
-	linkItem := byID[linkNote]
-	if linkItem == nil {
-		t.Fatalf("falta la nota link: %v", byID)
+	itemA := byID[noteA]
+	if itemA == nil {
+		t.Fatalf("falta la primera nota: %v", byID)
 	}
-	if linkItem["access_mode"] != "link" || linkItem["shared_note_id"] != linkShareID {
-		t.Fatalf("metadatos link inesperados: %v", linkItem)
+	if itemA["shared_note_id"] != shareA || itemA["permission_sync_status"] != "in_sync" {
+		t.Fatalf("metadatos de share inesperados: %v", itemA)
 	}
-	if linkItem["permission_sync_status"] != "in_sync" {
-		t.Fatalf("permission_sync_status link inesperado: %v", linkItem)
+	if _, present := itemA["access_mode"]; present {
+		t.Fatalf("list no debe emitir access_mode: %v", itemA)
 	}
-	restrItem := byID[restrictedNote]
-	if restrItem == nil {
-		t.Fatalf("falta la nota restricted: %v", byID)
+	if _, present := itemA["link_url"]; present {
+		t.Fatalf("list no debe emitir link_url: %v", itemA)
 	}
-	if restrItem["access_mode"] != "restricted" || restrItem["shared_note_id"] != restrictedShareID {
-		t.Fatalf("metadatos restricted inesperados: %v", restrItem)
+	itemB := byID[noteB]
+	if itemB == nil {
+		t.Fatalf("falta la segunda nota: %v", byID)
 	}
-	if restrItem["permission_sync_status"] != "in_sync" {
-		t.Fatalf("permission_sync_status restricted inesperado: %v", restrItem)
+	if itemB["shared_note_id"] != shareB || itemB["permission_sync_status"] != "in_sync" {
+		t.Fatalf("metadatos de share inesperados: %v", itemB)
 	}
 
 	// Tras dejar de compartir, la nota sale del listado del grupo.
-	if w := do(http.MethodDelete, "/notes/shared/"+linkShareID, ownerTok, ""); w.Code != http.StatusNoContent {
+	if w := do(http.MethodDelete, "/notes/shared/"+shareA, ownerTok, ""); w.Code != http.StatusNoContent {
 		t.Fatalf("unshare: %d %s", w.Code, w.Body.String())
 	}
 	w = do(http.MethodGet, "/groups/"+groupID+"/notes", memberTok, "")
@@ -1498,8 +1489,8 @@ func TestListGroupNotesEmitsShareMetadata(t *testing.T) {
 	}
 	resp.Notes = nil
 	_ = json.Unmarshal(w.Body.Bytes(), &resp)
-	if len(resp.Notes) != 1 || resp.Notes[0]["id"] != restrictedNote {
-		t.Fatalf("solo debe quedar la restricted: %v", resp.Notes)
+	if len(resp.Notes) != 1 || resp.Notes[0]["id"] != noteB {
+		t.Fatalf("solo debe quedar la segunda nota: %v", resp.Notes)
 	}
 }
 
@@ -1562,7 +1553,7 @@ func TestListGroupNotesAuthorProfileAndCanUnshare(t *testing.T) {
 		var cre map[string]string
 		_ = json.Unmarshal(w.Body.Bytes(), &cre)
 		w = do(http.MethodPost, "/notes/"+cre["note_id"]+"/share", authorTok,
-			fmt.Sprintf(`{"group_id":"%s","access_mode":"link"}`, groupID))
+			fmt.Sprintf(`{"group_id":"%s","access_mode":"restricted"}`, groupID))
 		if w.Code != http.StatusCreated {
 			t.Fatalf("share %s: %d %s", title, w.Code, w.Body.String())
 		}
@@ -1626,8 +1617,11 @@ func TestListGroupNotesAuthorProfileAndCanUnshare(t *testing.T) {
 	if itemA["can_unshare"] != false {
 		t.Fatalf("miembro común no debe poder retirar share ajeno: %+v", itemA)
 	}
-	if itemA["access_mode"] != "link" || itemA["shared_note_id"] != shareA || itemA["permission_sync_status"] != "in_sync" {
+	if itemA["shared_note_id"] != shareA || itemA["permission_sync_status"] != "in_sync" {
 		t.Fatalf("metadatos de share inesperados: %+v", itemA)
+	}
+	if _, present := itemA["access_mode"]; present {
+		t.Fatalf("list no debe emitir access_mode: %+v", itemA)
 	}
 	itemB := byID[noteB]
 	if itemB == nil {
