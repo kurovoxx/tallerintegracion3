@@ -97,3 +97,11 @@ type PublicFlashcardSnapshot struct {
 	Cards     []PublicFlashcardCard `json:"cards"`
 	CreatedAt time.Time             `json:"created_at"`
 }
+
+// StudyPublicShareLink es la respuesta de crear un enlace público de
+// flashcards.
+type StudyPublicShareLink struct {
+	Token     string    `json:"token"`
+	URL       string    `json:"url,omitempty"`
+	CreatedAt time.Time `json:"created_at"`
+}

@@ -7,10 +7,6 @@ import '../../core/theme/app_theme.dart';
 import '../../core/widgets/app_error_dialog.dart';
 import '../../core/widgets/app_toast.dart';
 import '../../core/widgets/neobrutalism.dart';
-import '../../core/widgets/public_link_dialog.dart';
-import 'notes_api.dart' as notes;
-
-enum _ShareDestination { group, link }
 
 Future<void> showNoteShareFlow({
   required BuildContext context,
@@ -18,47 +14,6 @@ Future<void> showNoteShareFlow({
   SocialService? socialService,
   NotesSharingService? sharingService,
 }) async {
-  final destination = await showNeobrutalistDialog<_ShareDestination>(
-    context: context,
-    dialog: const _ShareDestinationDialog(),
-  );
-  if (destination == null || !context.mounted) return;
-  if (destination == _ShareDestination.link) {
-    if (!isPublic) {
-      _snack(
-        context,
-        'Solo puedes generar un enlace público de apuntes públicos.',
-        error: true,
-      );
-      return;
-    }
-    final ownsNotesApi = notesApi == null;
-    final api = notesApi ?? notes.NotesApi();
-    try {
-      final link = await api.createPublicShareLink(noteId: noteId);
-      if (!context.mounted) return;
-      final copied = await showPublicLinkDialog(
-        context: context,
-        url: link.url.isEmpty ? '/n/${link.token}' : link.url,
-        description:
-            'Cualquier persona con este enlace puede ver una copia congelada '
-            'del apunte, aunque luego cambies su privacidad.',
-      );
-      if (copied == true && context.mounted) {
-        _snack(context, 'Enlace público copiado.');
-      }
-    } on notes.NotesApiException catch (e) {
-      if (!context.mounted) return;
-      _snack(context, e.message, error: true);
-    } catch (_) {
-      if (!context.mounted) return;
-      _snack(context, 'No se pudo crear el enlace público.', error: true);
-    } finally {
-      if (ownsNotesApi) api.dispose();
-    }
-    return;
-  }
-
   final ownsSocial = socialService == null;
   final social = socialService ?? SocialService();
   MyGroup? group;

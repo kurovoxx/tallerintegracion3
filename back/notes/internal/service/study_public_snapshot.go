@@ -31,7 +31,7 @@ func (s *StudyService) SetPublicViewerBaseURL(base string) {
 
 // CreatePublicShareLink congela el set actual (texto e imágenes embebidas) en
 // un snapshot inmutable. Solo el dueño del set puede crear el enlace.
-func (s *StudyService) CreatePublicShareLink(ctx context.Context, userID, setID string) (*model.PublicShareLink, error) {
+func (s *StudyService) CreatePublicShareLink(ctx context.Context, userID, setID string) (*model.StudyPublicShareLink, error) {
 	if s.publicSnapshots == nil {
 		return nil, newServiceError(utils.ErrServiceUnavailable)
 	}
@@ -53,7 +53,7 @@ func (s *StudyService) CreatePublicShareLink(ctx context.Context, userID, setID 
 			return nil, err
 		}
 		totalImageBytes += frontBytes
-		if totalImageBytes > maxPublicSnapshotBytes {
+		if totalImageBytes > maxStudyPublicSnapshotBytes {
 			return nil, newServiceError(utils.ErrFileTooLarge)
 		}
 		backURL, backBytes, err := s.snapshotCardImage(ctx, userID, card.BackImageFileID)
@@ -61,17 +61,17 @@ func (s *StudyService) CreatePublicShareLink(ctx context.Context, userID, setID 
 			return nil, err
 		}
 		totalImageBytes += backBytes
-		if totalImageBytes > maxPublicSnapshotBytes {
+		if totalImageBytes > maxStudyPublicSnapshotBytes {
 			return nil, newServiceError(utils.ErrFileTooLarge)
 		}
 		cards = append(cards, model.PublicFlashcardCard{
-			FrontContent:      sanitizeSnapshotText(sanitizeMarkdown(card.FrontContent)),
-			BackContent:       sanitizeSnapshotText(sanitizeMarkdown(card.BackContent)),
+			FrontContent:      sanitizeStudySnapshotText(sanitizeMarkdown(card.FrontContent)),
+			BackContent:       sanitizeStudySnapshotText(sanitizeMarkdown(card.BackContent)),
 			FrontImageDataURL: frontURL,
 			BackImageDataURL:  backURL,
 		})
 	}
-	token, err := newPublicSnapshotToken()
+	token, err := newStudyPublicSnapshotToken()
 	if err != nil {
 		return nil, ErrInternalServer
 	}
@@ -80,7 +80,7 @@ func (s *StudyService) CreatePublicShareLink(ctx context.Context, userID, setID 
 		Token:     token,
 		SetID:     set.ID,
 		AuthorID:  userID,
-		Title:     sanitizeSnapshotText(set.Name),
+		Title:     sanitizeStudySnapshotText(set.Name),
 		Cards:     cards,
 		CreatedAt: now,
 	}
@@ -88,7 +88,7 @@ func (s *StudyService) CreatePublicShareLink(ctx context.Context, userID, setID 
 		log.Printf("[NOTES] ERROR public flashcard snapshot create | set_id=%s cards=%d error=%v", set.ID, len(cards), err)
 		return nil, ErrInternalDatabase
 	}
-	link := &model.PublicShareLink{Token: token, CreatedAt: now}
+	link := &model.StudyPublicShareLink{Token: token, CreatedAt: now}
 	if s.publicViewerURL != "" {
 		link.URL = s.publicViewerURL + "/f/" + token
 	}
@@ -135,7 +135,7 @@ func (s *StudyService) snapshotCardImage(ctx context.Context, userID string, fil
 	if !strings.HasPrefix(strings.ToLower(mime), "image/") {
 		return "", 0, newServiceErrorMsg(utils.ErrUnsupportedMediaType, "Solo se permiten imágenes en las tarjetas")
 	}
-	if len(data) > maxPublicSnapshotBytes {
+	if len(data) > maxStudyPublicSnapshotBytes {
 		return "", 0, newServiceError(utils.ErrFileTooLarge)
 	}
 	return "data:" + mime + ";base64," + base64.StdEncoding.EncodeToString(data), len(data), nil

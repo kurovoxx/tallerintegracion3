@@ -300,12 +300,8 @@ func newHTTPRouter(svc *service.NoteService, study *service.StudyService, cfg *c
 		c.JSON(http.StatusOK, gin.H{"storage_mode": cfg.StorageMode})
 	})
 
-	// Enlaces públicos: fuera de auth y solo GET/OPTIONS. El CORS lo agrega
-	// el gateway del front para evitar cabeceras duplicadas.
-	r.GET("/public/notes/:token", h.GetPublicSnapshot)
-	r.OPTIONS("/public/notes/:token", func(c *gin.Context) {
-		c.Status(http.StatusNoContent)
-	})
+	// Enlaces públicos de flashcards: fuera de auth y solo GET/OPTIONS. El CORS
+	// lo agrega el gateway del front para evitar cabeceras duplicadas.
 	var studyHandler *httpHandler.StudyHandler
 	if study != nil {
 		studyHandler = httpHandler.NewStudyHandler(study)
