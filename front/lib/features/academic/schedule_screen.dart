@@ -540,7 +540,7 @@ class _ScheduleScreenState extends State<ScheduleScreen> {
         // Un curso completado (aprobado/reprobado) no debe mostrar su horario
         // en la matriz semestral.
         final status = s.status;
-        if (status == kSubjectApproved || status == kSubjectFailed) continue;
+        if (status != kSubjectInProgress) continue;
 
         final slots = await _academicApi.listSchedules(s.id);
         for (final slot in slots) {
