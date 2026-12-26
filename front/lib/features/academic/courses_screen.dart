@@ -26,12 +26,11 @@ const String kSubjectPending = 'pending';
 const List<String> _kWeekDays = ['Lun', 'Mar', 'Mié', 'Jue', 'Vie', 'Sáb'];
 
 const List<List<String>> _kScheduleBlocks = [
-  ['08:15', '09:45'],
-  ['10:00', '11:30'],
-  ['11:45', '13:15'],
-  ['14:00', '15:30'],
-  ['15:45', '17:15'],
-  ['17:30', '19:00'],
+  ['08:00', '10:10'],
+  ['10:20', '12:30'],
+  ['12:40', '14:50'],
+  ['15:00', '17:10'],
+  ['17:20', '19:30'],
 ];
 
 String _blockLabel(List<String> block) => '${block[0]}–${block[1]}';
