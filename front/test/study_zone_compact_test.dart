@@ -178,7 +178,7 @@ void main() {
           find.widgetWithText(NeobrutalistButton, 'ESTUDIAR (2)'),
         );
         await tester.tap(
-          find.widgetWithText(NeobrutalistButton, 'MOSTRAR RESPUESTA'),
+          find.byKey(const ValueKey<String>('study-review-card')),
         );
         await tester.pumpAndSettle();
 
@@ -199,8 +199,9 @@ void main() {
           expect(rect.height, greaterThanOrEqualTo(44));
           expect(rect.bottom, lessThan(_phone.height));
         }
-        // Y sigue habiendo lugar para leer la tarjeta.
-        expect(find.text('Forma normal 1').hitTestable(), findsOneWidget);
+        // Y sigue habiendo lugar para leer el reverso de la tarjeta.
+        expect(find.text('Atributos atómicos.').hitTestable(), findsOneWidget);
+        expect(find.text('Forma normal 1'), findsNothing);
         expect(tester.takeException(), isNull);
       });
 
@@ -233,7 +234,9 @@ void main() {
     });
   }
 
-  testWidgets('acostado: la respuesta se ve al mostrarla', (tester) async {
+  testWidgets('acostado: la tarjeta gira y la respuesta queda legible', (
+    tester,
+  ) async {
     await pumpZone(tester, 1, size: const Size(800, 360));
     // La cabecera no puede quedar fija: solo dejaba ver el título.
     await openFlashcards(tester);
@@ -241,11 +244,19 @@ void main() {
       tester,
       find.widgetWithText(NeobrutalistButton, 'ESTUDIAR (2)'),
     );
-    await tapVisible(
-      tester,
-      find.widgetWithText(NeobrutalistButton, 'MOSTRAR RESPUESTA'),
-    );
+    await tester.tap(find.byKey(const ValueKey<String>('study-review-card')));
+    await tester.pumpAndSettle();
+    expect(find.text('Atributos atómicos.').hitTestable(), findsOneWidget);
+    expect(find.text('Forma normal 1'), findsNothing);
+
+    // Tocar la tarjeta la devuelve al anverso, y el botón la gira de nuevo.
+    await tester.tap(find.byKey(const ValueKey<String>('study-review-card')));
+    await tester.pumpAndSettle();
     expect(find.text('Forma normal 1').hitTestable(), findsOneWidget);
+    expect(find.text('Atributos atómicos.'), findsNothing);
+
+    await tester.tap(find.byKey(const ValueKey<String>('study-review-card')));
+    await tester.pumpAndSettle();
     expect(find.text('Atributos atómicos.').hitTestable(), findsOneWidget);
     await dragTo(tester, find.text('Fácil'));
     expect(tester.takeException(), isNull);

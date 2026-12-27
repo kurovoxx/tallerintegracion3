@@ -43,6 +43,7 @@ class NoteMarkdownBody extends StatelessWidget {
     this.imageBaseUrl,
     this.imageClient,
     this.editorial = false,
+    this.center = false,
   });
 
   final String content;
@@ -50,6 +51,9 @@ class NoteMarkdownBody extends StatelessWidget {
   /// Variante editorial para el visor de un apunte abierto: párrafos más
   /// amplios, títulos con más aire y citas tipo resaltador.
   final bool editorial;
+
+  /// Centra el texto y los títulos (se usa en las caras de las flashcards).
+  final bool center;
 
   /// Adjuntos reales de la nota (filas de `note_attachments`) para resolver
   /// referencias `attachment:<uuid>` y enlaces Drive heredados.
@@ -97,12 +101,21 @@ class NoteMarkdownBody extends StatelessWidget {
 
   TextStyle get _paragraphStyle => editorial
       ? TextStyle(fontSize: 15.5, height: 1.65, color: AppColors.text)
-      : TextStyle(fontSize: 14, height: 1.5, color: AppColors.text);
+      : TextStyle(
+          fontSize: 14,
+          height: 1.5,
+          color: AppColors.text,
+          fontWeight: center ? FontWeight.w800 : null,
+        );
+
+  TextAlign get _textAlignment => center ? TextAlign.center : TextAlign.start;
 
   @override
   Widget build(BuildContext context) {
     return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
+      crossAxisAlignment: center
+          ? CrossAxisAlignment.center
+          : CrossAxisAlignment.start,
       children: _buildBlocks(content),
     );
   }
@@ -321,6 +334,7 @@ class NoteMarkdownBody extends StatelessWidget {
       padding: EdgeInsets.only(bottom: editorial ? 10 : 6),
       child: Text.rich(
         TextSpan(style: _paragraphStyle, children: _parseInlineSpans(text)),
+        textAlign: _textAlignment,
       ),
     );
   }
@@ -377,7 +391,9 @@ class NoteMarkdownBody extends StatelessWidget {
         bottom: editorial ? 10 : 8,
       ),
       child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
+        crossAxisAlignment: center
+            ? CrossAxisAlignment.center
+            : CrossAxisAlignment.start,
         children: [
           Text.rich(
             TextSpan(
@@ -388,6 +404,7 @@ class NoteMarkdownBody extends StatelessWidget {
               ),
               children: _parseInlineSpans(text),
             ),
+            textAlign: _textAlignment,
           ),
           if (level == 1) ...[
             const SizedBox(height: 4),
@@ -449,6 +466,7 @@ class NoteMarkdownBody extends StatelessWidget {
           style: _paragraphStyle.copyWith(fontStyle: FontStyle.italic),
           children: _parseInlineSpans(text),
         ),
+        textAlign: _textAlignment,
       ),
     );
   }

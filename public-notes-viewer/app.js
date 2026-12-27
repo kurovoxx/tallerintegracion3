@@ -205,6 +205,7 @@
   // --------------------------- Flashcards ---------------------------
 
   function initFlashcardViewer(token) {
+    document.body.classList.add("flashcard-mode");
     document.getElementById("brand").textContent = "Pillán · Flashcards";
     const statusEl = document.getElementById("flashcard-status");
     const headEl = document.getElementById("deck-head");
@@ -213,11 +214,17 @@
     const studyEl = document.getElementById("deck-study");
     const counterEl = document.getElementById("deck-counter");
     const cardEl = document.getElementById("flashcard");
-    const faceLabelEl = document.getElementById("face-label");
-    const contentEl = document.getElementById("flashcard-content");
-    const imageEl = document.getElementById("flashcard-image");
+    const frontFaceEl = document.getElementById("flashcard-front");
+    const backFaceEl = document.getElementById("flashcard-back");
+    const frontContentEl = document.getElementById("flashcard-front-content");
+    const backContentEl = document.getElementById("flashcard-back-content");
+    const frontImageEl = document.getElementById("flashcard-front-image");
+    const backImageEl = document.getElementById("flashcard-back-image");
+    const frontFichaEl = document.getElementById("flashcard-front-ficha");
+    const backFichaEl = document.getElementById("flashcard-back-ficha");
     const hintEl = document.getElementById("flip-hint");
     const flipBtn = document.getElementById("flip-btn");
+    const flipLabelEl = document.getElementById("flip-label");
     const prevBtn = document.getElementById("prev-btn");
     const nextBtn = document.getElementById("next-btn");
     const shuffleBtn = document.getElementById("shuffle-btn");
@@ -243,33 +250,51 @@
       return IMAGE_DATA_URL_RE.test(src) ? src : "";
     }
 
+    function setFaceImage(element, src) {
+      if (src) {
+        element.src = src;
+        element.hidden = false;
+      } else {
+        element.removeAttribute("src");
+        element.hidden = true;
+      }
+    }
+
     function renderCard() {
       if (!state.loaded || state.cards.length === 0) return;
       const card = state.cards[state.order[state.index]];
       if (!card) return;
       const back = state.showBack;
-      const text = back
-        ? String(card.back_content || "")
-        : String(card.front_content || "");
-      const image = back
-        ? safeImage(card.back_image_data_url)
-        : safeImage(card.front_image_data_url);
 
+      const cardNumber = String(state.index + 1).padStart(2, "0");
       counterEl.textContent =
-        "Tarjeta " + (state.index + 1) + " de " + state.cards.length;
-      faceLabelEl.textContent = back ? "REVERSO" : "ANVERSO";
-      renderRich(contentEl, text, []);
-      if (image) {
-        imageEl.src = image;
-        imageEl.hidden = false;
-      } else {
-        imageEl.removeAttribute("src");
-        imageEl.hidden = true;
-      }
-      flipBtn.textContent = back ? "Ocultar respuesta" : "Mostrar respuesta";
+        "CARTA " + (state.index + 1) + " / " + state.cards.length;
+      const ficha = cardNumber + " / FICHA";
+      frontFichaEl.textContent = ficha;
+      backFichaEl.textContent = ficha;
+      renderRich(frontContentEl, String(card.front_content || ""), []);
+      renderRich(backContentEl, String(card.back_content || ""), []);
+      setFaceImage(frontImageEl, safeImage(card.front_image_data_url));
+      setFaceImage(backImageEl, safeImage(card.back_image_data_url));
+      cardEl.classList.toggle("is-flipped", back);
+      cardEl.setAttribute("aria-pressed", back ? "true" : "false");
+      cardEl.setAttribute(
+        "aria-label",
+        back
+          ? "Carta: reverso visible. Pulsa para volver al anverso"
+          : "Carta: anverso visible. Pulsa para mostrar la respuesta",
+      );
+      frontFaceEl.setAttribute("aria-hidden", back ? "true" : "false");
+      backFaceEl.setAttribute("aria-hidden", back ? "false" : "true");
+      flipLabelEl.textContent = back ? "Ocultar" : "Mostrar";
+      flipBtn.setAttribute(
+        "aria-label",
+        back ? "Ocultar respuesta" : "Mostrar respuesta",
+      );
+      flipBtn.setAttribute("aria-pressed", back ? "true" : "false");
       hintEl.textContent = back
-        ? "Pulsa la tarjeta o presiona Espacio para volver al anverso."
-        : "Pulsa la tarjeta o presiona Espacio para mostrar la respuesta.";
+        ? "Reverso visible. Pulsa la carta o presiona Espacio para volver al anverso."
+        : "Anverso visible. Pulsa la carta o presiona Espacio para mostrar la respuesta.";
       prevBtn.disabled = state.index <= 0;
       nextBtn.disabled = state.index >= state.cards.length - 1;
     }
