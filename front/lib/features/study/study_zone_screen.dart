@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:math' as math;
 import 'dart:typed_data';
 import 'dart:ui' show ImageFilter;
 
@@ -41,6 +42,7 @@ class _StudyZoneScreenState extends State<StudyZoneScreen> {
   String? _timersError;
 
   List<StudySet> _sets = const [];
+  StudySet? _reviewSet;
   bool _loadingSets = true;
   String? _setsError;
   final TextEditingController _searchCtrl = TextEditingController();
@@ -567,14 +569,15 @@ class _StudyZoneScreenState extends State<StudyZoneScreen> {
     }
   }
 
-  Future<void> _openReview(StudySet set) async {
-    await showNeobrutalistDialog<void>(
-      context: context,
-      barrierDismissible: false,
-      dialog: _ReviewDialog(api: _api, set: set),
-    );
+  void _openReview(StudySet set) {
+    setState(() => _reviewSet = set);
+  }
+
+  Future<void> _closeReview() async {
+    setState(() => _reviewSet = null);
     if (!mounted) return;
     await _loadSets();
+    if (!mounted) return;
     await _refreshSessions();
   }
 
@@ -1089,6 +1092,15 @@ class _StudyZoneScreenState extends State<StudyZoneScreen> {
   }
 
   Widget _buildFlashcardsTab() {
+    final reviewSet = _reviewSet;
+    if (reviewSet != null) {
+      return _ReviewPanel(
+        key: ValueKey<String>('study-review-${reviewSet.id}'),
+        api: _api,
+        set: reviewSet,
+        onExit: _closeReview,
+      );
+    }
     final filters = Padding(
       padding: EdgeInsets.fromLTRB(
         _sideMargin,
@@ -2338,16 +2350,23 @@ class _SetCard extends StatelessWidget {
   }
 }
 
-class _ReviewDialog extends StatefulWidget {
-  const _ReviewDialog({required this.api, required this.set});
+class _ReviewPanel extends StatefulWidget {
+  const _ReviewPanel({
+    super.key,
+    required this.api,
+    required this.set,
+    required this.onExit,
+  });
+
   final StudyApi api;
   final StudySet set;
+  final VoidCallback onExit;
 
   @override
-  State<_ReviewDialog> createState() => _ReviewDialogState();
+  State<_ReviewPanel> createState() => _ReviewPanelState();
 }
 
-class _ReviewDialogState extends State<_ReviewDialog> {
+class _ReviewPanelState extends State<_ReviewPanel> {
   bool _loading = true;
   bool _rating = false;
   String? _error;
@@ -2411,27 +2430,74 @@ class _ReviewDialogState extends State<_ReviewDialog> {
     }
   }
 
+  void _toggleFlip() {
+    setState(() => _showBack = !_showBack);
+  }
+
+  bool get _isReviewing =>
+      !_loading &&
+      _error == null &&
+      _queue.isNotEmpty &&
+      _index < _queue.length;
+
   @override
   Widget build(BuildContext context) {
-    // Con texto ampliado o el celular acostado, el nombre del set y el botón
-    // del pie (repite la «x») no dejaban lugar para la tarjeta.
-    final largeText = context.isCompact && context.hasLargeText;
-    return NeobrutalistDialog(
-      // Cada tarjeta empieza desde arriba.
-      key: ValueKey<int>(_index),
-      title: largeText ? 'Estudiar' : 'Estudiar · ${widget.set.name}',
-      maxWidth: 840,
-      expandContent: !_scrollsWithButtons,
-      cancelLabel: largeText || context.isShort ? null : 'Cerrar',
-      onClose: () => Navigator.of(context).pop(),
-      content: _buildContent(),
+    // El repaso vive dentro de la pestaña de flashcards: ocupa el área
+    // disponible como un widget más, sin abrir diálogo ni ruta nueva.
+    final pad = context.isShort
+        ? AppDimens.spaceSm
+        : (context.isCompact ? AppDimens.spaceLg : AppDimens.spaceXl);
+    return ColoredBox(
+      color: AppColors.bg,
+      child: Padding(
+        padding: EdgeInsets.all(pad),
+        child: _isReviewing
+            ? Center(child: _buildReviewCard())
+            : _buildStatusView(),
+      ),
     );
   }
 
-  /// Con el celular acostado la tarjeta y los botones se desplazan juntos: con
-  /// los botones fijos, la respuesta quedaba fuera de la vista.
-  bool get _scrollsWithButtons =>
-      context.isShort && !_loading && _error == null && _index < _queue.length;
+  Widget _buildStatusView() {
+    final largeText = context.isCompact && context.hasLargeText;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: <Widget>[
+        Row(
+          crossAxisAlignment: CrossAxisAlignment.center,
+          children: <Widget>[
+            Expanded(
+              child: Text(
+                largeText ? 'Estudiar' : widget.set.name,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(
+                  fontSize: context.isCompact ? 22 : 34,
+                  fontWeight: FontWeight.w900,
+                  height: 1,
+                  letterSpacing: -0.5,
+                  color: AppColors.text,
+                ),
+              ),
+            ),
+            const SizedBox(width: AppDimens.spaceSm),
+            NeobrutalistIconButton(
+              key: const ValueKey<String>('study-review-close'),
+              icon: Icons.close_rounded,
+              tooltip: 'Cerrar',
+              size: 32,
+              iconSize: 18,
+              onPressed: widget.onExit,
+            ),
+          ],
+        ),
+        SizedBox(
+          height: context.isShort ? AppDimens.spaceSm : AppDimens.spaceLg,
+        ),
+        Expanded(child: _buildContent()),
+      ],
+    );
+  }
 
   Widget _buildContent() {
     if (_loading) {
@@ -2451,49 +2517,50 @@ class _ReviewDialogState extends State<_ReviewDialog> {
       );
       return context.scrollsWholePage
           ? const _CenteredScroll(child: empty)
-          : empty;
+          : Center(child: empty);
     }
-    if (_index >= _queue.length) {
-      return _CenteredScroll(
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: <Widget>[
-            Icon(
-              Icons.celebration_rounded,
-              size: 56,
-              color: AppColors.successDeep,
+    return _CenteredScroll(
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: <Widget>[
+          Icon(
+            Icons.celebration_rounded,
+            size: 56,
+            color: AppColors.successDeep,
+          ),
+          const SizedBox(height: AppDimens.spaceMd),
+          Text(
+            '¡Sesión de repaso completada!',
+            textAlign: TextAlign.center,
+            style: TextStyle(
+              fontSize: 20,
+              fontWeight: FontWeight.w900,
+              color: AppColors.text,
             ),
-            const SizedBox(height: AppDimens.spaceMd),
-            Text(
-              '¡Sesión de repaso completada!',
-              textAlign: TextAlign.center,
-              style: TextStyle(
-                fontSize: 20,
-                fontWeight: FontWeight.w900,
-                color: AppColors.text,
-              ),
+          ),
+          const SizedBox(height: AppDimens.spaceSm),
+          Text(
+            'Repasaste $_reviewed tarjeta(s). El servicio ya programó las próximas fechas según tu calificación.',
+            textAlign: TextAlign.center,
+            style: TextStyle(
+              fontSize: 13,
+              fontWeight: FontWeight.w600,
+              color: AppColors.muted,
             ),
-            const SizedBox(height: AppDimens.spaceSm),
-            Text(
-              'Repasaste $_reviewed tarjeta(s). El servicio ya programó las próximas fechas según tu calificación.',
-              textAlign: TextAlign.center,
-              style: TextStyle(
-                fontSize: 13,
-                fontWeight: FontWeight.w600,
-                color: AppColors.muted,
-              ),
-            ),
-            const SizedBox(height: AppDimens.spaceLg),
-            NeobrutalistButton(
-              label: 'Listo',
-              icon: Icons.done_rounded,
-              variant: NeobrutalistButtonVariant.accent,
-              onPressed: () => Navigator.of(context).pop(),
-            ),
-          ],
-        ),
-      );
-    }
+          ),
+          const SizedBox(height: AppDimens.spaceLg),
+          NeobrutalistButton(
+            label: 'Listo',
+            icon: Icons.done_rounded,
+            variant: NeobrutalistButtonVariant.accent,
+            onPressed: widget.onExit,
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildReviewCard() {
     final card = _queue[_index];
     final ratings = <Widget>[
       _RatingButton(
@@ -2525,130 +2592,429 @@ class _ReviewDialogState extends State<_ReviewDialog> {
         onPressed: () => _rate('easy'),
       ),
     ];
-    final cardView = Container(
-      padding: const EdgeInsets.all(AppDimens.spaceLg),
+    final counter = 'CARTA ${_index + 1} / ${_queue.length}';
+    final ficha = '${(_index + 1).toString().padLeft(2, '0')} / FICHA';
+    final largeText = context.isCompact && context.hasLargeText;
+    final reduceMotion = MediaQuery.disableAnimationsOf(context);
+    final ratingsArea = context.isCompact
+        ? NeobrutalistTileGrid(columns: 2, children: ratings)
+        : Wrap(
+            spacing: AppDimens.spaceSm,
+            runSpacing: AppDimens.spaceSm,
+            alignment: WrapAlignment.center,
+            children: ratings,
+          );
+    final cardView = MouseRegion(
+      cursor: SystemMouseCursors.click,
+      child: Semantics(
+        button: true,
+        label: _showBack
+            ? '$counter. Respuesta visible. Toca para ver la pregunta.'
+            : '$counter. Pregunta visible. Toca para ver la respuesta.',
+        onTap: _toggleFlip,
+        child: GestureDetector(
+          key: const ValueKey<String>('study-review-card'),
+          behavior: HitTestBehavior.opaque,
+          excludeFromSemantics: true,
+          onTap: _toggleFlip,
+          child: _FlipCard(
+            key: ValueKey<String>('study-flip-${card.id}-$_index'),
+            showBack: _showBack,
+            front: _CardFacePanel(
+              label: 'PREGUNTA',
+              ficha: ficha,
+              isBack: false,
+              child: _CardFace(
+                api: widget.api,
+                card: card,
+                side: 'front',
+                content: card.frontContent,
+                hasImage: card.hasFrontImage,
+              ),
+            ),
+            back: _CardFacePanel(
+              label: 'RESPUESTA',
+              ficha: ficha,
+              isBack: true,
+              child: _CardFace(
+                api: widget.api,
+                card: card,
+                side: 'back',
+                content: card.backContent,
+                hasImage: card.hasBackImage,
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+    final title = largeText ? 'Estudiar' : widget.set.name;
+    final header = context.isShort
+        ? Row(
+            crossAxisAlignment: CrossAxisAlignment.center,
+            children: <Widget>[
+              Expanded(
+                child: Text(
+                  title,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    fontSize: 20,
+                    fontWeight: FontWeight.w900,
+                    height: 1,
+                    letterSpacing: -0.5,
+                    color: AppColors.text,
+                  ),
+                ),
+              ),
+              const SizedBox(width: AppDimens.spaceSm),
+              _ReviewCounterBadge(label: counter),
+              const SizedBox(width: AppDimens.spaceXs),
+              NeobrutalistIconButton(
+                key: const ValueKey<String>('study-review-close'),
+                icon: Icons.close_rounded,
+                tooltip: 'Cerrar',
+                size: 28,
+                iconSize: 16,
+                onPressed: widget.onExit,
+              ),
+            ],
+          )
+        : context.isCompact
+        ? Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: <Widget>[
+              Text(
+                title,
+                maxLines: 2,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(
+                  fontSize: largeText ? 16 : 22,
+                  fontWeight: FontWeight.w900,
+                  height: 1,
+                  letterSpacing: -0.5,
+                  color: AppColors.text,
+                ),
+              ),
+              const SizedBox(height: AppDimens.spaceSm),
+              Row(
+                children: <Widget>[
+                  Flexible(child: _ReviewCounterBadge(label: counter)),
+                  const Spacer(),
+                  NeobrutalistIconButton(
+                    key: const ValueKey<String>('study-review-close'),
+                    icon: Icons.close_rounded,
+                    tooltip: 'Cerrar',
+                    size: 32,
+                    iconSize: 18,
+                    onPressed: widget.onExit,
+                  ),
+                ],
+              ),
+            ],
+          )
+        : Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: <Widget>[
+              Expanded(
+                child: Text(
+                  title,
+                  maxLines: 2,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    fontSize: 42,
+                    fontWeight: FontWeight.w900,
+                    height: 1,
+                    letterSpacing: -1.2,
+                    color: AppColors.text,
+                  ),
+                ),
+              ),
+              const SizedBox(width: AppDimens.spaceMd),
+              _ReviewCounterBadge(label: counter),
+              const SizedBox(width: AppDimens.spaceSm),
+              NeobrutalistIconButton(
+                key: const ValueKey<String>('study-review-close'),
+                icon: Icons.close_rounded,
+                tooltip: 'Cerrar',
+                size: 34,
+                iconSize: 18,
+                onPressed: widget.onExit,
+              ),
+            ],
+          );
+    return ConstrainedBox(
+      constraints: const BoxConstraints(maxWidth: 940),
+      child: SizedBox(
+        width: double.infinity,
+        height: double.infinity,
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: <Widget>[
+            header,
+            SizedBox(
+              height: context.isShort
+                  ? AppDimens.spaceSm
+                  : (context.isCompact ? 10 : 16),
+            ),
+            Expanded(child: cardView),
+            SizedBox(
+              height: context.isShort ? AppDimens.spaceSm : AppDimens.spaceMd,
+            ),
+            // El espacio de las calificaciones se reserva también en el
+            // anverso: así la tarjeta no cambia de tamaño al girar.
+            IgnorePointer(
+              ignoring: !_showBack,
+              child: ExcludeSemantics(
+                excluding: !_showBack,
+                child: AnimatedOpacity(
+                  opacity: _showBack ? 1 : 0,
+                  duration: reduceMotion
+                      ? Duration.zero
+                      : const Duration(milliseconds: 220),
+                  child: ratingsArea,
+                ),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+/// Cara física de una flashcard. Ambas caras se apilan en el mismo espacio
+/// para que el giro no cambie el tamaño de la tarjeta a mitad de camino.
+class _CardFacePanel extends StatelessWidget {
+  const _CardFacePanel({
+    required this.label,
+    required this.ficha,
+    required this.isBack,
+    required this.child,
+  });
+
+  final String label;
+  final String ficha;
+  final bool isBack;
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) {
+    final padding = context.isShort
+        ? AppDimens.spaceSm
+        : (context.isCompact ? AppDimens.spaceMd : AppDimens.spaceLg);
+    final labelColor = isBack ? AppColors.surface : AppColors.accentYellow;
+    return Container(
+      padding: EdgeInsets.all(padding),
       decoration: BoxDecoration(
-        color: AppColors.bg,
+        color: isBack ? AppColors.accentYellow : AppColors.surface,
+        border: Border.all(
+          color: AppColors.outline,
+          width: AppDimens.borderWidthThick,
+        ),
+        boxShadow: AppShadows.card,
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: <Widget>[
+          Align(
+            alignment: Alignment.centerLeft,
+            child: Container(
+              padding: const EdgeInsets.symmetric(
+                horizontal: AppDimens.spaceMd,
+                vertical: 5,
+              ),
+              decoration: BoxDecoration(
+                color: labelColor,
+                border: Border.all(
+                  color: AppColors.outline,
+                  width: AppDimens.borderWidth,
+                ),
+                boxShadow: AppShadows.badge,
+              ),
+              child: Text(
+                label,
+                style: TextStyle(
+                  fontSize: 11,
+                  fontWeight: FontWeight.w900,
+                  letterSpacing: 0.8,
+                  color: AppColors.text,
+                ),
+              ),
+            ),
+          ),
+          SizedBox(
+            height: context.isShort ? AppDimens.spaceXs : AppDimens.spaceMd,
+          ),
+          Expanded(
+            child: LayoutBuilder(
+              builder: (context, constraints) {
+                // El contenido se ajusta al espacio disponible: si el texto
+                // es largo, se reduce en lugar de desbordar o quedar cortado.
+                return Center(
+                  child: FittedBox(
+                    fit: BoxFit.scaleDown,
+                    alignment: Alignment.center,
+                    child: SizedBox(
+                      width: constraints.maxWidth,
+                      child: _CardFaceSpace(
+                        maxWidth: constraints.maxWidth,
+                        maxHeight: constraints.maxHeight,
+                        child: child,
+                      ),
+                    ),
+                  ),
+                );
+              },
+            ),
+          ),
+          SizedBox(
+            height: context.isShort ? AppDimens.spaceXs : AppDimens.spaceSm,
+          ),
+          Align(
+            alignment: Alignment.centerRight,
+            child: Text(
+              ficha,
+              style: TextStyle(
+                fontFamily: 'monospace',
+                fontSize: 12,
+                fontWeight: FontWeight.w900,
+                letterSpacing: 1,
+                color: AppColors.text,
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+/// Insignia superior con el avance de la sesión (p. ej. «CARTA 2 / 6»).
+class _ReviewCounterBadge extends StatelessWidget {
+  const _ReviewCounterBadge({required this.label});
+
+  final String label;
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      padding: const EdgeInsets.symmetric(
+        horizontal: AppDimens.spaceMd,
+        vertical: 6,
+      ),
+      decoration: BoxDecoration(
+        color: AppColors.accentYellow,
         border: Border.all(
           color: AppColors.outline,
           width: AppDimens.borderWidth,
         ),
         boxShadow: AppShadows.badge,
       ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: <Widget>[
-          Text(
-            'ANVERSO',
-            style: TextStyle(
-              fontSize: 11,
-              fontWeight: FontWeight.w900,
-              letterSpacing: 0.8,
-              color: AppColors.muted,
-            ),
+      child: FittedBox(
+        fit: BoxFit.scaleDown,
+        child: Text(
+          label,
+          maxLines: 1,
+          style: TextStyle(
+            fontSize: 12,
+            fontWeight: FontWeight.w900,
+            letterSpacing: 0.6,
+            color: AppColors.text,
           ),
-          const SizedBox(height: AppDimens.spaceSm),
-          _CardFace(
-            api: widget.api,
-            card: card,
-            side: 'front',
-            content: card.frontContent,
-            hasImage: card.hasFrontImage,
-          ),
-          if (_showBack) ...<Widget>[
-            Divider(
-              height: AppDimens.spaceXl,
-              thickness: AppDimens.borderWidth,
-              color: AppColors.border,
-            ),
-            Text(
-              'REVERSO',
-              style: TextStyle(
-                fontSize: 11,
-                fontWeight: FontWeight.w900,
-                letterSpacing: 0.8,
-                color: AppColors.muted,
-              ),
-            ),
-            const SizedBox(height: AppDimens.spaceSm),
-            _CardFace(
-              api: widget.api,
-              card: card,
-              side: 'back',
-              content: card.backContent,
-              hasImage: card.hasBackImage,
-            ),
-          ],
-        ],
+        ),
       ),
     );
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: <Widget>[
-        Row(
-          children: <Widget>[
-            Expanded(
-              child: Text(
-                'Tarjeta ${_index + 1} de ${_queue.length}',
-                style: TextStyle(
-                  fontSize: 12,
-                  fontWeight: FontWeight.w900,
-                  letterSpacing: 0.5,
-                  color: AppColors.muted,
-                ),
-              ),
-            ),
-            _SmallPill(label: _stateLabel(card.state)),
-          ],
-        ),
-        const SizedBox(height: AppDimens.spaceSm),
-        if (_scrollsWithButtons)
-          cardView
-        else
-          Expanded(
-            child: SingleChildScrollView(
-              // En el celular la tarjeta usa todo el ancho (y deja ver su
-              // sombra).
-              padding: context.isCompact
-                  ? const EdgeInsets.only(right: 4, bottom: 4)
-                  : const EdgeInsets.all(AppDimens.spaceLg),
-              child: cardView,
-            ),
-          ),
-        const SizedBox(height: AppDimens.spaceMd),
-        if (!_showBack)
-          NeobrutalistButton(
-            label: 'Mostrar respuesta',
-            icon: Icons.visibility_rounded,
-            variant: NeobrutalistButtonVariant.accent,
-            expand: true,
-            onPressed: () => setState(() => _showBack = true),
-          )
-        else
-          // En el celular, de a dos y del mismo ancho.
-          context.isCompact
-              ? NeobrutalistTileGrid(columns: 2, children: ratings)
-              : Wrap(
-                  spacing: AppDimens.spaceSm,
-                  runSpacing: AppDimens.spaceSm,
-                  alignment: WrapAlignment.center,
-                  children: ratings,
-                ),
-      ],
-    );
+  }
+}
+
+/// Giro 3D horizontal entre el anverso y el reverso. En cada instante se pinta
+/// una sola cara, así la tarjeta gira como una pieza física y no se ven dos
+/// cartas superpuestas durante la animación.
+class _FlipCard extends StatefulWidget {
+  const _FlipCard({
+    super.key,
+    required this.showBack,
+    required this.front,
+    required this.back,
+  });
+
+  final bool showBack;
+  final Widget front;
+  final Widget back;
+
+  @override
+  State<_FlipCard> createState() => _FlipCardState();
+}
+
+class _FlipCardState extends State<_FlipCard>
+    with SingleTickerProviderStateMixin {
+  static const Duration _flipDuration = Duration(milliseconds: 700);
+
+  late final AnimationController _controller = AnimationController(
+    vsync: this,
+    duration: _flipDuration,
+    value: widget.showBack ? 1 : 0,
+  );
+  late final Animation<double> _angle = Tween<double>(
+    begin: 0,
+    end: math.pi,
+  ).animate(CurvedAnimation(parent: _controller, curve: AppMotion.standard));
+  bool _reduceMotion = false;
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    _reduceMotion = MediaQuery.disableAnimationsOf(context);
+    if (_reduceMotion) {
+      _controller.value = widget.showBack ? 1 : 0;
+    }
   }
 
-  String _stateLabel(String state) {
-    switch (state) {
-      case 'learning':
-        return 'APRENDIENDO';
-      case 'review':
-        return 'REPASO';
-      case 'relearning':
-        return 'REAPRENDIENDO';
-      default:
-        return 'NUEVA';
+  @override
+  void didUpdateWidget(covariant _FlipCard oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (widget.showBack == oldWidget.showBack) return;
+    if (_reduceMotion) {
+      _controller.value = widget.showBack ? 1 : 0;
+    } else if (widget.showBack) {
+      _controller.forward();
+    } else {
+      _controller.reverse();
     }
+  }
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return ClipRect(
+      // Margen para la sombra dura: el giro se recorta al espacio de la
+      // tarjeta y no invade el título ni las calificaciones.
+      child: Padding(
+        padding: const EdgeInsets.only(right: 4, bottom: 4),
+        child: AnimatedBuilder(
+          animation: _angle,
+          builder: (context, _) {
+            final angle = _angle.value;
+            // Hasta el canto se ve el anverso; desde el canto, el reverso.
+            final showingBack = angle > math.pi / 2;
+            final rotation = showingBack ? angle - math.pi : angle;
+            return Transform(
+              alignment: Alignment.center,
+              transform: Matrix4.identity()
+                ..setEntry(3, 2, 0.0005)
+                ..rotateY(rotation),
+              child: showingBack ? widget.back : widget.front,
+            );
+          },
+        ),
+      ),
+    );
   }
 }
 
@@ -2722,6 +3088,28 @@ class _RatingButton extends StatelessWidget {
   }
 }
 
+/// Espacio real disponible dentro de una cara de la tarjeta. El texto lo usa
+/// para elegir automáticamente el tamaño de letra que mejor llena la carta.
+class _CardFaceSpace extends InheritedWidget {
+  const _CardFaceSpace({
+    required this.maxWidth,
+    required this.maxHeight,
+    required super.child,
+  });
+
+  final double maxWidth;
+  final double maxHeight;
+
+  static _CardFaceSpace? maybeOf(BuildContext context) {
+    return context.dependOnInheritedWidgetOfExactType<_CardFaceSpace>();
+  }
+
+  @override
+  bool updateShouldNotify(_CardFaceSpace oldWidget) {
+    return maxWidth != oldWidget.maxWidth || maxHeight != oldWidget.maxHeight;
+  }
+}
+
 class _CardFace extends StatelessWidget {
   const _CardFace({
     required this.api,
@@ -2739,19 +3127,130 @@ class _CardFace extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final text = content.trim();
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: <Widget>[
-        if (content.trim().isNotEmpty)
-          NoteMarkdownBody(content: content)
-        else if (!hasImage)
-          Text('Sin contenido', style: TextStyle(color: AppColors.muted)),
+        if (text.isNotEmpty)
+          _CardMarkdown(
+            content: text,
+            reservedHeight: hasImage
+                ? (context.isCompact || context.isShort ? 140 : 220) +
+                      AppDimens.spaceMd
+                : 0,
+          ),
+        if (text.isEmpty && !hasImage)
+          Text(
+            'Sin contenido',
+            textAlign: TextAlign.center,
+            style: TextStyle(
+              fontWeight: FontWeight.w700,
+              color: AppColors.muted,
+            ),
+          ),
         if (hasImage) ...<Widget>[
-          if (content.trim().isNotEmpty)
-            const SizedBox(height: AppDimens.spaceMd),
-          _StudyCardImage(api: api, cardId: card.id, side: side, height: 220),
+          if (text.isNotEmpty) const SizedBox(height: AppDimens.spaceMd),
+          Center(
+            child: _StudyCardImage(
+              api: api,
+              cardId: card.id,
+              side: side,
+              height: context.isCompact || context.isShort ? 140 : 220,
+            ),
+          ),
         ],
       ],
+    );
+  }
+}
+
+/// Contenido de una cara siempre renderizado como Markdown. Elige el tamaño
+/// de letra más grande que quepa en el espacio libre para que un texto largo
+/// se reparta por toda la carta en vez de quedar como un bloque angosto al
+/// centro. Si el cálculo no alcanza, el panel lo reduce con [FittedBox].
+class _CardMarkdown extends StatelessWidget {
+  const _CardMarkdown({required this.content, this.reservedHeight = 0});
+
+  final String content;
+  final double reservedHeight;
+
+  List<String> _visibleLines() {
+    final lines = <String>[];
+    for (final raw in content.split('\n')) {
+      var line = raw.trim();
+      if (line.isEmpty) {
+        lines.add('');
+        continue;
+      }
+      line = line.replaceFirst(RegExp(r'^#{1,6}\s+'), '');
+      line = line.replaceFirst(RegExp(r'^[-*+]\s+'), '');
+      line = line.replaceFirst(RegExp(r'^\d+\.\s+'), '');
+      line = line.replaceAllMapped(
+        RegExp(r'!?\[([^\]]*)\]\([^)]*\)'),
+        (m) => m.group(1) ?? '',
+      );
+      line = line.replaceAll(RegExp(r'[*_`$>|]'), '');
+      lines.add(line);
+    }
+    return lines;
+  }
+
+  double _fitFontSize(BuildContext context) {
+    final maxSize = context.isCompact ? 20.0 : (context.isShort ? 26.0 : 40.0);
+    final space = _CardFaceSpace.maybeOf(context);
+    if (space == null ||
+        !space.maxWidth.isFinite ||
+        !space.maxHeight.isFinite) {
+      return maxSize;
+    }
+    final width = space.maxWidth;
+    final height = space.maxHeight - reservedHeight;
+    if (width <= 0 || height <= 0) return maxSize;
+    final lines = _visibleLines();
+
+    double estimatedHeight(double size) {
+      var total = 0.0;
+      var blanks = 0;
+      for (final line in lines) {
+        if (line.trim().isEmpty) {
+          blanks++;
+          continue;
+        }
+        if (blanks > 0) {
+          total += size * 0.45 * blanks;
+          blanks = 0;
+        }
+        final approxWidth = line.length * size * 0.54;
+        final wrapped = math.max(1, (approxWidth / width).ceil());
+        total += wrapped * size * 1.5;
+      }
+      return total;
+    }
+
+    if (estimatedHeight(maxSize) <= height * 0.98) return maxSize;
+    var low = 7.0;
+    var high = maxSize;
+    for (var i = 0; i < 12; i++) {
+      final mid = (low + high) / 2;
+      if (estimatedHeight(mid) <= height * 0.98) {
+        low = mid;
+      } else {
+        high = mid;
+      }
+    }
+    return low;
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final base = _fitFontSize(context);
+    final systemScale = MediaQuery.textScalerOf(context).scale(14) / 14;
+    final factor = (base / 14) * systemScale;
+    return MediaQuery(
+      data: MediaQuery.of(
+        context,
+      ).copyWith(textScaler: TextScaler.linear(factor)),
+      child: NoteMarkdownBody(content: content, center: true),
     );
   }
 }

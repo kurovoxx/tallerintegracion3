@@ -35,46 +35,85 @@
           <ul id="attachment-list"></ul>
         </section>
       </article>
-      <article class="card" id="flashcard-card" hidden>
+      <article class="flashcard-shell" id="flashcard-card" hidden>
         <p class="status" id="flashcard-status">Cargando flashcards…</p>
         <header id="deck-head" hidden>
           <h1 class="title" id="deck-title"></h1>
-          <p class="meta" id="deck-meta"></p>
+          <p class="meta" id="deck-meta" hidden></p>
+          <span class="counter" id="deck-counter"></span>
         </header>
         <section class="study" id="deck-study" hidden>
-          <div class="study-toolbar">
-            <span class="counter" id="deck-counter"></span>
-            <button class="btn btn-small" id="shuffle-btn" type="button">
-              Mezclar
-            </button>
-          </div>
           <div
             class="flashcard"
             id="flashcard"
             role="button"
             tabindex="0"
-            aria-label="Tarjeta: pulsa para mostrar u ocultar la respuesta"
+            aria-label="Carta: anverso visible. Pulsa para mostrar la respuesta"
           >
-            <div class="flashcard-face">
-              <span class="face-label" id="face-label">ANVERSO</span>
-              <div class="face-content" id="flashcard-content"></div>
-              <img
-                class="face-image"
-                id="flashcard-image"
-                alt="Imagen de la tarjeta"
-                hidden
-              />
+            <div class="flashcard-inner">
+              <div class="flashcard-face flashcard-front" id="flashcard-front">
+                <span class="face-label">PREGUNTA</span>
+                <div
+                  class="face-content"
+                  id="flashcard-front-content"
+                ></div>
+                <img
+                  class="face-image"
+                  id="flashcard-front-image"
+                  alt="Imagen de la pregunta"
+                  hidden
+                />
+                <span class="face-ficha" id="flashcard-front-ficha"></span>
+              </div>
+              <div
+                class="flashcard-face flashcard-back"
+                id="flashcard-back"
+                aria-hidden="true"
+              >
+                <span class="face-label">RESPUESTA</span>
+                <div class="face-content" id="flashcard-back-content"></div>
+                <img
+                  class="face-image"
+                  id="flashcard-back-image"
+                  alt="Imagen de la respuesta"
+                  hidden
+                />
+                <span class="face-ficha" id="flashcard-back-ficha"></span>
+              </div>
             </div>
           </div>
-          <p class="hint" id="flip-hint">
-            Pulsa la tarjeta o presiona Espacio para mostrar la respuesta.
-          </p>
-          <div class="study-actions">
-            <button class="btn" id="prev-btn" type="button">Anterior</button>
-            <button class="btn btn-accent" id="flip-btn" type="button">
-              Mostrar respuesta
+          <div class="study-controls">
+            <button class="btn btn-accent flip-btn" id="flip-btn" type="button">
+              <svg
+                class="btn-icon"
+                width="16"
+                height="16"
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="2.5"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+                aria-hidden="true"
+              >
+                <path d="M21 12a9 9 0 0 1-15.5 6.2M3 12a9 9 0 0 1 15.5-6.2" />
+                <path d="M3 17v-5h5M21 7v5h-5" />
+              </svg>
+              <span id="flip-label">Mostrar</span>
             </button>
-            <button class="btn" id="next-btn" type="button">Siguiente</button>
+            <button class="btn btn-small" id="shuffle-btn" type="button">
+              Mezclar
+            </button>
+          </div>
+          <p class="hint sr-only" id="flip-hint" aria-live="polite"></p>
+          <div class="study-divider" aria-hidden="true"></div>
+          <div class="study-nav">
+            <button class="btn nav-btn" id="prev-btn" type="button">
+              &larr; Anterior
+            </button>
+            <button class="btn btn-accent nav-btn" id="next-btn" type="button">
+              Siguiente &rarr;
+            </button>
           </div>
         </section>
       </article>
