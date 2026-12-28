@@ -246,4 +246,27 @@ void main() {
     }
     expect(find.textContaining('[INF-999]'), findsWidgets);
   });
+
+  testWidgets('Mis Cursos no muestra botón Volver al cerrar un curso', (
+    tester,
+  ) async {
+    await tester.pumpWidget(const MaterialApp(home: CoursesScreen()));
+    await tester.pump(const Duration(milliseconds: 700));
+    await tester.pump(const Duration(milliseconds: 300));
+    expect(find.text('MIS CURSOS'), findsOneWidget);
+    expect(find.byTooltip('Volver'), findsNothing);
+
+    await tester.tap(find.text('CÁLCULO III').first);
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 350));
+    expect(find.byType(BackButton), findsOneWidget);
+
+    await tester.tap(find.byType(BackButton));
+    for (var i = 0; i < 6; i++) {
+      await tester.pump(const Duration(milliseconds: 300));
+    }
+    expect(find.text('MIS CURSOS'), findsOneWidget);
+    expect(find.byTooltip('Volver'), findsNothing);
+    expect(tester.takeException(), isNull);
+  });
 }

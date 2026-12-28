@@ -801,7 +801,6 @@ class _CoursesScreenState extends State<CoursesScreen> {
   @override
   Widget build(BuildContext context) {
     final isDesktop = context.isExpanded;
-    final canPop = Navigator.of(context).canPop();
 
     return Scaffold(
       backgroundColor: AppColors.bg,
@@ -823,7 +822,7 @@ class _CoursesScreenState extends State<CoursesScreen> {
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.stretch,
                       children: [
-                        _buildHeader(canPop),
+                        _buildHeader(),
                         const SizedBox(height: AppDimens.spaceXl),
                         if (_isLoading)
                           _buildLoadingCard()
@@ -838,20 +837,13 @@ class _CoursesScreenState extends State<CoursesScreen> {
     );
   }
 
-  Widget _buildHeader(bool canPop) {
+  Widget _buildHeader() {
     final inProgress = _courses
         .where((c) => c['status'] == kSubjectInProgress)
         .length;
     return SectionHeroHeader(
       tag: 'MÓDULO ACADÉMICO',
       title: 'MIS CURSOS',
-      leading: canPop
-          ? NeobrutalistIconButton(
-              icon: Icons.arrow_back_rounded,
-              tooltip: 'Volver',
-              onPressed: () => Navigator.of(context).pop(),
-            )
-          : null,
       stats: [
         SectionHeroStat(
           icon: Icons.menu_book_rounded,
@@ -1871,7 +1863,7 @@ class _CourseSections extends StatelessWidget {
                         label: action.label,
                         icon: action.icon,
                         variant: action.variant,
-                                  onPressed: () async {
+                        onPressed: () async {
                           await Navigator.of(context).push(
                             MaterialPageRoute<void>(builder: action.builder),
                           );
@@ -2887,7 +2879,7 @@ class _CourseDialogState extends State<_CourseDialog> {
                   label: 'SELECCIONAR HORARIO/SALA',
                   icon: Icons.calendar_month_rounded,
                   variant: NeobrutalistButtonVariant.secondary,
-                      onPressed: _openSchedulePicker,
+                  onPressed: _openSchedulePicker,
                 ),
                 const SizedBox(height: 8),
                 if (_scheduleEntries.isEmpty)
@@ -3440,7 +3432,7 @@ class _SchedulePickerDialogState extends State<_SchedulePickerDialog> {
                 label: 'AÑADIR BLOQUE',
                 icon: Icons.add_rounded,
                 variant: NeobrutalistButtonVariant.accent,
-                  onPressed: _preview.isEmpty ? null : _addBlock,
+                onPressed: _preview.isEmpty ? null : _addBlock,
               ),
               if (_added.isNotEmpty) ...[
                 const SizedBox(height: 14),
