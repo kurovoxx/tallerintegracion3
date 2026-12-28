@@ -844,6 +844,9 @@ CREATE TABLE notes.study_flashcards (
     front_image_url varchar(500),
     back_image_file_id varchar(255),
     back_image_url varchar(500),
+    card_type varchar(20) NOT NULL DEFAULT 'standard'
+        CHECK (card_type IN ('standard', 'diagram')),
+    hotspots jsonb NOT NULL DEFAULT '[]'::jsonb,
     position int NOT NULL DEFAULT 0,
     state varchar(20) NOT NULL DEFAULT 'new'
         CHECK (state IN ('new', 'learning', 'review', 'relearning')),
@@ -861,6 +864,20 @@ CREATE TABLE notes.study_flashcards (
         OR char_length(btrim(back_content)) > 0
         OR front_image_file_id IS NOT NULL
         OR back_image_file_id IS NOT NULL
+    ),
+    CONSTRAINT study_flashcards_hotspots_array_check CHECK (
+        jsonb_typeof(hotspots) = 'array'
+    ),
+    CONSTRAINT study_flashcards_diagram_check CHECK (
+        card_type <> 'diagram'
+        OR (
+            front_image_file_id IS NOT NULL
+            AND CASE
+                WHEN jsonb_typeof(hotspots) = 'array'
+                THEN jsonb_array_length(hotspots) > 0
+                ELSE false
+            END
+        )
     )
 );
 

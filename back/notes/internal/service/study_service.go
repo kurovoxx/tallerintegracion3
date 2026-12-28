@@ -8,6 +8,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/google/uuid"
 	"github.com/kurovoxx/tallerintegracion3/back/notes/internal/drive"
 	"github.com/kurovoxx/tallerintegracion3/back/notes/internal/model"
 	"github.com/kurovoxx/tallerintegracion3/back/notes/internal/repository"
@@ -15,9 +16,12 @@ import (
 )
 
 const (
-	studyMaxNameRunes   = 120
-	studyMaxCardRunes   = 20000
-	studyMaxCardsPerSet = 500
+	studyMaxNameRunes        = 120
+	studyMaxCardRunes        = 20000
+	studyMaxCardsPerSet      = 500
+	studyMaxHotspotsPerCard  = 60
+	studyMaxHotspotTextRunes = 2000
+	studyMaxHotspotIDRunes   = 64
 )
 
 // studyStore abstrae el repositorio de la Zona de estudio para permitir mocks
@@ -107,6 +111,68 @@ func validateStudyTimer(name string, focus, brk int) (string, error) {
 	return name, nil
 }
 
+func validateStudyCardType(raw string) (string, error) {
+	cardType := strings.ToLower(strings.TrimSpace(raw))
+	if cardType == "" {
+		cardType = model.StudyCardTypeStandard
+	}
+	if cardType != model.StudyCardTypeStandard && cardType != model.StudyCardTypeDiagram {
+		return "", newServiceErrorMsg(utils.ErrBadRequest, "Tipo de tarjeta inválido")
+	}
+	return cardType, nil
+}
+
+// validateDiagramHotspots normaliza las zonas interactivas de una tarjeta
+// diagrama: IDs únicos (generándolos si faltan), coordenadas normalizadas
+// finitas dentro de 0..1 y textos Markdown acotados.
+func validateDiagramHotspots(hotspots []model.DiagramHotspot) ([]model.DiagramHotspot, error) {
+	if len(hotspots) == 0 {
+		return nil, newServiceErrorMsg(utils.ErrBadRequest, "Una tarjeta diagrama necesita al menos una zona interactiva")
+	}
+	if len(hotspots) > studyMaxHotspotsPerCard {
+		return nil, newServiceErrorMsg(utils.ErrBadRequest, "Una tarjeta diagrama tiene demasiadas zonas interactivas")
+	}
+	out := make([]model.DiagramHotspot, len(hotspots))
+	seen := make(map[string]bool, len(hotspots))
+	for i, h := range hotspots {
+		id := strings.TrimSpace(h.ID)
+		if id == "" {
+			id = uuid.NewString()
+		}
+		if utf8.RuneCountInString(id) > studyMaxHotspotIDRunes {
+			return nil, newServiceErrorMsg(utils.ErrBadRequest, "ID de zona interactiva inválido")
+		}
+		if seen[id] {
+			return nil, newServiceErrorMsg(utils.ErrBadRequest, "Hay zonas interactivas repetidas")
+		}
+		seen[id] = true
+		if math.IsNaN(h.X) || math.IsInf(h.X, 0) || h.X < 0 || h.X > 1 ||
+			math.IsNaN(h.Y) || math.IsInf(h.Y, 0) || h.Y < 0 || h.Y > 1 {
+			return nil, newServiceErrorMsg(utils.ErrBadRequest, "La posición de una zona interactiva es inválida")
+		}
+		if math.IsNaN(h.DX) || math.IsInf(h.DX, 0) || h.DX < -1 || h.DX > 1 ||
+			math.IsNaN(h.DY) || math.IsInf(h.DY, 0) || h.DY < -1 || h.DY > 1 {
+			return nil, newServiceErrorMsg(utils.ErrBadRequest, "El desplazamiento de una zona interactiva es inválido")
+		}
+		text := strings.TrimSpace(h.Text)
+		if text == "" {
+			return nil, newServiceErrorMsg(utils.ErrBadRequest, "Cada zona interactiva debe tener texto")
+		}
+		if utf8.RuneCountInString(text) > studyMaxHotspotTextRunes {
+			return nil, newServiceErrorMsg(utils.ErrBadRequest, "El texto de una zona interactiva es demasiado largo")
+		}
+		out[i] = model.DiagramHotspot{
+			ID:   id,
+			X:    h.X,
+			Y:    h.Y,
+			DX:   h.DX,
+			DY:   h.DY,
+			Text: text,
+		}
+	}
+	return out, nil
+}
+
 func validateStudyCards(cards []model.StudyCardInput) ([]model.StudyCardInput, error) {
 	if len(cards) > studyMaxCardsPerSet {
 		return nil, newServiceErrorMsg(utils.ErrBadRequest, "Un set no puede tener más de 500 tarjetas")
@@ -124,6 +190,11 @@ func validateStudyCards(cards []model.StudyCardInput) ([]model.StudyCardInput, e
 				c.ID = &id
 			}
 		}
+		cardType, err := validateStudyCardType(c.CardType)
+		if err != nil {
+			return nil, err
+		}
+		c.CardType = cardType
 		if utf8.RuneCountInString(c.FrontContent) > studyMaxCardRunes ||
 			utf8.RuneCountInString(c.BackContent) > studyMaxCardRunes {
 			return nil, newServiceErrorMsg(utils.ErrBadRequest, "El contenido de una tarjeta es demasiado largo")
@@ -137,6 +208,24 @@ func validateStudyCards(cards []model.StudyCardInput) ([]model.StudyCardInput, e
 		}
 		if c.BackImageFileID == nil {
 			c.BackImageURL = nil
+		}
+		if cardType == model.StudyCardTypeDiagram {
+			if c.FrontImageFileID == nil {
+				return nil, newServiceErrorMsg(utils.ErrBadRequest, "Una tarjeta diagrama necesita una imagen")
+			}
+			hotspots, err := validateDiagramHotspots(c.Hotspots)
+			if err != nil {
+				return nil, err
+			}
+			c.Hotspots = hotspots
+			// Una tarjeta diagrama se estudia solo con la imagen y sus zonas:
+			// el texto suelto de anverso/reverso no se usa.
+			c.FrontContent = ""
+			c.BackContent = ""
+			c.BackImageFileID = nil
+			c.BackImageURL = nil
+		} else {
+			c.Hotspots = nil
 		}
 		hasContent := strings.TrimSpace(c.FrontContent) != "" ||
 			strings.TrimSpace(c.BackContent) != "" ||

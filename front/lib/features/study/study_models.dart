@@ -25,6 +25,77 @@ class StudyTimer {
   );
 }
 
+/// Tipos de tarjeta de la Zona de estudio. El tipo es por tarjeta, así un set
+/// puede mezclar tarjetas normales y de diagrama.
+abstract final class StudyCardTypes {
+  static const String standard = 'standard';
+  static const String diagram = 'diagram';
+}
+
+/// Zona interactiva de una tarjeta tipo diagrama. [x]/[y] son el anclaje
+/// normalizado (0..1) sobre la imagen y [dx]/[dy] el desplazamiento
+/// normalizado del bloque de texto respecto al anclaje. [text] admite
+/// Markdown/LaTeX y es la respuesta que se revela al tocar.
+class DiagramHotspot {
+  const DiagramHotspot({
+    required this.id,
+    required this.x,
+    required this.y,
+    this.dx = 0,
+    this.dy = 0,
+    required this.text,
+  });
+
+  final String id;
+  final double x;
+  final double y;
+  final double dx;
+  final double dy;
+  final String text;
+
+  factory DiagramHotspot.fromJson(Map<String, dynamic> j) => DiagramHotspot(
+    id: (j['id'] as String?) ?? '',
+    x: (j['x'] as num?)?.toDouble() ?? 0,
+    y: (j['y'] as num?)?.toDouble() ?? 0,
+    dx: (j['dx'] as num?)?.toDouble() ?? 0,
+    dy: (j['dy'] as num?)?.toDouble() ?? 0,
+    text: (j['text'] as String?) ?? '',
+  );
+
+  Map<String, dynamic> toJson() => <String, dynamic>{
+    'id': id,
+    'x': x,
+    'y': y,
+    'dx': dx,
+    'dy': dy,
+    'text': text,
+  };
+
+  DiagramHotspot copyWith({
+    String? id,
+    double? x,
+    double? y,
+    double? dx,
+    double? dy,
+    String? text,
+  }) => DiagramHotspot(
+    id: id ?? this.id,
+    x: x ?? this.x,
+    y: y ?? this.y,
+    dx: dx ?? this.dx,
+    dy: dy ?? this.dy,
+    text: text ?? this.text,
+  );
+}
+
+List<DiagramHotspot> _hotspotsFromJson(dynamic raw) {
+  if (raw is! List) return const [];
+  return raw
+      .whereType<Map>()
+      .map((e) => DiagramHotspot.fromJson(Map<String, dynamic>.from(e)))
+      .toList(growable: false);
+}
+
 class StudyCard {
   const StudyCard({
     required this.id,
@@ -35,6 +106,8 @@ class StudyCard {
     this.frontImageUrl,
     this.backImageFileId,
     this.backImageUrl,
+    this.cardType = StudyCardTypes.standard,
+    this.hotspots = const [],
     this.position = 0,
     this.state = 'new',
     this.dueAt,
@@ -55,6 +128,8 @@ class StudyCard {
   final String? frontImageUrl;
   final String? backImageFileId;
   final String? backImageUrl;
+  final String cardType;
+  final List<DiagramHotspot> hotspots;
   final int position;
   final String state;
   final DateTime? dueAt;
@@ -68,6 +143,7 @@ class StudyCard {
 
   bool get hasFrontImage => (frontImageFileId ?? '').trim().isNotEmpty;
   bool get hasBackImage => (backImageFileId ?? '').trim().isNotEmpty;
+  bool get isDiagram => cardType == StudyCardTypes.diagram;
   bool get isDue {
     if (state == 'new') return true;
     final due = dueAt;
@@ -83,6 +159,8 @@ class StudyCard {
     frontImageUrl: _optString(j['front_image_url']),
     backImageFileId: _optString(j['back_image_file_id']),
     backImageUrl: _optString(j['back_image_url']),
+    cardType: _cardTypeFromJson(j['card_type']),
+    hotspots: _hotspotsFromJson(j['hotspots']),
     position: (j['position'] as num?)?.toInt() ?? 0,
     state: (j['state'] as String?) ?? 'new',
     dueAt: DateTime.tryParse(j['due_at']?.toString() ?? ''),
@@ -102,6 +180,8 @@ class StudyCard {
     String? frontImageUrl,
     String? backImageFileId,
     String? backImageUrl,
+    String? cardType,
+    List<DiagramHotspot>? hotspots,
     String? state,
     DateTime? dueAt,
     double? intervalDays,
@@ -117,6 +197,8 @@ class StudyCard {
     frontImageUrl: frontImageUrl ?? this.frontImageUrl,
     backImageFileId: backImageFileId ?? this.backImageFileId,
     backImageUrl: backImageUrl ?? this.backImageUrl,
+    cardType: cardType ?? this.cardType,
+    hotspots: hotspots ?? this.hotspots,
     position: position,
     state: state ?? this.state,
     dueAt: dueAt ?? this.dueAt,
@@ -133,6 +215,11 @@ class StudyCard {
 String? _optString(dynamic v) {
   final s = v?.toString().trim() ?? '';
   return s.isEmpty ? null : s;
+}
+
+String _cardTypeFromJson(dynamic v) {
+  final s = v?.toString().trim() ?? '';
+  return s.isEmpty ? StudyCardTypes.standard : s;
 }
 
 class StudySet {
@@ -185,6 +272,8 @@ class StudyCardInput {
     this.frontImageUrl,
     this.backImageFileId,
     this.backImageUrl,
+    this.cardType = StudyCardTypes.standard,
+    this.hotspots = const [],
   });
 
   final String? id;
@@ -194,6 +283,8 @@ class StudyCardInput {
   final String? frontImageUrl;
   final String? backImageFileId;
   final String? backImageUrl;
+  final String cardType;
+  final List<DiagramHotspot> hotspots;
 
   Map<String, dynamic> toJson() => <String, dynamic>{
     'id': id,
@@ -203,6 +294,8 @@ class StudyCardInput {
     'front_image_url': frontImageUrl,
     'back_image_file_id': backImageFileId,
     'back_image_url': backImageUrl,
+    'card_type': cardType,
+    'hotspots': hotspots.map((h) => h.toJson()).toList(),
   };
 }
 

@@ -7,6 +7,7 @@
   --border: #151515;
   --accent: #2f6bff;
   --yellow: #ffd43b;
+  --coral: #ff8a6a;
   --shadow: 4px 4px 0 #151515;
 }
 
@@ -324,6 +325,168 @@ body.flashcard-mode .shell {
   transform: rotateY(180deg);
 }
 
+.flashcard[hidden],
+.diagram-card[hidden] {
+  display: none;
+}
+
+.diagram-card {
+  position: relative;
+  width: 100%;
+  border: 3px solid var(--border);
+  border-radius: 0;
+  background: var(--surface);
+  box-shadow: 8px 8px 0 var(--border);
+  padding: clamp(52px, 6vw, 68px) clamp(12px, 3vw, 32px)
+    clamp(42px, 5vw, 56px);
+}
+
+.diagram-stage {
+  position: relative;
+  width: 100%;
+  border: 2px solid var(--border);
+  background: var(--surface);
+  overflow: hidden;
+  touch-action: manipulation;
+}
+
+.diagram-stage.is-missing {
+  min-height: 220px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.diagram-image {
+  display: block;
+  width: 100%;
+  height: auto;
+}
+
+.diagram-image[hidden],
+.diagram-empty[hidden] {
+  display: none;
+}
+
+.diagram-empty {
+  margin: 0;
+  padding: 16px;
+  color: var(--muted);
+  font-weight: 800;
+  text-align: center;
+}
+
+.diagram-lines {
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  width: 100%;
+  height: 100%;
+  overflow: visible;
+  pointer-events: none;
+}
+
+.diagram-lines line {
+  stroke: var(--border);
+  stroke-width: 2.5;
+  stroke-linecap: round;
+  vector-effect: non-scaling-stroke;
+}
+
+.diagram-layer {
+  position: absolute;
+  inset: 0;
+  z-index: 2;
+  pointer-events: none;
+}
+
+.diagram-pin {
+  position: absolute;
+  z-index: 2;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 34px;
+  height: 34px;
+  padding: 0;
+  border: 2px solid var(--border);
+  border-radius: 50%;
+  background: var(--yellow);
+  box-shadow: 2px 2px 0 var(--border);
+  color: var(--text);
+  cursor: pointer;
+  font-family: inherit;
+  font-size: 14px;
+  font-weight: 900;
+  line-height: 1;
+  transform: translate(-50%, -50%);
+  pointer-events: auto;
+}
+
+.diagram-pin[aria-expanded="true"] {
+  background: var(--coral);
+}
+
+.diagram-pin:focus-visible {
+  outline: 3px solid var(--accent);
+  outline-offset: 3px;
+}
+
+.diagram-block {
+  position: absolute;
+  z-index: 1;
+  max-width: min(230px, 46%);
+  max-height: 56%;
+  overflow: auto;
+  padding: 8px 10px;
+  border: 2px solid var(--border);
+  background: var(--yellow);
+  box-shadow: 3px 3px 0 var(--border);
+  color: var(--text);
+  font-size: clamp(13px, 1.5vw, 16px);
+  font-weight: 700;
+  line-height: 1.35;
+  text-align: left;
+  overflow-wrap: anywhere;
+  transform: translate(-50%, -50%);
+  pointer-events: auto;
+}
+
+.diagram-block[hidden] {
+  display: none;
+}
+
+.diagram-block p,
+.diagram-block ul,
+.diagram-block ol,
+.diagram-block pre,
+.diagram-block blockquote {
+  margin: 0 0 0.35em;
+}
+
+.diagram-block > :last-child {
+  margin-bottom: 0;
+}
+
+.diagram-block p {
+  margin: 0 0 0.35em;
+}
+
+.diagram-block .empty-face {
+  margin: 0;
+}
+
+.diagram-block code {
+  background: #ece7da;
+  border: 1px solid rgba(21, 21, 21, 0.18);
+  padding: 1px 4px;
+  font-size: 0.85em;
+}
+
+.diagram-block .katex-display {
+  margin: 0.25em 0;
+}
+
 .face-label {
   position: absolute;
   top: clamp(16px, 2.2vw, 24px);
@@ -618,6 +781,16 @@ body.flashcard-mode .shell {
 
   .flip-btn {
     min-width: 150px;
+  }
+
+  .diagram-card {
+    padding: 52px 12px 42px;
+  }
+
+  .diagram-pin {
+    width: 30px;
+    height: 30px;
+    font-size: 13px;
   }
 }
 

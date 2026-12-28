@@ -2,6 +2,7 @@ package repository
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"strings"
 	"time"
@@ -32,12 +33,24 @@ func (r *StudyRepository) VerifySchema(ctx context.Context) error {
 		SELECT to_regclass('notes.study_timer_presets') IS NOT NULL
 		   AND to_regclass('notes.study_flashcard_sets') IS NOT NULL
 		   AND to_regclass('notes.study_flashcards') IS NOT NULL
-		   AND to_regclass('notes.study_sessions') IS NOT NULL`).Scan(&ok)
+		   AND to_regclass('notes.study_sessions') IS NOT NULL
+		   AND EXISTS (
+		       SELECT 1 FROM information_schema.columns
+		       WHERE table_schema = 'notes'
+		         AND table_name = 'study_flashcards'
+		         AND column_name = 'card_type'
+		   )
+		   AND EXISTS (
+		       SELECT 1 FROM information_schema.columns
+		       WHERE table_schema = 'notes'
+		         AND table_name = 'study_flashcards'
+		         AND column_name = 'hotspots'
+		   )`).Scan(&ok)
 	if err != nil {
 		return err
 	}
 	if !ok {
-		return errors.New("esquema de Zona de estudio ausente (aplicar migración 011)")
+		return errors.New("esquema de Zona de estudio incompleto (aplicar migraciones 011 y 014)")
 	}
 	return nil
 }
@@ -157,21 +170,53 @@ func (r *StudyRepository) DeleteTimer(ctx context.Context, userID, id string) er
 
 const studyCardColumns = `id::text, set_id::text, front_content, back_content,
 	front_image_file_id, front_image_url, back_image_file_id, back_image_url,
+	card_type, hotspots,
 	position, state, due_at, interval_days, ease_factor, repetitions, lapses,
 	last_reviewed_at, created_at, updated_at`
 
 func scanStudyCard(row pgx.Row) (*model.StudyCard, error) {
 	var c model.StudyCard
+	var hotspotsRaw []byte
 	err := row.Scan(
 		&c.ID, &c.SetID, &c.FrontContent, &c.BackContent,
 		&c.FrontImageFileID, &c.FrontImageURL, &c.BackImageFileID, &c.BackImageURL,
+		&c.CardType, &hotspotsRaw,
 		&c.Position, &c.State, &c.DueAt, &c.IntervalDays, &c.EaseFactor,
 		&c.Repetitions, &c.Lapses, &c.LastReviewedAt, &c.CreatedAt, &c.UpdatedAt,
 	)
 	if err != nil {
 		return nil, err
 	}
+	if c.CardType == "" {
+		c.CardType = model.StudyCardTypeStandard
+	}
+	if len(hotspotsRaw) > 0 {
+		if err := json.Unmarshal(hotspotsRaw, &c.Hotspots); err != nil {
+			return nil, err
+		}
+	}
+	if c.Hotspots == nil {
+		c.Hotspots = []model.DiagramHotspot{}
+	}
 	return &c, nil
+}
+
+func normalizeStudyCardType(cardType string) string {
+	cardType = strings.ToLower(strings.TrimSpace(cardType))
+	if cardType == "" {
+		return model.StudyCardTypeStandard
+	}
+	return cardType
+}
+
+func studyHotspotsArg(cardType string, hotspots []model.DiagramHotspot) ([]byte, error) {
+	if cardType != model.StudyCardTypeDiagram {
+		return []byte("[]"), nil
+	}
+	if hotspots == nil {
+		hotspots = []model.DiagramHotspot{}
+	}
+	return json.Marshal(hotspots)
 }
 
 func (r *StudyRepository) ListSets(ctx context.Context, userID, subjectID, query string) ([]model.StudySet, error) {
@@ -278,6 +323,16 @@ func timeArg(p *time.Time) any {
 }
 
 func validateCardInput(in model.StudyCardInput) error {
+	cardType := normalizeStudyCardType(in.CardType)
+	if cardType != model.StudyCardTypeStandard && cardType != model.StudyCardTypeDiagram {
+		return ErrStudyInvalidCard
+	}
+	if cardType == model.StudyCardTypeDiagram {
+		if in.FrontImageFileID == nil || strings.TrimSpace(*in.FrontImageFileID) == "" || len(in.Hotspots) == 0 {
+			return ErrStudyInvalidCard
+		}
+		return nil
+	}
 	if strings.TrimSpace(in.FrontContent) == "" &&
 		strings.TrimSpace(in.BackContent) == "" &&
 		(in.FrontImageFileID == nil || strings.TrimSpace(*in.FrontImageFileID) == "") &&
@@ -290,12 +345,19 @@ func validateCardInput(in model.StudyCardInput) error {
 func insertStudyCard(ctx context.Context, tx pgx.Tx, setID string, position int, in model.StudyCardInput) error {
 	frontID, frontURL := nullableImage(in.FrontImageFileID, in.FrontImageURL)
 	backID, backURL := nullableImage(in.BackImageFileID, in.BackImageURL)
-	_, err := tx.Exec(ctx, `
+	cardType := normalizeStudyCardType(in.CardType)
+	hotspots, err := studyHotspotsArg(cardType, in.Hotspots)
+	if err != nil {
+		return err
+	}
+	_, err = tx.Exec(ctx, `
 		INSERT INTO notes.study_flashcards (
 			set_id, front_content, back_content,
-			front_image_file_id, front_image_url, back_image_file_id, back_image_url, position
-		) VALUES ($1::uuid, $2, $3, $4, $5, $6, $7, $8)`,
-		setID, in.FrontContent, in.BackContent, strArg(frontID), strArg(frontURL), strArg(backID), strArg(backURL), position)
+			front_image_file_id, front_image_url, back_image_file_id, back_image_url,
+			card_type, hotspots, position
+		) VALUES ($1::uuid, $2, $3, $4, $5, $6, $7, $8, $9::jsonb, $10)`,
+		setID, in.FrontContent, in.BackContent, strArg(frontID), strArg(frontURL), strArg(backID), strArg(backURL),
+		cardType, string(hotspots), position)
 	return err
 }
 
@@ -385,15 +447,22 @@ func (r *StudyRepository) UpdateSet(ctx context.Context, userID, setID, name str
 			return nil, ErrStudyCardNotFound
 		}
 		keep[cardID] = true
+		cardType := normalizeStudyCardType(c.CardType)
+		hotspots, err := studyHotspotsArg(cardType, c.Hotspots)
+		if err != nil {
+			return nil, err
+		}
 		tag, err := tx.Exec(ctx, `
 			UPDATE notes.study_flashcards
 			SET front_content = $3, back_content = $4,
 			    front_image_file_id = $5, front_image_url = $6,
 			    back_image_file_id = $7, back_image_url = $8,
-			    position = $9, updated_at = now()
+			    card_type = $9, hotspots = $10::jsonb,
+			    position = $11, updated_at = now()
 			WHERE id = $1::uuid AND set_id = $2::uuid`,
 			cardID, setID, c.FrontContent, c.BackContent,
-			strArg(frontID), strArg(frontURL), strArg(backID), strArg(backURL), i)
+			strArg(frontID), strArg(frontURL), strArg(backID), strArg(backURL),
+			cardType, string(hotspots), i)
 		if err != nil {
 			return nil, mapStudyDBError(err)
 		}
@@ -477,6 +546,7 @@ func (r *StudyRepository) GetCardForUser(ctx context.Context, userID, cardID str
 	row := r.pool.QueryRow(ctx, `
 		SELECT c.id::text, c.set_id::text, c.front_content, c.back_content,
 		       c.front_image_file_id, c.front_image_url, c.back_image_file_id, c.back_image_url,
+		       c.card_type, c.hotspots,
 		       c.position, c.state, c.due_at, c.interval_days, c.ease_factor,
 		       c.repetitions, c.lapses, c.last_reviewed_at, c.created_at, c.updated_at
 		FROM notes.study_flashcards c
