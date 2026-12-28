@@ -364,4 +364,29 @@ void main() {
     expect(find.byKey(const ValueKey('home-hero')), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
+
+  testWidgets('muestra como máximo 3 grupos y resume el resto', (tester) async {
+    final social = _social(
+      groups: [
+        _group(id: 'g1', name: 'Equipo 1'),
+        _group(id: 'g2', name: 'Equipo 2'),
+        _group(id: 'g3', name: 'Equipo 3'),
+        _group(id: 'g4', name: 'Equipo 4'),
+      ],
+    );
+    final academic = _academic();
+    final notes = _notes();
+    addTearDown(social.dispose);
+    addTearDown(academic.dispose);
+    addTearDown(notes.dispose);
+
+    await _pump(tester, social: social, academic: academic, notes: notes);
+
+    expect(find.text('Equipo 1'), findsOneWidget);
+    expect(find.text('Equipo 2'), findsOneWidget);
+    expect(find.text('Equipo 3'), findsOneWidget);
+    expect(find.text('Equipo 4'), findsNothing);
+    expect(find.text('y 1 grupo más'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
 }

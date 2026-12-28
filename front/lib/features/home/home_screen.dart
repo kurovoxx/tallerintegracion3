@@ -683,7 +683,7 @@ class _HomeScreenState extends State<HomeScreen> {
   }
 
   Widget _buildGroupsSection() {
-    final visibleGroups = _groups.take(4).toList();
+    final visibleGroups = _groups.take(3).toList();
     final hiddenGroups = _groups.length - visibleGroups.length;
     final isEmpty = _groups.isEmpty && _invitations.isEmpty;
     final body = _sectionBody(

@@ -594,9 +594,8 @@ class _StudyZoneScreenState extends State<StudyZoneScreen> {
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: <Widget>[
-              // En el celular la cabecera se desplaza con cada pestaña (fija,
-              // ocupaba media pantalla); la sesión en curso sigue a la vista.
-              if (!context.scrollsWholePage) _buildHeader(),
+              // La cabecera se desplaza con cada pestaña en todos los
+              // tamaños; la sesión en curso sigue a la vista.
               if (_activeTimer != null) _buildSessionBar(),
               Expanded(
                 child: IndexedStack(
@@ -1082,12 +1081,10 @@ class _StudyZoneScreenState extends State<StudyZoneScreen> {
       ),
     );
     return SingleChildScrollView(
-      child: context.scrollsWholePage
-          ? Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: <Widget>[_buildHeader(), content],
-            )
-          : content,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: <Widget>[_buildHeader(), content],
+      ),
     );
   }
 
@@ -1143,29 +1140,15 @@ class _StudyZoneScreenState extends State<StudyZoneScreen> {
         ],
       ),
     );
-    if (context.scrollsWholePage) {
-      return RefreshIndicator(
-        onRefresh: _loadSets,
-        child: CustomScrollView(
-          slivers: <Widget>[
-            SliverToBoxAdapter(child: _buildHeader()),
-            SliverToBoxAdapter(child: filters),
-            _buildSetsSliver(),
-          ],
-        ),
-      );
-    }
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: <Widget>[
-        filters,
-        Expanded(
-          child: RefreshIndicator(
-            onRefresh: _loadSets,
-            child: CustomScrollView(slivers: <Widget>[_buildSetsSliver()]),
-          ),
-        ),
-      ],
+    return RefreshIndicator(
+      onRefresh: _loadSets,
+      child: CustomScrollView(
+        slivers: <Widget>[
+          SliverToBoxAdapter(child: _buildHeader()),
+          SliverToBoxAdapter(child: filters),
+          _buildSetsSliver(),
+        ],
+      ),
     );
   }
 
