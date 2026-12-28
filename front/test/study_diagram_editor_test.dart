@@ -173,8 +173,9 @@ void main() {
     await tester.pumpAndSettle();
 
     // Mover el bloque conectado.
+    expect(find.text('DIAGRAMAS DE BIOLOGÍA'), findsOneWidget);
     final before = tester.getCenter(block);
-    await tester.drag(block, const Offset(80, -50));
+    await tester.drag(block, const Offset(80, -90));
     await tester.pumpAndSettle();
     final after = tester.getCenter(block);
     expect(after.dx, greaterThan(before.dx));

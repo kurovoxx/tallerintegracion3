@@ -21,28 +21,14 @@ final Uint8List _tinyPng = base64Decode(
 );
 
 class _FakeStudyApi extends StudyApi {
-  _FakeStudyApi()
+  _FakeStudyApi({this.emptyQueue = false})
     : super(client: MockClient((_) async => http.Response('', 404)));
 
+  final bool emptyQueue;
   final List<String> ratings = <String>[];
 
-  @override
-  Future<List<StudyTimer>> listTimers() async => const [];
-
-  @override
-  Future<List<StudySession>> listSessions({int days = 7}) async => const [];
-
-  @override
-  Future<List<StudySet>> listSets({
-    String? subjectId,
-    String query = '',
-  }) async => const [
-    StudySet(id: 'set-1', name: 'Biología', cardCount: 2, dueCount: 2),
-  ];
-
-  @override
-  Future<List<StudyCard>> getQueue(String setId, {int limit = 20}) async => [
-    const StudyCard(
+  static const List<StudyCard> cards = [
+    StudyCard(
       id: 'diagram-1',
       setId: 'set-1',
       frontContent: '',
@@ -62,19 +48,46 @@ class _FakeStudyApi extends StudyApi {
           id: 'z2',
           x: 0.7,
           y: 0.6,
-          dx: -0.2,
-          dy: -0.1,
+          dx: 0.05,
+          dy: 0.15,
           text: 'Núcleo',
         ),
       ],
     ),
-    const StudyCard(
+    StudyCard(
       id: 'standard-1',
       setId: 'set-1',
       frontContent: 'Pregunta normal',
       backContent: 'Respuesta normal',
     ),
   ];
+
+  @override
+  Future<List<StudyTimer>> listTimers() async => const [];
+
+  @override
+  Future<List<StudySession>> listSessions({int days = 7}) async => const [];
+
+  @override
+  Future<List<StudySet>> listSets({
+    String? subjectId,
+    String query = '',
+  }) async => const [
+    StudySet(id: 'set-1', name: 'Biología', cardCount: 2, dueCount: 2),
+  ];
+
+  @override
+  Future<List<StudyCard>> getQueue(String setId, {int limit = 20}) async =>
+      emptyQueue ? const [] : cards;
+
+  @override
+  Future<StudySet> getSet(String id) async => const StudySet(
+    id: 'set-1',
+    name: 'Biología',
+    cardCount: 2,
+    dueCount: 2,
+    cards: cards,
+  );
 
   @override
   Future<StudyCard> reviewCard(String cardId, String rating) async {
@@ -146,7 +159,8 @@ void main() {
         await tester.tap(study);
         await tester.pumpAndSettle();
 
-        // Ambos pines visibles; los bloques de respuesta siguen ocultos.
+        // Ambos pines, las líneas y las cajas están visibles; el texto de
+        // las respuestas permanece oculto hasta tocar cada caja.
         expect(
           find.byKey(const ValueKey<String>('diagram-review-pin-0')),
           findsOneWidget,
@@ -155,21 +169,78 @@ void main() {
           find.byKey(const ValueKey<String>('diagram-review-pin-1')),
           findsOneWidget,
         );
-        expect(find.textContaining('Mitocondria'), findsNothing);
-        expect(find.text('Núcleo'), findsNothing);
-        expect(find.text('Toca los pines para revelar'), findsOneWidget);
-
-        // Al tocar un pin se revela solo su bloque conectado.
-        await tester.tap(
-          find.byKey(const ValueKey<String>('diagram-review-pin-0')),
-        );
-        await tester.pumpAndSettle();
         expect(
           find.byKey(const ValueKey<String>('diagram-review-block-0')),
           findsOneWidget,
         );
-        expect(find.textContaining('Mitocondria'), findsOneWidget);
+        expect(
+          find.byKey(const ValueKey<String>('diagram-review-block-1')),
+          findsOneWidget,
+        );
+        expect(find.text('BIOLOGÍA'), findsOneWidget);
+        expect(find.textContaining('Mitocondria'), findsNothing);
         expect(find.text('Núcleo'), findsNothing);
+        expect(
+          find.text('Toca la caja con el número para revelar'),
+          findsOneWidget,
+        );
+        expect(
+          find.byKey(const ValueKey<String>('diagram-review-legend')),
+          findsNothing,
+        );
+        // Los pines son puntos sin número; el número va dentro del bloque
+        // oculto correspondiente.
+        expect(
+          find.descendant(
+            of: find.byKey(const ValueKey<String>('diagram-review-pin-0')),
+            matching: find.text('1'),
+          ),
+          findsNothing,
+        );
+        expect(
+          find.descendant(
+            of: find.byKey(const ValueKey<String>('diagram-review-block-0')),
+            matching: find.text('1'),
+          ),
+          findsOneWidget,
+        );
+        expect(
+          find.descendant(
+            of: find.byKey(const ValueKey<String>('diagram-review-block-1')),
+            matching: find.text('2'),
+          ),
+          findsOneWidget,
+        );
+
+        // Al tocar la caja se revela solo su texto conectado y aparece en la
+        // leyenda inferior izquierda; el pin es decorativo.
+        await tester.tap(
+          find.byKey(const ValueKey<String>('diagram-review-block-0')),
+        );
+        await tester.pumpAndSettle();
+        expect(find.textContaining('Mitocondria'), findsNWidgets(2));
+        expect(find.text('Núcleo'), findsNothing);
+        expect(
+          find.byKey(const ValueKey<String>('diagram-review-legend')),
+          findsOneWidget,
+        );
+        expect(find.textContaining('1) Mitocondria'), findsOneWidget);
+        expect(
+          find.descendant(
+            of: find.byKey(const ValueKey<String>('diagram-review-block-0')),
+            matching: find.text('1'),
+          ),
+          findsNothing,
+        );
+        expect(tester.takeException(), isNull);
+
+        // Al tocar la segunda caja la leyenda suma su entrada en orden.
+        await tester.tap(
+          find.byKey(const ValueKey<String>('diagram-review-block-1')),
+        );
+        await tester.pumpAndSettle();
+        expect(find.textContaining('1) Mitocondria'), findsOneWidget);
+        expect(find.textContaining('2) Núcleo'), findsOneWidget);
         expect(tester.takeException(), isNull);
 
         // Al revelar ya se pueden calificar.
@@ -218,9 +289,99 @@ void main() {
     await tester.tap(study);
     await tester.pumpAndSettle();
     await tester.tap(
-      find.byKey(const ValueKey<String>('diagram-review-pin-0')),
+      find.byKey(const ValueKey<String>('diagram-review-block-0')),
     );
     await tester.pumpAndSettle();
+    expect(
+      find.byKey(const ValueKey<String>('diagram-review-block-0')),
+      findsOneWidget,
+    );
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('permite estudiar de nuevo una tarjeta ya estudiada', (
+    tester,
+  ) async {
+    final api = _FakeStudyApi();
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(360, 640);
+    addTearDown(tester.view.reset);
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: StudyZoneScreen(api: api, academicApi: _academic()),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(find.widgetWithText(NeobrutalistButton, 'FLASHCARDS'));
+    await tester.pumpAndSettle();
+    final study = find.widgetWithText(NeobrutalistButton, 'ESTUDIAR (2)');
+    for (var i = 0; i < 15 && study.hitTestable().evaluate().isEmpty; i++) {
+      await tester.dragFrom(const Offset(180, 352), const Offset(0, -120));
+      await tester.pumpAndSettle();
+    }
+    await tester.tap(study);
+    await tester.pumpAndSettle();
+
+    await tester.tap(
+      find.byKey(const ValueKey<String>('diagram-review-block-0')),
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Fácil'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey<String>('study-review-card')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Fácil'));
+    await tester.pumpAndSettle();
+
+    expect(find.text('¡Sesión de repaso completada!'), findsOneWidget);
+    final again = find.widgetWithText(NeobrutalistButton, 'ESTUDIAR DE NUEVO');
+    await tester.ensureVisible(again);
+    await tester.pumpAndSettle();
+    await tester.tap(again);
+    await tester.pumpAndSettle();
+
+    expect(
+      find.byKey(const ValueKey<String>('diagram-review-block-0')),
+      findsOneWidget,
+    );
+    expect(api.ratings, ['diagram-1:easy', 'standard-1:easy']);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('con la cola vacía permite repasar todas las tarjetas', (
+    tester,
+  ) async {
+    final api = _FakeStudyApi(emptyQueue: true);
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(360, 640);
+    addTearDown(tester.view.reset);
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: StudyZoneScreen(api: api, academicApi: _academic()),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(find.widgetWithText(NeobrutalistButton, 'FLASHCARDS'));
+    await tester.pumpAndSettle();
+    final study = find.widgetWithText(NeobrutalistButton, 'ESTUDIAR (2)');
+    for (var i = 0; i < 15 && study.hitTestable().evaluate().isEmpty; i++) {
+      await tester.dragFrom(const Offset(180, 352), const Offset(0, -120));
+      await tester.pumpAndSettle();
+    }
+    await tester.tap(study);
+    await tester.pumpAndSettle();
+
+    expect(find.text('Todo repasado'), findsOneWidget);
+    final all = find.widgetWithText(NeobrutalistButton, 'REPASAR TODAS');
+    await tester.ensureVisible(all);
+    await tester.pumpAndSettle();
+    await tester.tap(all);
+    await tester.pumpAndSettle();
+
     expect(
       find.byKey(const ValueKey<String>('diagram-review-block-0')),
       findsOneWidget,
