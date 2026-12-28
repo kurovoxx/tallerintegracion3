@@ -1731,7 +1731,13 @@ class _SetEditorDialogState extends State<_SetEditorDialog> {
     final seed = index == null ? _CardDraft() : _cards[index].copy();
     final result = await showNeobrutalistDialog<_CardDraft>(
       context: context,
-      dialog: _CardEditorDialog(api: widget.api, draft: seed),
+      dialog: _CardEditorDialog(
+        api: widget.api,
+        draft: seed,
+        diagramTitle: _name.text.trim().isEmpty
+            ? 'Diagrama'
+            : _name.text.trim(),
+      ),
     );
     if (result == null) return;
     setState(() {
@@ -1972,9 +1978,14 @@ class _CardDraftTile extends StatelessWidget {
 }
 
 class _CardEditorDialog extends StatefulWidget {
-  const _CardEditorDialog({required this.api, required this.draft});
+  const _CardEditorDialog({
+    required this.api,
+    required this.draft,
+    required this.diagramTitle,
+  });
   final StudyApi api;
   final _CardDraft draft;
+  final String diagramTitle;
 
   @override
   State<_CardEditorDialog> createState() => _CardEditorDialogState();
@@ -2170,6 +2181,7 @@ class _CardEditorDialogState extends State<_CardEditorDialog> {
       final editor = _DiagramCardEditor(
         api: widget.api,
         draft: _draft,
+        title: widget.diagramTitle,
         cardId: _draft.id,
         hasImage: _draft.hasFrontImage,
         localBytes: _draft.frontLocalBytes,
@@ -2385,13 +2397,140 @@ class _CardEditorDialogState extends State<_CardEditorDialog> {
   }
 }
 
+const double _kDiagramBoardTitleHeight = 34;
+const double _kDiagramImageHorizontalInset = 0.20;
+const double _kDiagramImageVerticalInset = 0.06;
+const double _kDiagramPinMargin = 16;
+
+double _diagramBlockWidth(double boardWidth) =>
+    math.min(170.0, math.max(92.0, boardWidth * 0.38));
+
+Offset _diagramAnchorPoint(DiagramHotspot hotspot, Size size) {
+  final marginX = math.min(_kDiagramPinMargin, size.width / 2);
+  final marginY = math.min(_kDiagramPinMargin, size.height / 2);
+  final x = (hotspot.x * size.width)
+      .clamp(marginX, size.width - marginX)
+      .toDouble();
+  final y = (hotspot.y * size.height)
+      .clamp(marginY, size.height - marginY)
+      .toDouble();
+  return Offset(x, y);
+}
+
+Offset _diagramBlockCenter(DiagramHotspot hotspot, Size size) {
+  final width = _diagramBlockWidth(size.width);
+  final minX = math.min((width / 2 + 4) / size.width, 0.45);
+  final maxX = 1 - minX;
+  final minY = math.min(34 / size.height, 0.45);
+  final maxY = 1 - minY;
+  final centerX = (hotspot.x + hotspot.dx).clamp(minX, maxX).toDouble();
+  final centerY = (hotspot.y + hotspot.dy).clamp(minY, maxY).toDouble();
+  return Offset(centerX * size.width, centerY * size.height);
+}
+
+Size _fitDiagramBoard(BoxConstraints constraints) {
+  final border = AppDimens.borderWidthThick * 2;
+  final maxOuterWidth = constraints.maxWidth.isFinite
+      ? constraints.maxWidth
+      : 320.0;
+  final maxOuterHeight =
+      constraints.maxHeight.isFinite && constraints.maxHeight > 0
+      ? constraints.maxHeight
+      : 340.0;
+  final availableWidth = math.max(120.0, maxOuterWidth - border);
+  final availableHeight = math.max(
+    60.0,
+    maxOuterHeight - border - _kDiagramBoardTitleHeight,
+  );
+  return Size(availableWidth, availableHeight);
+}
+
+Widget _buildDiagramBoardFrame({
+  required BuildContext context,
+  required String title,
+  required BoxConstraints constraints,
+  required Widget Function(BuildContext, Size) builder,
+  Widget? fallback,
+}) {
+  final canvasSize = _fitDiagramBoard(constraints);
+  final border = AppDimens.borderWidthThick;
+  final cleanTitle = title.trim().isEmpty ? 'Diagrama' : title.trim();
+  return SizedBox(
+    width: canvasSize.width + border * 2,
+    height: canvasSize.height + border * 2 + _kDiagramBoardTitleHeight,
+    child: Container(
+      decoration: BoxDecoration(
+        color: AppColors.surface,
+        border: Border.all(color: AppColors.outline, width: border),
+        boxShadow: AppShadows.card,
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: <Widget>[
+          SizedBox(
+            height: _kDiagramBoardTitleHeight,
+            child: Container(
+              padding: const EdgeInsets.symmetric(horizontal: 10),
+              alignment: Alignment.centerLeft,
+              decoration: BoxDecoration(
+                color: AppColors.surfaceLow,
+                border: Border(
+                  bottom: BorderSide(
+                    color: AppColors.outline,
+                    width: AppDimens.borderWidth,
+                  ),
+                ),
+              ),
+              child: Text(
+                cleanTitle.toUpperCase(),
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(
+                  fontSize: 11,
+                  fontWeight: FontWeight.w900,
+                  letterSpacing: 0.4,
+                  height: 1.1,
+                  color: AppColors.text,
+                ),
+              ),
+            ),
+          ),
+          Expanded(
+            child:
+                fallback ??
+                LayoutBuilder(
+                  builder: (context, inner) {
+                    return builder(
+                      context,
+                      Size(inner.maxWidth, inner.maxHeight),
+                    );
+                  },
+                ),
+          ),
+        ],
+      ),
+    ),
+  );
+}
+
+String _hotspotPlainText(String raw) {
+  var text = raw.replaceAll(RegExp(r'```[\s\S]*?```'), ' ');
+  text = text.replaceAll(RegExp(r'!\[([^\]]*)\]\([^)]*\)'), r'$1');
+  text = text.replaceAll(RegExp(r'\[([^\]]*)\]\([^)]*\)'), r'$1');
+  text = text.replaceAll(RegExp(r'\\[a-zA-Z]+'), '');
+  text = text.replaceAll(RegExp(r'[#*_`>$|]'), '');
+  text = text.replaceAll(RegExp(r'\s+'), ' ').trim();
+  return text.isEmpty ? raw.trim() : text;
+}
+
 /// Editor de una tarjeta tipo diagrama: imagen base + zonas interactivas.
-/// Tocar la imagen crea una zona en ese punto; cada bloque de texto se puede
-/// arrastrar y queda conectado a su punto de anclaje por una línea.
+/// Tocar el tablero (la imagen o sus márgenes blancos) crea una zona; cada
+/// bloque de texto se puede arrastrar y queda conectado a su punto de anclaje.
 class _DiagramCardEditor extends StatefulWidget {
   const _DiagramCardEditor({
     required this.api,
     required this.draft,
+    required this.title,
     required this.cardId,
     required this.hasImage,
     required this.localBytes,
@@ -2404,6 +2543,7 @@ class _DiagramCardEditor extends StatefulWidget {
 
   final StudyApi api;
   final _CardDraft draft;
+  final String title;
   final String? cardId;
   final bool hasImage;
   final Uint8List? localBytes;
@@ -2420,7 +2560,6 @@ class _DiagramCardEditor extends StatefulWidget {
 class _DiagramCardEditorState extends State<_DiagramCardEditor> {
   final TextEditingController _textCtrl = TextEditingController();
   Uint8List? _bytes;
-  double _aspect = 1;
   bool _loadingImage = false;
   String? _imageError;
   int _imageRequest = 0;
@@ -2473,7 +2612,6 @@ class _DiagramCardEditorState extends State<_DiagramCardEditor> {
         _loadingImage = false;
         _imageError = null;
       });
-      _resolveAspect(local, request);
       return;
     }
     final cardId = widget.cardId;
@@ -2491,7 +2629,6 @@ class _DiagramCardEditorState extends State<_DiagramCardEditor> {
               _bytes = bytes;
               _loadingImage = false;
             });
-            _resolveAspect(bytes, request);
           })
           .catchError((_) {
             if (!mounted || request != _imageRequest) return;
@@ -2506,24 +2643,7 @@ class _DiagramCardEditorState extends State<_DiagramCardEditor> {
       _bytes = null;
       _loadingImage = false;
       _imageError = null;
-      _aspect = 1;
     });
-  }
-
-  Future<void> _resolveAspect(Uint8List bytes, int request) async {
-    try {
-      final codec = await ui.instantiateImageCodec(bytes);
-      final frame = await codec.getNextFrame();
-      final width = frame.image.width;
-      final height = frame.image.height;
-      frame.image.dispose();
-      codec.dispose();
-      if (!mounted || request != _imageRequest || height <= 0) return;
-      setState(() => _aspect = width / height);
-    } catch (_) {
-      if (!mounted || request != _imageRequest) return;
-      setState(() => _aspect = 1);
-    }
   }
 
   void _select(int? index) {
@@ -2560,10 +2680,18 @@ class _DiagramCardEditorState extends State<_DiagramCardEditor> {
   void _addHotspot(Offset local, Size size) {
     if (size.width <= 0 || size.height <= 0) return;
     if (widget.draft.hotspots.length >= 60) return;
-    final x = (local.dx / size.width).clamp(0.0, 1.0).toDouble();
-    final y = (local.dy / size.height).clamp(0.0, 1.0).toDouble();
-    final dx = x > 0.5 ? -0.22 : 0.22;
-    final dy = y > 0.5 ? -0.2 : 0.2;
+    final marginX = math.min(_kDiagramPinMargin, size.width / 2);
+    final marginY = math.min(_kDiagramPinMargin, size.height / 2);
+    final x =
+        local.dx.clamp(marginX, size.width - marginX).toDouble() / size.width;
+    final y =
+        local.dy.clamp(marginY, size.height - marginY).toDouble() / size.height;
+    // El bloque nace en el margen lateral más cercano para que la respuesta
+    // no quede cortada sobre la imagen.
+    final targetX = x <= 0.5 ? 0.20 : 0.80;
+    final targetY = (y + (y > 0.5 ? -0.12 : 0.12)).clamp(0.14, 0.86).toDouble();
+    final dx = (targetX - x).clamp(-0.8, 0.8).toDouble();
+    final dy = (targetY - y).clamp(-0.8, 0.8).toDouble();
     widget.draft.hotspots.add(
       DiagramHotspot(
         id: _nextHotspotId(),
@@ -2581,8 +2709,17 @@ class _DiagramCardEditorState extends State<_DiagramCardEditor> {
   void _moveHotspot(int index, Offset delta, Size size) {
     if (size.width <= 0 || size.height <= 0) return;
     final h = widget.draft.hotspots[index];
-    final nextX = (h.x + h.dx + delta.dx / size.width).clamp(0.0, 1.0);
-    final nextY = (h.y + h.dy + delta.dy / size.height).clamp(0.0, 1.0);
+    final blockWidth = _diagramBlockWidth(size.width);
+    final minCenterX = math.min((blockWidth / 2 + 4) / size.width, 0.45);
+    final maxCenterX = 1 - minCenterX;
+    final minCenterY = math.min(22 / size.height, 0.45);
+    final maxCenterY = 1 - minCenterY;
+    final nextX = (h.x + h.dx + delta.dx / size.width)
+        .clamp(minCenterX, maxCenterX)
+        .toDouble();
+    final nextY = (h.y + h.dy + delta.dy / size.height)
+        .clamp(minCenterY, maxCenterY)
+        .toDouble();
     final nextDx = (nextX - h.x).clamp(-1.0, 1.0).toDouble();
     final nextDy = (nextY - h.y).clamp(-1.0, 1.0).toDouble();
     setState(() {
@@ -2653,7 +2790,7 @@ class _DiagramCardEditorState extends State<_DiagramCardEditor> {
           const SizedBox(height: AppDimens.spaceSm),
         ],
         Text(
-          'Toca la imagen para crear una zona y arrastra cada bloque para moverlo.',
+          'Toca la imagen o el margen en blanco para crear una zona; arrastra cada bloque para moverlo.',
           style: TextStyle(
             fontSize: 11,
             fontWeight: FontWeight.w700,
@@ -2672,17 +2809,9 @@ class _DiagramCardEditorState extends State<_DiagramCardEditor> {
   Widget _buildStageArea(BuildContext context) {
     Widget placeholder() {
       return Container(
-        height: widget.expanded ? null : 200,
         alignment: Alignment.center,
         padding: const EdgeInsets.all(AppDimens.spaceMd),
-        decoration: BoxDecoration(
-          color: AppColors.surfaceLow,
-          border: Border.all(
-            color: AppColors.outline,
-            width: AppDimens.borderWidth,
-          ),
-          boxShadow: AppShadows.badge,
-        ),
+        color: AppColors.surfaceLow,
         child: widget.uploading
             ? const CircularProgressIndicator()
             : Column(
@@ -2724,34 +2853,33 @@ class _DiagramCardEditorState extends State<_DiagramCardEditor> {
 
     Widget body;
     if (_loadingImage) {
-      body = const Center(child: CircularProgressIndicator());
+      body = LayoutBuilder(
+        builder: (context, constraints) => _buildDiagramBoardFrame(
+          context: context,
+          title: widget.title,
+          constraints: constraints,
+          builder: (_, _) => const Center(child: CircularProgressIndicator()),
+          fallback: const Center(child: CircularProgressIndicator()),
+        ),
+      );
     } else if (_bytes == null) {
-      body = placeholder();
+      body = LayoutBuilder(
+        builder: (context, constraints) => _buildDiagramBoardFrame(
+          context: context,
+          title: widget.title,
+          constraints: constraints,
+          builder: (_, _) => placeholder(),
+          fallback: placeholder(),
+        ),
+      );
     } else {
       body = LayoutBuilder(
-        builder: (context, constraints) {
-          final maxWidth = constraints.maxWidth.isFinite
-              ? constraints.maxWidth
-              : 320.0;
-          double maxHeight = constraints.maxHeight.isFinite
-              ? constraints.maxHeight
-              : 340.0;
-          if (!maxHeight.isFinite || maxHeight <= 0) maxHeight = 340.0;
-          var width = maxWidth;
-          var height = width / _aspect;
-          if (height > maxHeight) {
-            height = maxHeight;
-            width = height * _aspect;
-          }
-          final size = Size(width, height);
-          return Center(
-            child: SizedBox(
-              width: width,
-              height: height,
-              child: _buildCanvas(context, size),
-            ),
-          );
-        },
+        builder: (context, constraints) => _buildDiagramBoardFrame(
+          context: context,
+          title: widget.title,
+          constraints: constraints,
+          builder: (context, size) => _buildCanvas(context, size),
+        ),
       );
     }
     return widget.expanded ? Expanded(child: body) : body;
@@ -2759,28 +2887,29 @@ class _DiagramCardEditorState extends State<_DiagramCardEditor> {
 
   Widget _buildCanvas(BuildContext context, Size size) {
     final hotspots = widget.draft.hotspots;
-    return Container(
-      decoration: BoxDecoration(
-        color: AppColors.surfaceLow,
-        border: Border.all(
-          color: AppColors.outline,
-          width: AppDimens.borderWidthThick,
-        ),
-        boxShadow: AppShadows.card,
-      ),
-      child: ClipRect(
-        child: GestureDetector(
-          key: const ValueKey<String>('diagram-editor-canvas'),
-          behavior: HitTestBehavior.opaque,
-          onTapUp: (details) => _addHotspot(details.localPosition, size),
+    return ClipRect(
+      child: GestureDetector(
+        key: const ValueKey<String>('diagram-editor-canvas'),
+        behavior: HitTestBehavior.opaque,
+        onTapUp: (details) => _addHotspot(details.localPosition, size),
+        child: ColoredBox(
+          color: AppColors.surface,
           child: Stack(
-            clipBehavior: Clip.none,
+            clipBehavior: Clip.hardEdge,
             children: <Widget>[
               Positioned.fill(
-                child: Image.memory(
-                  _bytes!,
-                  fit: BoxFit.fill,
-                  gaplessPlayback: true,
+                child: Padding(
+                  padding: EdgeInsets.symmetric(
+                    horizontal: size.width * _kDiagramImageHorizontalInset,
+                    vertical: size.height * _kDiagramImageVerticalInset,
+                  ),
+                  child: Center(
+                    child: Image.memory(
+                      _bytes!,
+                      fit: BoxFit.contain,
+                      gaplessPlayback: true,
+                    ),
+                  ),
                 ),
               ),
               Positioned.fill(
@@ -2804,33 +2933,33 @@ class _DiagramCardEditorState extends State<_DiagramCardEditor> {
 
   Widget _buildPin(int index, DiagramHotspot hotspot, Size size) {
     final selected = _selected == index;
+    final anchor = _diagramAnchorPoint(hotspot, size);
     return Positioned(
-      left: hotspot.x * size.width,
-      top: hotspot.y * size.height,
+      left: anchor.dx,
+      top: anchor.dy,
       child: FractionalTranslation(
         translation: const Offset(-0.5, -0.5),
         child: GestureDetector(
+          behavior: HitTestBehavior.opaque,
           onTap: () => _select(index),
-          child: Container(
-            width: 24,
-            height: 24,
-            alignment: Alignment.center,
-            decoration: BoxDecoration(
-              color: selected ? AppColors.subjectCoral : AppColors.accentYellow,
-              shape: BoxShape.circle,
-              border: Border.all(
-                color: AppColors.outline,
-                width: AppDimens.borderWidth,
-              ),
-              boxShadow: AppShadows.badge,
-            ),
-            child: Text(
-              '${index + 1}',
-              style: TextStyle(
-                fontSize: 11,
-                fontWeight: FontWeight.w900,
-                height: 1,
-                color: AppColors.text,
+          child: Semantics(
+            button: true,
+            label: 'Zona ${index + 1}',
+            child: SizedBox(
+              width: 28,
+              height: 28,
+              child: Center(
+                child: Container(
+                  width: 12,
+                  height: 12,
+                  decoration: BoxDecoration(
+                    color: selected
+                        ? AppColors.subjectCoral
+                        : AppColors.accentYellow,
+                    shape: BoxShape.circle,
+                    border: Border.all(color: AppColors.outline, width: 2),
+                  ),
+                ),
               ),
             ),
           ),
@@ -2842,10 +2971,11 @@ class _DiagramCardEditorState extends State<_DiagramCardEditor> {
   Widget _buildBlock(int index, DiagramHotspot hotspot, Size size) {
     final selected = _selected == index;
     final empty = hotspot.text.trim().isEmpty;
-    final blockWidth = math.min(170.0, math.max(96.0, size.width * 0.46));
+    final blockWidth = _diagramBlockWidth(size.width);
+    final center = _diagramBlockCenter(hotspot, size);
     return Positioned(
-      left: (hotspot.x + hotspot.dx) * size.width,
-      top: (hotspot.y + hotspot.dy) * size.height,
+      left: center.dx,
+      top: center.dy,
       child: FractionalTranslation(
         translation: const Offset(-0.5, -0.5),
         child: GestureDetector(
@@ -2854,7 +2984,7 @@ class _DiagramCardEditorState extends State<_DiagramCardEditor> {
           onPanStart: (_) => _select(index),
           onPanUpdate: (details) => _moveHotspot(index, details.delta, size),
           child: Container(
-            constraints: BoxConstraints(maxWidth: blockWidth),
+            constraints: BoxConstraints(minWidth: 32, maxWidth: blockWidth),
             padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
             decoration: BoxDecoration(
               color: selected ? AppColors.accentYellow : AppColors.surface,
@@ -2885,7 +3015,7 @@ class _DiagramCardEditorState extends State<_DiagramCardEditor> {
     final index = _selected;
     if (index == null || index >= widget.draft.hotspots.length) {
       return Text(
-        'Toca una zona de la imagen para escribir su respuesta.',
+        'Toca una zona o un pin para escribir su respuesta.',
         style: TextStyle(
           fontSize: 11,
           fontWeight: FontWeight.w700,
@@ -2950,31 +3080,35 @@ class _DiagramCardEditorState extends State<_DiagramCardEditor> {
 /// Dibuja las líneas que conectan cada punto de anclaje con su bloque de
 /// texto dentro del editor de diagramas.
 class _HotspotLinesPainter extends CustomPainter {
-  _HotspotLinesPainter({required this.hotspots, required this.selected});
+  _HotspotLinesPainter({
+    required this.hotspots,
+    required this.selected,
+    this.revealed,
+  });
 
   final List<DiagramHotspot> hotspots;
   final int? selected;
+  final Set<int>? revealed;
 
   @override
   void paint(Canvas canvas, Size size) {
     final dotPaint = Paint()..color = AppColors.accentYellow;
     for (var i = 0; i < hotspots.length; i++) {
       final hotspot = hotspots[i];
-      final anchor = Offset(hotspot.x * size.width, hotspot.y * size.height);
-      final block = Offset(
-        (hotspot.x + hotspot.dx) * size.width,
-        (hotspot.y + hotspot.dy) * size.height,
-      );
+      final anchor = _diagramAnchorPoint(hotspot, size);
+      final block = _diagramBlockCenter(hotspot, size);
       final isSelected = i == selected;
+      final isRevealed = revealed?.contains(i) ?? false;
+      final highlighted = isSelected || isRevealed;
       final linePaint = Paint()
-        ..color = isSelected ? AppColors.text : AppColors.outline
-        ..strokeWidth = isSelected ? 3 : 2
+        ..color = highlighted ? AppColors.text : AppColors.outline
+        ..strokeWidth = highlighted ? 3 : 2
         ..style = PaintingStyle.stroke;
       canvas.drawLine(anchor, block, linePaint);
-      canvas.drawCircle(anchor, isSelected ? 6 : 5, dotPaint);
+      canvas.drawCircle(anchor, highlighted ? 6 : 5, dotPaint);
       canvas.drawCircle(
         anchor,
-        isSelected ? 6 : 5,
+        highlighted ? 6 : 5,
         Paint()
           ..color = AppColors.outline
           ..strokeWidth = 2
@@ -3171,6 +3305,43 @@ class _ReviewPanelState extends State<_ReviewPanel> {
     setState(() => _showBack = !_showBack);
   }
 
+  void _restartReviewed() {
+    setState(() {
+      _index = 0;
+      _reviewed = 0;
+      _showBack = false;
+      _revealed.clear();
+      _error = null;
+    });
+  }
+
+  Future<void> _studyAllCards() async {
+    setState(() {
+      _loading = true;
+      _error = null;
+    });
+    try {
+      final set = await widget.api.getSet(widget.set.id);
+      if (!mounted) return;
+      setState(() {
+        _queue = set.cards;
+        _index = 0;
+        _reviewed = 0;
+        _showBack = false;
+        _revealed.clear();
+        _loading = false;
+      });
+    } catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _error = e is StudyApiException
+            ? e.message
+            : 'No se pudieron cargar las tarjetas del set.';
+        _loading = false;
+      });
+    }
+  }
+
   void _toggleHotspot(int index) {
     setState(() {
       if (!_revealed.add(index)) _revealed.remove(index);
@@ -3252,14 +3423,23 @@ class _ReviewPanelState extends State<_ReviewPanel> {
       );
     }
     if (_queue.isEmpty) {
-      const empty = _EmptyBox(
+      final empty = _EmptyBox(
         icon: Icons.check_circle_rounded,
         title: 'Todo repasado',
         message:
-            'No hay tarjetas pendientes en este set. Vuelve más tarde para repasar las que toquen.',
+            'No hay tarjetas pendientes en este set. Puedes repetir todas las tarjetas ahora mismo.',
+        action: widget.set.cardCount > 0
+            ? NeobrutalistButton(
+                key: const ValueKey<String>('study-review-all'),
+                label: 'Repasar todas',
+                icon: Icons.replay_rounded,
+                variant: NeobrutalistButtonVariant.accent,
+                onPressed: _studyAllCards,
+              )
+            : null,
       );
       return context.scrollsWholePage
-          ? const _CenteredScroll(child: empty)
+          ? _CenteredScroll(child: empty)
           : Center(child: empty);
     }
     return _CenteredScroll(
@@ -3292,11 +3472,25 @@ class _ReviewPanelState extends State<_ReviewPanel> {
             ),
           ),
           const SizedBox(height: AppDimens.spaceLg),
-          NeobrutalistButton(
-            label: 'Listo',
-            icon: Icons.done_rounded,
-            variant: NeobrutalistButtonVariant.accent,
-            onPressed: widget.onExit,
+          Wrap(
+            spacing: AppDimens.spaceSm,
+            runSpacing: AppDimens.spaceSm,
+            alignment: WrapAlignment.center,
+            children: <Widget>[
+              NeobrutalistButton(
+                key: const ValueKey<String>('study-review-again'),
+                label: 'Estudiar de nuevo',
+                icon: Icons.replay_rounded,
+                variant: NeobrutalistButtonVariant.secondary,
+                onPressed: _restartReviewed,
+              ),
+              NeobrutalistButton(
+                label: 'Listo',
+                icon: Icons.done_rounded,
+                variant: NeobrutalistButtonVariant.accent,
+                onPressed: widget.onExit,
+              ),
+            ],
           ),
         ],
       ),
@@ -3352,15 +3546,16 @@ class _ReviewPanelState extends State<_ReviewPanel> {
         ? Semantics(
             container: true,
             label:
-                '$counter. Diagrama con ${card.hotspots.length} zona(s). Toca cada pin para mostrar u ocultar su respuesta.',
+                '$counter. Diagrama con ${card.hotspots.length} zona(s). Toca cada caja para mostrar u ocultar su respuesta.',
             child: _CardFacePanel(
-              label: 'DIAGRAMA',
+              label: ' ',
               ficha: ficha,
               isBack: false,
               child: _DiagramReviewStage(
                 key: ValueKey<String>('study-diagram-${card.id}-$_index'),
                 api: widget.api,
                 card: card,
+                title: widget.set.name,
                 revealed: _revealed,
                 onToggle: _toggleHotspot,
               ),
@@ -3545,19 +3740,22 @@ class _ReviewPanelState extends State<_ReviewPanel> {
   }
 }
 
-/// Diagrama durante el repaso: la imagen y los pines siempre están visibles;
-/// cada bloque de respuesta permanece oculto hasta que se toca su pin.
+/// Diagrama durante el repaso: la imagen, los pines y los bloques siempre
+/// están visibles; el texto de cada bloque permanece oculto hasta que se toca
+/// su pin.
 class _DiagramReviewStage extends StatefulWidget {
   const _DiagramReviewStage({
     super.key,
     required this.api,
     required this.card,
+    required this.title,
     required this.revealed,
     required this.onToggle,
   });
 
   final StudyApi api;
   final StudyCard card;
+  final String title;
   final Set<int> revealed;
   final ValueChanged<int> onToggle;
 
@@ -3567,29 +3765,11 @@ class _DiagramReviewStage extends StatefulWidget {
 
 class _DiagramReviewStageState extends State<_DiagramReviewStage> {
   late final Future<Uint8List> _imageFuture;
-  double _aspect = 1.6;
 
   @override
   void initState() {
     super.initState();
     _imageFuture = widget.api.fetchCardImage(widget.card.id, 'front');
-    _loadAspect();
-  }
-
-  Future<void> _loadAspect() async {
-    try {
-      final bytes = await _imageFuture;
-      final codec = await ui.instantiateImageCodec(bytes);
-      final frame = await codec.getNextFrame();
-      final width = frame.image.width;
-      final height = frame.image.height;
-      frame.image.dispose();
-      codec.dispose();
-      if (!mounted || width <= 0 || height <= 0) return;
-      setState(() => _aspect = width / height);
-    } catch (_) {
-      // La imagen mostrará su error; se conserva un aspecto por defecto.
-    }
   }
 
   @override
@@ -3601,46 +3781,50 @@ class _DiagramReviewStageState extends State<_DiagramReviewStage> {
     final maxHeight = (space != null && space.maxHeight.isFinite)
         ? space.maxHeight
         : 340.0;
-    var width = maxWidth;
-    var height = width / _aspect;
-    if (height > maxHeight) {
-      height = maxHeight;
-      width = height * _aspect;
-    }
-    final stageSize = Size(math.max(80, width), math.max(80, height));
+    final constraints = BoxConstraints(
+      maxWidth: maxWidth,
+      maxHeight: maxHeight,
+    );
+    Widget loading() => const Center(child: CircularProgressIndicator());
+    Widget error() => Center(
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: <Widget>[
+          Icon(Icons.broken_image_rounded, color: AppColors.muted),
+          const SizedBox(height: 4),
+          Text(
+            'Imagen no disponible',
+            style: TextStyle(fontSize: 11, color: AppColors.muted),
+          ),
+        ],
+      ),
+    );
     return FutureBuilder<Uint8List>(
       future: _imageFuture,
       builder: (context, snap) {
         if (snap.connectionState != ConnectionState.done) {
-          return SizedBox(
-            width: stageSize.width,
-            height: stageSize.height,
-            child: const Center(child: CircularProgressIndicator()),
+          return _buildDiagramBoardFrame(
+            context: context,
+            title: widget.title,
+            constraints: constraints,
+            builder: (_, _) => loading(),
+            fallback: loading(),
           );
         }
         if (snap.hasError || snap.data == null) {
-          return SizedBox(
-            width: stageSize.width,
-            height: stageSize.height,
-            child: Center(
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                children: <Widget>[
-                  Icon(Icons.broken_image_rounded, color: AppColors.muted),
-                  const SizedBox(height: 4),
-                  Text(
-                    'Imagen no disponible',
-                    style: TextStyle(fontSize: 11, color: AppColors.muted),
-                  ),
-                ],
-              ),
-            ),
+          return _buildDiagramBoardFrame(
+            context: context,
+            title: widget.title,
+            constraints: constraints,
+            builder: (_, _) => error(),
+            fallback: error(),
           );
         }
-        return SizedBox(
-          width: stageSize.width,
-          height: stageSize.height,
-          child: _buildStage(context, snap.data!, stageSize),
+        return _buildDiagramBoardFrame(
+          context: context,
+          title: widget.title,
+          constraints: constraints,
+          builder: (context, size) => _buildStage(context, snap.data!, size),
         );
       },
     );
@@ -3648,72 +3832,125 @@ class _DiagramReviewStageState extends State<_DiagramReviewStage> {
 
   Widget _buildStage(BuildContext context, Uint8List bytes, Size size) {
     final hotspots = widget.card.hotspots;
-    final visibleHotspots = <DiagramHotspot>[
-      for (var i = 0; i < hotspots.length; i++)
-        if (widget.revealed.contains(i)) hotspots[i],
-    ];
-    final blockWidth = math.min(210.0, math.max(104.0, size.width * 0.46));
-    return Container(
-      decoration: BoxDecoration(
-        color: AppColors.surfaceLow,
-        border: Border.all(
-          color: AppColors.outline,
-          width: AppDimens.borderWidthThick,
-        ),
-        boxShadow: AppShadows.card,
-      ),
-      child: ClipRect(
+    final legend = _buildLegend(context, hotspots, size);
+    final hint = widget.revealed.isEmpty
+        ? Positioned(
+            left: 8,
+            right: 8,
+            bottom: 8,
+            child: Center(
+              child: IgnorePointer(
+                child: Container(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 8,
+                    vertical: 4,
+                  ),
+                  decoration: BoxDecoration(
+                    color: AppColors.surface,
+                    border: Border.all(color: AppColors.outline, width: 1.5),
+                    boxShadow: AppShadows.badge,
+                  ),
+                  child: Text(
+                    'Toca la caja con el número para revelar',
+                    textAlign: TextAlign.center,
+                    style: TextStyle(
+                      fontSize: 10,
+                      fontWeight: FontWeight.w900,
+                      color: AppColors.text,
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          )
+        : const SizedBox.shrink();
+    return ClipRect(
+      child: ColoredBox(
+        color: AppColors.surface,
         child: Stack(
+          clipBehavior: Clip.hardEdge,
           children: <Widget>[
             Positioned.fill(
-              child: Image.memory(
-                bytes,
-                fit: BoxFit.fill,
-                gaplessPlayback: true,
+              child: Padding(
+                padding: EdgeInsets.symmetric(
+                  horizontal: size.width * _kDiagramImageHorizontalInset,
+                  vertical: size.height * _kDiagramImageVerticalInset,
+                ),
+                child: Center(
+                  child: Image.memory(
+                    bytes,
+                    fit: BoxFit.contain,
+                    gaplessPlayback: true,
+                  ),
+                ),
               ),
             ),
             Positioned.fill(
               child: CustomPaint(
                 painter: _HotspotLinesPainter(
-                  hotspots: visibleHotspots,
+                  hotspots: hotspots,
                   selected: null,
+                  revealed: widget.revealed,
                 ),
               ),
             ),
             for (var i = 0; i < hotspots.length; i++)
-              if (widget.revealed.contains(i))
-                _buildBlock(context, i, hotspots[i], size, blockWidth),
+              _buildBlock(context, i, hotspots[i], size),
             for (var i = 0; i < hotspots.length; i++)
               _buildPin(context, i, hotspots[i], size),
-            if (widget.revealed.isEmpty)
-              Positioned(
-                left: 8,
-                right: 8,
-                bottom: 8,
-                child: Center(
-                  child: Container(
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 8,
-                      vertical: 4,
-                    ),
-                    decoration: BoxDecoration(
-                      color: AppColors.surface,
-                      border: Border.all(color: AppColors.outline, width: 1.5),
-                      boxShadow: AppShadows.badge,
-                    ),
-                    child: Text(
-                      'Toca los pines para revelar',
-                      textAlign: TextAlign.center,
-                      style: TextStyle(
-                        fontSize: 10,
-                        fontWeight: FontWeight.w900,
-                        color: AppColors.text,
-                      ),
-                    ),
-                  ),
-                ),
-              ),
+            hint,
+            legend,
           ],
+        ),
+      ),
+    );
+  }
+
+  Widget _buildLegend(
+    BuildContext context,
+    List<DiagramHotspot> hotspots,
+    Size size,
+  ) {
+    final indices =
+        widget.revealed
+            .where((index) => index >= 0 && index < hotspots.length)
+            .toList()
+          ..sort();
+    if (indices.isEmpty) return const SizedBox.shrink();
+    final entries = <String>[
+      for (final index in indices)
+        '${index + 1}) ${_hotspotPlainText(hotspots[index].text)}',
+    ];
+    final fontSize = context.isCompact ? 8.5 : 10.0;
+    final scaler = MediaQuery.textScalerOf(context);
+    final lineHeight = scaler.scale(fontSize) * 1.35;
+    final maxLines = math.max(1, ((size.height * 0.5) / lineHeight).floor());
+    return Positioned(
+      left: 6,
+      bottom: 6,
+      child: IgnorePointer(
+        child: ConstrainedBox(
+          constraints: BoxConstraints(maxWidth: size.width * 0.46),
+          child: Container(
+            key: const ValueKey<String>('diagram-review-legend'),
+            padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 4),
+            decoration: BoxDecoration(
+              color: AppColors.surface,
+              border: Border.all(color: AppColors.outline, width: 1.5),
+              boxShadow: AppShadows.badge,
+            ),
+            child: Text(
+              entries.join('\n'),
+              maxLines: maxLines,
+              overflow: TextOverflow.ellipsis,
+              style: TextStyle(
+                fontSize: fontSize,
+                fontWeight: FontWeight.w800,
+                height: 1.35,
+                color: AppColors.text,
+              ),
+            ),
+          ),
         ),
       ),
     );
@@ -3726,41 +3963,30 @@ class _DiagramReviewStageState extends State<_DiagramReviewStage> {
     Size size,
   ) {
     final revealed = widget.revealed.contains(index);
+    final anchor = _diagramAnchorPoint(hotspot, size);
     return Positioned(
-      left: hotspot.x * size.width,
-      top: hotspot.y * size.height,
+      left: anchor.dx,
+      top: anchor.dy,
       child: FractionalTranslation(
         translation: const Offset(-0.5, -0.5),
-        child: GestureDetector(
-          key: ValueKey<String>('diagram-review-pin-$index'),
-          behavior: HitTestBehavior.opaque,
-          onTap: () => widget.onToggle(index),
-          child: Semantics(
-            button: true,
-            label:
-                'Zona ${index + 1}: ${revealed ? 'ocultar respuesta' : 'mostrar respuesta'}',
-            child: Container(
+        child: IgnorePointer(
+          child: ExcludeSemantics(
+            child: SizedBox(
+              key: ValueKey<String>('diagram-review-pin-$index'),
               width: 30,
               height: 30,
-              alignment: Alignment.center,
-              decoration: BoxDecoration(
-                color: revealed
-                    ? AppColors.subjectCoral
-                    : AppColors.accentYellow,
-                shape: BoxShape.circle,
-                border: Border.all(
-                  color: AppColors.outline,
-                  width: AppDimens.borderWidth,
-                ),
-                boxShadow: AppShadows.badge,
-              ),
-              child: Text(
-                '${index + 1}',
-                style: TextStyle(
-                  fontSize: 12,
-                  fontWeight: FontWeight.w900,
-                  height: 1,
-                  color: AppColors.text,
+              child: Center(
+                child: Container(
+                  width: 13,
+                  height: 13,
+                  decoration: BoxDecoration(
+                    color: revealed
+                        ? AppColors.subjectCoral
+                        : AppColors.accentYellow,
+                    shape: BoxShape.circle,
+                    border: Border.all(color: AppColors.outline, width: 2),
+                    boxShadow: revealed ? AppShadows.badge : null,
+                  ),
                 ),
               ),
             ),
@@ -3775,40 +4001,73 @@ class _DiagramReviewStageState extends State<_DiagramReviewStage> {
     int index,
     DiagramHotspot hotspot,
     Size size,
-    double blockWidth,
   ) {
     final systemScale = MediaQuery.textScalerOf(context).scale(14) / 14;
     final base = context.isCompact ? 12.0 : 14.0;
     final factor = (base / 14) * systemScale;
-    final maxBlockHeight = size.height * 0.55;
+    final blockWidth = _diagramBlockWidth(size.width);
+    final center = _diagramBlockCenter(hotspot, size);
+    final edgeDistance = math.min(center.dy, size.height - center.dy);
+    final maxBlockHeight = math.max(
+      36.0,
+      math.min(size.height * 0.55, edgeDistance * 2 - 12),
+    );
+    final revealed = widget.revealed.contains(index);
     return Positioned(
-      left: (hotspot.x + hotspot.dx) * size.width,
-      top: (hotspot.y + hotspot.dy) * size.height,
+      left: center.dx,
+      top: center.dy,
       child: FractionalTranslation(
         translation: const Offset(-0.5, -0.5),
-        child: Container(
+        child: GestureDetector(
           key: ValueKey<String>('diagram-review-block-$index'),
-          constraints: BoxConstraints(
-            maxWidth: blockWidth,
-            maxHeight: maxBlockHeight,
-          ),
-          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
-          decoration: BoxDecoration(
-            color: AppColors.accentYellow,
-            border: Border.all(
-              color: AppColors.outline,
-              width: AppDimens.borderWidth,
-            ),
-            boxShadow: AppShadows.badge,
-          ),
-          child: SingleChildScrollView(
-            primary: false,
-            physics: const ClampingScrollPhysics(),
-            child: MediaQuery(
-              data: MediaQuery.of(
-                context,
-              ).copyWith(textScaler: TextScaler.linear(factor)),
-              child: NoteMarkdownBody(content: hotspot.text),
+          behavior: HitTestBehavior.opaque,
+          onTap: () => widget.onToggle(index),
+          child: Semantics(
+            button: true,
+            label:
+                'Zona ${index + 1}: ${revealed ? 'ocultar respuesta' : 'mostrar respuesta'}',
+            child: Container(
+              constraints: BoxConstraints(
+                minWidth: 32,
+                maxWidth: blockWidth,
+                maxHeight: maxBlockHeight,
+              ),
+              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
+              decoration: BoxDecoration(
+                color: revealed ? AppColors.accentYellow : AppColors.surface,
+                border: Border.all(
+                  color: AppColors.outline,
+                  width: AppDimens.borderWidth,
+                ),
+                boxShadow: AppShadows.badge,
+              ),
+              child: revealed
+                  ? SingleChildScrollView(
+                      primary: false,
+                      physics: const ClampingScrollPhysics(),
+                      child: MediaQuery(
+                        data: MediaQuery.of(
+                          context,
+                        ).copyWith(textScaler: TextScaler.linear(factor)),
+                        child: NoteMarkdownBody(content: hotspot.text),
+                      ),
+                    )
+                  : Center(
+                      widthFactor: 1,
+                      heightFactor: 1,
+                      child: FittedBox(
+                        fit: BoxFit.scaleDown,
+                        child: Text(
+                          '${index + 1}',
+                          style: TextStyle(
+                            fontSize: 13,
+                            fontWeight: FontWeight.w900,
+                            height: 1,
+                            color: AppColors.text,
+                          ),
+                        ),
+                      ),
+                    ),
             ),
           ),
         ),
@@ -4486,11 +4745,13 @@ class _EmptyBox extends StatelessWidget {
     required this.icon,
     required this.title,
     required this.message,
+    this.action,
   });
 
   final IconData icon;
   final String title;
   final String message;
+  final Widget? action;
 
   @override
   Widget build(BuildContext context) {
@@ -4528,6 +4789,10 @@ class _EmptyBox extends StatelessWidget {
               color: AppColors.muted,
             ),
           ),
+          if (action != null) ...<Widget>[
+            const SizedBox(height: AppDimens.spaceMd),
+            action!,
+          ],
         ],
       ),
     );

@@ -228,6 +228,8 @@
     const diagramEmptyEl = document.getElementById("diagram-empty");
     const diagramLinesEl = document.getElementById("diagram-lines");
     const diagramLayerEl = document.getElementById("diagram-layer");
+    const diagramLegendEl = document.getElementById("diagram-legend");
+    const diagramTitleEl = document.getElementById("diagram-title");
     const diagramFichaEl = document.getElementById("diagram-ficha");
     const hintEl = document.getElementById("flip-hint");
     const flipBtn = document.getElementById("flip-btn");
@@ -242,6 +244,7 @@
       index: 0,
       showBack: false,
       revealed: new Set(),
+      deckTitle: "",
       diagramHotspots: [],
       diagramBlocks: [],
       diagramPins: [],
@@ -309,6 +312,79 @@
       });
     }
 
+    function hotspotPlainText(raw) {
+      var text = String(raw || "");
+      text = text.replace(/```[\s\S]*?```/g, " ");
+      text = text.replace(/!\[([^\]]*)\]\([^)]*\)/g, "$1");
+      text = text.replace(/\[([^\]]*)\]\([^)]*\)/g, "$1");
+      text = text.replace(/\\[a-zA-Z]+/g, "");
+      text = text.replace(/[#*_`>$|]/g, "");
+      text = text.replace(/\s+/g, " ").trim();
+      return text || String(raw || "").trim();
+    }
+
+    function diagramGeometry() {
+      const width = diagramStageEl.clientWidth || 320;
+      const height = diagramStageEl.clientHeight || 200;
+      const marginX = Math.min(16, width / 2);
+      const marginY = Math.min(16, height / 2);
+      const blockWidth = Math.min(170, Math.max(92, width * 0.38));
+      const minX = Math.min((blockWidth / 2 + 4) / width, 0.45);
+      const minY = Math.min(22 / height, 0.45);
+      return {
+        width: width,
+        height: height,
+        marginX: marginX,
+        marginY: marginY,
+        minX: minX,
+        maxX: 1 - minX,
+        minY: minY,
+        maxY: 1 - minY,
+      };
+    }
+
+    function hotspotAnchor(hotspot, geo) {
+      const x = Math.min(
+        geo.width - geo.marginX,
+        Math.max(geo.marginX, hotspot.x * geo.width),
+      );
+      const y = Math.min(
+        geo.height - geo.marginY,
+        Math.max(geo.marginY, hotspot.y * geo.height),
+      );
+      return { x: x / geo.width, y: y / geo.height };
+    }
+
+    function hotspotCenter(hotspot, geo) {
+      return {
+        x: Math.min(geo.maxX, Math.max(geo.minX, hotspot.x + hotspot.dx)),
+        y: Math.min(geo.maxY, Math.max(geo.minY, hotspot.y + hotspot.dy)),
+      };
+    }
+
+    function updateDiagramLegend() {
+      const indices = Array.from(state.revealed)
+        .filter(function (index) {
+          return index >= 0 && index < state.diagramHotspots.length;
+        })
+        .sort(function (a, b) {
+          return a - b;
+        });
+      diagramLegendEl.replaceChildren();
+      if (indices.length === 0) {
+        diagramLegendEl.hidden = true;
+        return;
+      }
+      indices.forEach(function (index) {
+        const line = document.createElement("div");
+        line.className = "diagram-legend-line";
+        line.textContent =
+          index + 1 + ") " + hotspotPlainText(state.diagramHotspots[index].text);
+        diagramLegendEl.appendChild(line);
+      });
+      diagramLegendEl.hidden = false;
+    }
+
     function updateDiagramControls() {
       const total = state.diagramHotspots.length;
       const shown = state.revealed.size;
@@ -322,26 +398,42 @@
       );
       flipBtn.setAttribute("aria-pressed", allShown ? "true" : "false");
       hintEl.textContent = allShown
-        ? "Todas las respuestas del diagrama están visibles. Pulsa un pin o el botón para ocultarlas."
+        ? "Todas las respuestas del diagrama están visibles. Pulsa una caja o el botón para ocultarlas."
         : "Diagrama con " +
           total +
           " zona(s): " +
           shown +
-          " respuesta(s) visible(s). Toca un pin para revelar su respuesta.";
+          " respuesta(s) visible(s). Toca una caja para revelar su respuesta.";
     }
 
     function syncDiagramReveals() {
       const revealed = state.revealed;
       const svgNs = "http://www.w3.org/2000/svg";
+      const geo = diagramGeometry();
       diagramLinesEl.replaceChildren();
       state.diagramHotspots.forEach(function (hotspot, index) {
         const visible = revealed.has(index);
         const block = state.diagramBlocks[index];
         const pin = state.diagramPins[index];
-        if (block) block.hidden = !visible;
-        if (pin) {
-          pin.setAttribute("aria-expanded", visible ? "true" : "false");
-          pin.setAttribute(
+        const anchor = hotspotAnchor(hotspot, geo);
+        const center = hotspotCenter(hotspot, geo);
+        if (block) {
+          const centerY = center.y * geo.height;
+          const edgeY = Math.min(centerY, geo.height - centerY);
+          const maxBlockHeight = Math.max(
+            32,
+            Math.min(geo.height * 0.55, edgeY * 2 - 12),
+          );
+          block.style.left = center.x * 100 + "%";
+          block.style.top = center.y * 100 + "%";
+          block.style.maxHeight = maxBlockHeight + "px";
+          block.classList.toggle("is-revealed", visible);
+          const textEl = block.querySelector(".diagram-block-text");
+          const placeholder = block.querySelector(".diagram-block-placeholder");
+          if (textEl) textEl.hidden = !visible;
+          if (placeholder) placeholder.hidden = visible;
+          block.setAttribute("aria-expanded", visible ? "true" : "false");
+          block.setAttribute(
             "aria-label",
             "Zona " +
               (index + 1) +
@@ -349,15 +441,20 @@
               (visible ? "ocultar respuesta" : "mostrar respuesta"),
           );
         }
-        if (visible) {
-          const line = document.createElementNS(svgNs, "line");
-          line.setAttribute("x1", String(hotspot.x * 100));
-          line.setAttribute("y1", String(hotspot.y * 100));
-          line.setAttribute("x2", String((hotspot.x + hotspot.dx) * 100));
-          line.setAttribute("y2", String((hotspot.y + hotspot.dy) * 100));
-          diagramLinesEl.appendChild(line);
+        if (pin) {
+          pin.style.left = anchor.x * 100 + "%";
+          pin.style.top = anchor.y * 100 + "%";
+          pin.classList.toggle("is-revealed", visible);
         }
+        const line = document.createElementNS(svgNs, "line");
+        line.setAttribute("x1", String(anchor.x * 100));
+        line.setAttribute("y1", String(anchor.y * 100));
+        line.setAttribute("x2", String(center.x * 100));
+        line.setAttribute("y2", String(center.y * 100));
+        if (visible) line.classList.add("is-revealed");
+        diagramLinesEl.appendChild(line);
       });
+      updateDiagramLegend();
       updateDiagramControls();
     }
 
@@ -384,6 +481,9 @@
 
     function renderDiagram(card, ficha) {
       diagramFichaEl.textContent = ficha;
+      if (diagramTitleEl) {
+        diagramTitleEl.textContent = state.deckTitle || "Diagrama";
+      }
       const hotspots = normalizedHotspots(card);
       const src = safeImage(card.front_image_data_url);
       diagramStageEl.classList.toggle("is-missing", !src);
@@ -399,6 +499,8 @@
         diagramEmptyEl.hidden = false;
       }
       diagramLayerEl.replaceChildren();
+      diagramLegendEl.replaceChildren();
+      diagramLegendEl.hidden = true;
       state.diagramHotspots = hotspots;
       state.diagramBlocks = [];
       state.diagramPins = [];
@@ -406,26 +508,42 @@
         const block = document.createElement("div");
         block.className = "diagram-block";
         block.dataset.hotspot = String(index);
-        block.style.left = (hotspot.x + hotspot.dx) * 100 + "%";
-        block.style.top = (hotspot.y + hotspot.dy) * 100 + "%";
-        block.hidden = true;
-        renderRich(block, hotspot.text, []);
+        block.setAttribute("role", "button");
+        block.setAttribute("tabindex", "0");
+        block.setAttribute("aria-expanded", "false");
+        block.setAttribute(
+          "aria-label",
+          "Zona " + (index + 1) + ": mostrar respuesta",
+        );
+        block.addEventListener("click", function () {
+          toggleHotspot(index);
+        });
+        block.addEventListener("keydown", function (event) {
+          if (event.key === "Enter" || event.key === " ") {
+            event.preventDefault();
+            toggleHotspot(index);
+          }
+        });
+        const textEl = document.createElement("div");
+        textEl.className = "diagram-block-text";
+        textEl.hidden = true;
+        renderRich(textEl, hotspot.text, []);
+        const placeholder = document.createElement("div");
+        placeholder.className = "diagram-block-placeholder";
+        placeholder.textContent = String(index + 1);
+        block.appendChild(textEl);
+        block.appendChild(placeholder);
         diagramLayerEl.appendChild(block);
         state.diagramBlocks.push(block);
       });
       hotspots.forEach(function (hotspot, index) {
-        const pin = document.createElement("button");
-        pin.type = "button";
+        const pin = document.createElement("div");
         pin.className = "diagram-pin";
         pin.dataset.hotspot = String(index);
-        pin.textContent = String(index + 1);
-        pin.style.left = hotspot.x * 100 + "%";
-        pin.style.top = hotspot.y * 100 + "%";
-        pin.setAttribute("aria-expanded", "false");
-        pin.setAttribute("aria-label", "Zona " + (index + 1) + ": mostrar respuesta");
-        pin.addEventListener("click", function () {
-          toggleHotspot(index);
-        });
+        pin.setAttribute("aria-hidden", "true");
+        const dot = document.createElement("span");
+        dot.className = "diagram-pin-dot";
+        pin.appendChild(dot);
         diagramLayerEl.appendChild(pin);
         state.diagramPins.push(pin);
       });
@@ -458,6 +576,8 @@
       state.diagramPins = [];
       diagramLinesEl.replaceChildren();
       diagramLayerEl.replaceChildren();
+      diagramLegendEl.replaceChildren();
+      diagramLegendEl.hidden = true;
 
       const back = state.showBack;
       frontFichaEl.textContent = ficha;
@@ -537,6 +657,7 @@
       state.loaded = true;
 
       const title = String(snapshot.title || "Flashcards");
+      state.deckTitle = title;
       document.title = title + " · Flashcards públicas";
       titleEl.textContent = title;
       const date = formatDate(snapshot.created_at);
@@ -568,6 +689,9 @@
       goTo(state.index + 1);
     });
     shuffleBtn.addEventListener("click", shuffle);
+    window.addEventListener("resize", function () {
+      if (isDiagramCard(currentCard())) syncDiagramReveals();
+    });
     document.addEventListener("keydown", function (event) {
       if (!state.loaded || event.defaultPrevented) return;
       const tag = (event.target && event.target.tagName) || "";
