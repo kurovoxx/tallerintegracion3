@@ -1,7 +1,7 @@
 import 'dart:async';
 import 'dart:math' as math;
 import 'dart:typed_data';
-import 'dart:ui' show ImageFilter;
+import 'dart:ui' as ui;
 
 import 'package:flutter/material.dart';
 
@@ -781,7 +781,7 @@ class _StudyZoneScreenState extends State<StudyZoneScreen> {
     if (timer == null) return const SizedBox.shrink();
     return Positioned.fill(
       child: BackdropFilter(
-        filter: ImageFilter.blur(sigmaX: 18, sigmaY: 18),
+        filter: ui.ImageFilter.blur(sigmaX: 18, sigmaY: 18),
         child: ColoredBox(
           color: AppColors.scrim.withValues(alpha: 0.45),
           child: Material(
@@ -1598,9 +1598,11 @@ class _CardDraft {
     this.frontImageUrl,
     this.backImageFileId,
     this.backImageUrl,
+    this.cardType = StudyCardTypes.standard,
+    List<DiagramHotspot> hotspots = const <DiagramHotspot>[],
     this.frontLocalBytes,
     this.backLocalBytes,
-  });
+  }) : hotspots = List<DiagramHotspot>.of(hotspots);
 
   final String? id;
   String frontContent;
@@ -1609,17 +1611,24 @@ class _CardDraft {
   String? frontImageUrl;
   String? backImageFileId;
   String? backImageUrl;
+  String cardType;
+  List<DiagramHotspot> hotspots;
   Uint8List? frontLocalBytes;
   Uint8List? backLocalBytes;
 
   bool get hasFrontImage => (frontImageFileId ?? '').trim().isNotEmpty;
   bool get hasBackImage => (backImageFileId ?? '').trim().isNotEmpty;
+  bool get isDiagram => cardType == StudyCardTypes.diagram;
 
-  bool get isEmpty =>
-      frontContent.trim().isEmpty &&
-      backContent.trim().isEmpty &&
-      !hasFrontImage &&
-      !hasBackImage;
+  bool get isEmpty {
+    if (isDiagram) {
+      return !hasFrontImage || !hotspots.any((h) => h.text.trim().isNotEmpty);
+    }
+    return frontContent.trim().isEmpty &&
+        backContent.trim().isEmpty &&
+        !hasFrontImage &&
+        !hasBackImage;
+  }
 
   StudyCardInput toInput() => StudyCardInput(
     id: id,
@@ -1629,6 +1638,8 @@ class _CardDraft {
     frontImageUrl: frontImageUrl,
     backImageFileId: backImageFileId,
     backImageUrl: backImageUrl,
+    cardType: cardType,
+    hotspots: isDiagram ? hotspots : const <DiagramHotspot>[],
   );
 
   factory _CardDraft.fromCard(StudyCard c) => _CardDraft(
@@ -1639,6 +1650,8 @@ class _CardDraft {
     frontImageUrl: c.frontImageUrl,
     backImageFileId: c.backImageFileId,
     backImageUrl: c.backImageUrl,
+    cardType: c.cardType,
+    hotspots: c.hotspots,
   );
 
   _CardDraft copy() => _CardDraft(
@@ -1649,6 +1662,8 @@ class _CardDraft {
     frontImageUrl: frontImageUrl,
     backImageFileId: backImageFileId,
     backImageUrl: backImageUrl,
+    cardType: cardType,
+    hotspots: hotspots,
     frontLocalBytes: frontLocalBytes,
     backLocalBytes: backLocalBytes,
   );
@@ -1908,7 +1923,9 @@ class _CardDraftTile extends StatelessWidget {
               crossAxisAlignment: CrossAxisAlignment.start,
               children: <Widget>[
                 Text(
-                  'Anverso: ${_preview(card.frontContent)}${card.hasFrontImage ? ' [imagen]' : ''}',
+                  card.isDiagram
+                      ? 'Diagrama: ${card.hotspots.length} zona(s)${card.hasFrontImage ? ' · [imagen]' : ' · sin imagen'}'
+                      : 'Anverso: ${_preview(card.frontContent)}${card.hasFrontImage ? ' [imagen]' : ''}',
                   maxLines: 2,
                   overflow: TextOverflow.ellipsis,
                   style: TextStyle(
@@ -1919,7 +1936,9 @@ class _CardDraftTile extends StatelessWidget {
                 ),
                 const SizedBox(height: 2),
                 Text(
-                  'Reverso: ${_preview(card.backContent)}${card.hasBackImage ? ' [imagen]' : ''}',
+                  card.isDiagram
+                      ? 'Las respuestas se revelan al tocar cada zona.'
+                      : 'Reverso: ${_preview(card.backContent)}${card.hasBackImage ? ' [imagen]' : ''}',
                   maxLines: 2,
                   overflow: TextOverflow.ellipsis,
                   style: TextStyle(
@@ -1983,6 +2002,14 @@ class _CardEditorDialogState extends State<_CardEditorDialog> {
     super.dispose();
   }
 
+  void _setCardType(String type) {
+    if (_draft.cardType == type) return;
+    setState(() {
+      _draft.cardType = type;
+      _error = null;
+    });
+  }
+
   Future<void> _pickImage(String side) async {
     try {
       final file = await NoteFilePicker.pick(image: true);
@@ -2037,11 +2064,45 @@ class _CardEditorDialogState extends State<_CardEditorDialog> {
   }
 
   void _submit() {
-    _draft.frontContent = _front.text;
-    _draft.backContent = _back.text;
-    if (_draft.isEmpty) {
-      setState(() => _error = 'Agrega texto o una imagen en al menos un lado.');
-      return;
+    if (_draft.isDiagram) {
+      if (!_draft.hasFrontImage) {
+        setState(() => _error = 'Agrega una imagen para la tarjeta diagrama.');
+        return;
+      }
+      if (_draft.hotspots.isEmpty) {
+        setState(
+          () => _error = 'Toca la imagen para agregar al menos una zona.',
+        );
+        return;
+      }
+      if (_draft.hotspots.any((h) => h.text.trim().isEmpty)) {
+        setState(
+          () => _error = 'Escribe la respuesta de cada zona interactiva.',
+        );
+        return;
+      }
+      if (_draft.hotspots.any((h) => h.text.trim().runes.length > 2000)) {
+        setState(
+          () => _error = 'El texto de una zona es demasiado largo (máx. 2000).',
+        );
+        return;
+      }
+      // El diagrama usa solo la imagen frontal y sus zonas; el texto y la
+      // imagen del reverso pertenecen a las tarjetas normales.
+      _draft.frontContent = '';
+      _draft.backContent = '';
+      _draft.backImageFileId = null;
+      _draft.backImageUrl = null;
+      _draft.backLocalBytes = null;
+    } else {
+      _draft.frontContent = _front.text;
+      _draft.backContent = _back.text;
+      if (_draft.isEmpty) {
+        setState(
+          () => _error = 'Agrega texto o una imagen en al menos un lado.',
+        );
+        return;
+      }
     }
     Navigator.of(context).pop(_draft.copy());
   }
@@ -2051,27 +2112,94 @@ class _CardEditorDialogState extends State<_CardEditorDialog> {
     // En el celular se desplaza todo el formulario: con el teclado abierto no
     // queda alto para que el texto estire su propia área.
     final scrollsAll = context.scrollsWholePage;
-    final sides = <Widget>[
-      _buildSide(
-        side: 'front',
-        controller: _front,
-        hint: 'Anverso (Markdown / LaTeX)',
+    final typeSelector = Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: <Widget>[
+        const AppFieldLabel('TIPO DE TARJETA'),
+        const SizedBox(height: 6),
+        NeobrutalistButtonGroup(
+          children: <NeobrutalistButton>[
+            NeobrutalistButton(
+              key: const ValueKey<String>('card-type-standard'),
+              label: 'Normal',
+              icon: Icons.style_rounded,
+              variant: !_draft.isDiagram
+                  ? NeobrutalistButtonVariant.primary
+                  : NeobrutalistButtonVariant.secondary,
+              selected: !_draft.isDiagram,
+              padding: const EdgeInsets.symmetric(
+                horizontal: AppDimens.spaceMd,
+                vertical: AppDimens.spaceXs + 2,
+              ),
+              onPressed: () => _setCardType(StudyCardTypes.standard),
+            ),
+            NeobrutalistButton(
+              key: const ValueKey<String>('card-type-diagram'),
+              label: 'Diagrama',
+              icon: Icons.account_tree_rounded,
+              variant: _draft.isDiagram
+                  ? NeobrutalistButtonVariant.primary
+                  : NeobrutalistButtonVariant.secondary,
+              selected: _draft.isDiagram,
+              padding: const EdgeInsets.symmetric(
+                horizontal: AppDimens.spaceMd,
+                vertical: AppDimens.spaceXs + 2,
+              ),
+              onPressed: () => _setCardType(StudyCardTypes.diagram),
+            ),
+          ],
+        ),
+      ],
+    );
+    final errorBanner = _error == null
+        ? null
+        : Padding(
+            padding: const EdgeInsets.only(top: AppDimens.spaceSm),
+            child: Text(
+              _error!,
+              style: TextStyle(
+                color: AppColors.error,
+                fontWeight: FontWeight.w800,
+                fontSize: 12,
+              ),
+            ),
+          );
+
+    Widget body;
+    if (_draft.isDiagram) {
+      final editor = _DiagramCardEditor(
+        api: widget.api,
+        draft: _draft,
+        cardId: _draft.id,
         hasImage: _draft.hasFrontImage,
         localBytes: _draft.frontLocalBytes,
-      ),
-      _buildSide(
-        side: 'back',
-        controller: _back,
-        hint: 'Reverso (Markdown / LaTeX)',
-        hasImage: _draft.hasBackImage,
-        localBytes: _draft.backLocalBytes,
-      ),
-    ];
-    return NeobrutalistDialog(
-      title: _draft.id == null ? 'Nueva tarjeta' : 'Editar tarjeta',
-      maxWidth: 940,
-      expandContent: !scrollsAll,
-      content: DefaultTabController(
+        uploading: _uploadingSide == 'front',
+        expanded: !scrollsAll,
+        onPickImage: () => _pickImage('front'),
+        onRemoveImage: () => _removeImage('front'),
+        onChanged: () {
+          if (mounted) setState(() {});
+        },
+      );
+      body = scrollsAll ? editor : Expanded(child: editor);
+    } else {
+      final sides = <Widget>[
+        _buildSide(
+          side: 'front',
+          controller: _front,
+          hint: 'Anverso (Markdown / LaTeX)',
+          hasImage: _draft.hasFrontImage,
+          localBytes: _draft.frontLocalBytes,
+        ),
+        _buildSide(
+          side: 'back',
+          controller: _back,
+          hint: 'Reverso (Markdown / LaTeX)',
+          hasImage: _draft.hasBackImage,
+          localBytes: _draft.backLocalBytes,
+        ),
+      ];
+      final tabs = DefaultTabController(
         length: 2,
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -2099,25 +2227,13 @@ class _CardEditorDialogState extends State<_CardEditorDialog> {
               ],
             ),
             const SizedBox(height: AppDimens.spaceSm),
-            if (_error != null)
-              Padding(
-                padding: const EdgeInsets.only(bottom: AppDimens.spaceSm),
-                child: Text(
-                  _error!,
-                  style: TextStyle(
-                    color: AppColors.error,
-                    fontWeight: FontWeight.w800,
-                    fontSize: 12,
-                  ),
-                ),
-              ),
             if (scrollsAll)
               Builder(
                 builder: (context) {
-                  final tabs = DefaultTabController.of(context);
+                  final controller = DefaultTabController.of(context);
                   return AnimatedBuilder(
-                    animation: tabs,
-                    builder: (_, _) => sides[tabs.index],
+                    animation: controller,
+                    builder: (_, _) => sides[controller.index],
                   );
                 },
               )
@@ -2125,6 +2241,22 @@ class _CardEditorDialogState extends State<_CardEditorDialog> {
               Expanded(child: TabBarView(children: sides)),
           ],
         ),
+      );
+      body = scrollsAll ? tabs : Expanded(child: tabs);
+    }
+
+    return NeobrutalistDialog(
+      title: _draft.id == null ? 'Nueva tarjeta' : 'Editar tarjeta',
+      maxWidth: 940,
+      expandContent: !scrollsAll,
+      content: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: <Widget>[
+          typeSelector,
+          ?errorBanner,
+          const SizedBox(height: AppDimens.spaceSm),
+          body,
+        ],
       ),
       confirmLabel: 'Guardar tarjeta',
       cancelLabel: 'Cancelar',
@@ -2253,6 +2385,608 @@ class _CardEditorDialogState extends State<_CardEditorDialog> {
   }
 }
 
+/// Editor de una tarjeta tipo diagrama: imagen base + zonas interactivas.
+/// Tocar la imagen crea una zona en ese punto; cada bloque de texto se puede
+/// arrastrar y queda conectado a su punto de anclaje por una línea.
+class _DiagramCardEditor extends StatefulWidget {
+  const _DiagramCardEditor({
+    required this.api,
+    required this.draft,
+    required this.cardId,
+    required this.hasImage,
+    required this.localBytes,
+    required this.uploading,
+    required this.expanded,
+    required this.onPickImage,
+    required this.onRemoveImage,
+    required this.onChanged,
+  });
+
+  final StudyApi api;
+  final _CardDraft draft;
+  final String? cardId;
+  final bool hasImage;
+  final Uint8List? localBytes;
+  final bool uploading;
+  final bool expanded;
+  final VoidCallback onPickImage;
+  final VoidCallback onRemoveImage;
+  final VoidCallback onChanged;
+
+  @override
+  State<_DiagramCardEditor> createState() => _DiagramCardEditorState();
+}
+
+class _DiagramCardEditorState extends State<_DiagramCardEditor> {
+  final TextEditingController _textCtrl = TextEditingController();
+  Uint8List? _bytes;
+  double _aspect = 1;
+  bool _loadingImage = false;
+  String? _imageError;
+  int _imageRequest = 0;
+  int _idSeq = 0;
+  int? _selected;
+
+  @override
+  void initState() {
+    super.initState();
+    _textCtrl.addListener(_onTextChanged);
+    _loadImage(initial: true);
+  }
+
+  @override
+  void didUpdateWidget(covariant _DiagramCardEditor oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (widget.localBytes != oldWidget.localBytes ||
+        widget.hasImage != oldWidget.hasImage ||
+        widget.cardId != oldWidget.cardId) {
+      _loadImage();
+    }
+    final length = widget.draft.hotspots.length;
+    if (_selected != null && _selected! >= length) {
+      _selected = null;
+      _textCtrl.clear();
+    }
+  }
+
+  @override
+  void dispose() {
+    _textCtrl.removeListener(_onTextChanged);
+    _textCtrl.dispose();
+    super.dispose();
+  }
+
+  void _loadImage({bool initial = false}) {
+    final request = ++_imageRequest;
+    final local = widget.localBytes;
+    void apply(VoidCallback fn) {
+      if (initial) {
+        fn();
+      } else {
+        setState(fn);
+      }
+    }
+
+    if (local != null && local.isNotEmpty) {
+      apply(() {
+        _bytes = local;
+        _loadingImage = false;
+        _imageError = null;
+      });
+      _resolveAspect(local, request);
+      return;
+    }
+    final cardId = widget.cardId;
+    if (widget.hasImage && cardId != null && cardId.isNotEmpty) {
+      apply(() {
+        _bytes = null;
+        _loadingImage = true;
+        _imageError = null;
+      });
+      widget.api
+          .fetchCardImage(cardId, 'front')
+          .then((bytes) {
+            if (!mounted || request != _imageRequest) return;
+            setState(() {
+              _bytes = bytes;
+              _loadingImage = false;
+            });
+            _resolveAspect(bytes, request);
+          })
+          .catchError((_) {
+            if (!mounted || request != _imageRequest) return;
+            setState(() {
+              _loadingImage = false;
+              _imageError = 'No se pudo cargar la imagen.';
+            });
+          });
+      return;
+    }
+    apply(() {
+      _bytes = null;
+      _loadingImage = false;
+      _imageError = null;
+      _aspect = 1;
+    });
+  }
+
+  Future<void> _resolveAspect(Uint8List bytes, int request) async {
+    try {
+      final codec = await ui.instantiateImageCodec(bytes);
+      final frame = await codec.getNextFrame();
+      final width = frame.image.width;
+      final height = frame.image.height;
+      frame.image.dispose();
+      codec.dispose();
+      if (!mounted || request != _imageRequest || height <= 0) return;
+      setState(() => _aspect = width / height);
+    } catch (_) {
+      if (!mounted || request != _imageRequest) return;
+      setState(() => _aspect = 1);
+    }
+  }
+
+  void _select(int? index) {
+    setState(() {
+      _selected = index;
+      if (index != null && index < widget.draft.hotspots.length) {
+        final text = widget.draft.hotspots[index].text;
+        _textCtrl.value = TextEditingValue(
+          text: text,
+          selection: TextSelection.collapsed(offset: text.length),
+        );
+      } else {
+        _textCtrl.clear();
+      }
+    });
+  }
+
+  void _onTextChanged() {
+    final index = _selected;
+    if (index == null || index >= widget.draft.hotspots.length) return;
+    final current = widget.draft.hotspots[index];
+    if (current.text == _textCtrl.text) return;
+    setState(() {
+      widget.draft.hotspots[index] = current.copyWith(text: _textCtrl.text);
+    });
+    widget.onChanged();
+  }
+
+  String _nextHotspotId() {
+    _idSeq++;
+    return 'z${DateTime.now().microsecondsSinceEpoch}_$_idSeq';
+  }
+
+  void _addHotspot(Offset local, Size size) {
+    if (size.width <= 0 || size.height <= 0) return;
+    if (widget.draft.hotspots.length >= 60) return;
+    final x = (local.dx / size.width).clamp(0.0, 1.0).toDouble();
+    final y = (local.dy / size.height).clamp(0.0, 1.0).toDouble();
+    final dx = x > 0.5 ? -0.22 : 0.22;
+    final dy = y > 0.5 ? -0.2 : 0.2;
+    widget.draft.hotspots.add(
+      DiagramHotspot(
+        id: _nextHotspotId(),
+        x: x,
+        y: y,
+        dx: dx,
+        dy: dy,
+        text: '',
+      ),
+    );
+    _select(widget.draft.hotspots.length - 1);
+    widget.onChanged();
+  }
+
+  void _moveHotspot(int index, Offset delta, Size size) {
+    if (size.width <= 0 || size.height <= 0) return;
+    final h = widget.draft.hotspots[index];
+    final nextX = (h.x + h.dx + delta.dx / size.width).clamp(0.0, 1.0);
+    final nextY = (h.y + h.dy + delta.dy / size.height).clamp(0.0, 1.0);
+    final nextDx = (nextX - h.x).clamp(-1.0, 1.0).toDouble();
+    final nextDy = (nextY - h.y).clamp(-1.0, 1.0).toDouble();
+    setState(() {
+      widget.draft.hotspots[index] = h.copyWith(dx: nextDx, dy: nextDy);
+    });
+    widget.onChanged();
+  }
+
+  void _removeSelected() {
+    final index = _selected;
+    if (index == null || index >= widget.draft.hotspots.length) return;
+    setState(() {
+      widget.draft.hotspots.removeAt(index);
+      _selected = null;
+      _textCtrl.clear();
+    });
+    widget.onChanged();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final count = widget.draft.hotspots.length;
+    final actions = Wrap(
+      spacing: AppDimens.spaceSm,
+      runSpacing: AppDimens.spaceSm,
+      crossAxisAlignment: WrapCrossAlignment.center,
+      children: <Widget>[
+        if (widget.hasImage)
+          NeobrutalistButtonGroup(
+            children: <NeobrutalistButton>[
+              NeobrutalistButton(
+                label: widget.uploading ? 'Subiendo…' : 'Cambiar imagen',
+                icon: Icons.image_rounded,
+                variant: NeobrutalistButtonVariant.secondary,
+                padding: const EdgeInsets.symmetric(
+                  horizontal: AppDimens.spaceMd,
+                  vertical: AppDimens.spaceXs + 2,
+                ),
+                onPressed: widget.uploading ? null : widget.onPickImage,
+              ),
+              NeobrutalistButton(
+                label: 'Quitar',
+                icon: Icons.close_rounded,
+                variant: NeobrutalistButtonVariant.danger,
+                padding: const EdgeInsets.symmetric(
+                  horizontal: AppDimens.spaceMd,
+                  vertical: AppDimens.spaceXs + 2,
+                ),
+                onPressed: widget.uploading ? null : widget.onRemoveImage,
+              ),
+            ],
+          ),
+        Text(
+          '$count zona${count == 1 ? '' : 's'}',
+          style: TextStyle(
+            fontSize: 12,
+            fontWeight: FontWeight.w900,
+            color: AppColors.muted,
+          ),
+        ),
+      ],
+    );
+    final content = Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: <Widget>[
+        if (widget.hasImage) ...<Widget>[
+          actions,
+          const SizedBox(height: AppDimens.spaceSm),
+        ],
+        Text(
+          'Toca la imagen para crear una zona y arrastra cada bloque para moverlo.',
+          style: TextStyle(
+            fontSize: 11,
+            fontWeight: FontWeight.w700,
+            color: AppColors.muted,
+          ),
+        ),
+        const SizedBox(height: AppDimens.spaceSm),
+        _buildStageArea(context),
+        const SizedBox(height: AppDimens.spaceSm),
+        _buildSelectedPanel(context),
+      ],
+    );
+    return content;
+  }
+
+  Widget _buildStageArea(BuildContext context) {
+    Widget placeholder() {
+      return Container(
+        height: widget.expanded ? null : 200,
+        alignment: Alignment.center,
+        padding: const EdgeInsets.all(AppDimens.spaceMd),
+        decoration: BoxDecoration(
+          color: AppColors.surfaceLow,
+          border: Border.all(
+            color: AppColors.outline,
+            width: AppDimens.borderWidth,
+          ),
+          boxShadow: AppShadows.badge,
+        ),
+        child: widget.uploading
+            ? const CircularProgressIndicator()
+            : Column(
+                mainAxisSize: MainAxisSize.min,
+                children: <Widget>[
+                  Icon(
+                    _imageError != null
+                        ? Icons.broken_image_rounded
+                        : Icons.account_tree_rounded,
+                    size: 36,
+                    color: AppColors.muted,
+                  ),
+                  const SizedBox(height: AppDimens.spaceSm),
+                  Text(
+                    _imageError ??
+                        'Agrega la imagen base del diagrama para empezar.',
+                    textAlign: TextAlign.center,
+                    style: TextStyle(
+                      fontSize: 12,
+                      fontWeight: FontWeight.w800,
+                      color: AppColors.muted,
+                    ),
+                  ),
+                  const SizedBox(height: AppDimens.spaceSm),
+                  NeobrutalistButton(
+                    label: 'Agregar imagen',
+                    icon: Icons.image_rounded,
+                    variant: NeobrutalistButtonVariant.accent,
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: AppDimens.spaceMd,
+                      vertical: AppDimens.spaceSm,
+                    ),
+                    onPressed: widget.uploading ? null : widget.onPickImage,
+                  ),
+                ],
+              ),
+      );
+    }
+
+    Widget body;
+    if (_loadingImage) {
+      body = const Center(child: CircularProgressIndicator());
+    } else if (_bytes == null) {
+      body = placeholder();
+    } else {
+      body = LayoutBuilder(
+        builder: (context, constraints) {
+          final maxWidth = constraints.maxWidth.isFinite
+              ? constraints.maxWidth
+              : 320.0;
+          double maxHeight = constraints.maxHeight.isFinite
+              ? constraints.maxHeight
+              : 340.0;
+          if (!maxHeight.isFinite || maxHeight <= 0) maxHeight = 340.0;
+          var width = maxWidth;
+          var height = width / _aspect;
+          if (height > maxHeight) {
+            height = maxHeight;
+            width = height * _aspect;
+          }
+          final size = Size(width, height);
+          return Center(
+            child: SizedBox(
+              width: width,
+              height: height,
+              child: _buildCanvas(context, size),
+            ),
+          );
+        },
+      );
+    }
+    return widget.expanded ? Expanded(child: body) : body;
+  }
+
+  Widget _buildCanvas(BuildContext context, Size size) {
+    final hotspots = widget.draft.hotspots;
+    return Container(
+      decoration: BoxDecoration(
+        color: AppColors.surfaceLow,
+        border: Border.all(
+          color: AppColors.outline,
+          width: AppDimens.borderWidthThick,
+        ),
+        boxShadow: AppShadows.card,
+      ),
+      child: ClipRect(
+        child: GestureDetector(
+          key: const ValueKey<String>('diagram-editor-canvas'),
+          behavior: HitTestBehavior.opaque,
+          onTapUp: (details) => _addHotspot(details.localPosition, size),
+          child: Stack(
+            clipBehavior: Clip.none,
+            children: <Widget>[
+              Positioned.fill(
+                child: Image.memory(
+                  _bytes!,
+                  fit: BoxFit.fill,
+                  gaplessPlayback: true,
+                ),
+              ),
+              Positioned.fill(
+                child: CustomPaint(
+                  painter: _HotspotLinesPainter(
+                    hotspots: hotspots,
+                    selected: _selected,
+                  ),
+                ),
+              ),
+              for (var i = 0; i < hotspots.length; i++)
+                _buildBlock(i, hotspots[i], size),
+              for (var i = 0; i < hotspots.length; i++)
+                _buildPin(i, hotspots[i], size),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _buildPin(int index, DiagramHotspot hotspot, Size size) {
+    final selected = _selected == index;
+    return Positioned(
+      left: hotspot.x * size.width,
+      top: hotspot.y * size.height,
+      child: FractionalTranslation(
+        translation: const Offset(-0.5, -0.5),
+        child: GestureDetector(
+          onTap: () => _select(index),
+          child: Container(
+            width: 24,
+            height: 24,
+            alignment: Alignment.center,
+            decoration: BoxDecoration(
+              color: selected ? AppColors.subjectCoral : AppColors.accentYellow,
+              shape: BoxShape.circle,
+              border: Border.all(
+                color: AppColors.outline,
+                width: AppDimens.borderWidth,
+              ),
+              boxShadow: AppShadows.badge,
+            ),
+            child: Text(
+              '${index + 1}',
+              style: TextStyle(
+                fontSize: 11,
+                fontWeight: FontWeight.w900,
+                height: 1,
+                color: AppColors.text,
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _buildBlock(int index, DiagramHotspot hotspot, Size size) {
+    final selected = _selected == index;
+    final empty = hotspot.text.trim().isEmpty;
+    final blockWidth = math.min(170.0, math.max(96.0, size.width * 0.46));
+    return Positioned(
+      left: (hotspot.x + hotspot.dx) * size.width,
+      top: (hotspot.y + hotspot.dy) * size.height,
+      child: FractionalTranslation(
+        translation: const Offset(-0.5, -0.5),
+        child: GestureDetector(
+          key: ValueKey<String>('diagram-editor-block-$index'),
+          onTap: () => _select(index),
+          onPanStart: (_) => _select(index),
+          onPanUpdate: (details) => _moveHotspot(index, details.delta, size),
+          child: Container(
+            constraints: BoxConstraints(maxWidth: blockWidth),
+            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
+            decoration: BoxDecoration(
+              color: selected ? AppColors.accentYellow : AppColors.surface,
+              border: Border.all(
+                color: AppColors.outline,
+                width: AppDimens.borderWidth,
+              ),
+              boxShadow: AppShadows.badge,
+            ),
+            child: Text(
+              empty ? 'Respuesta…' : hotspot.text,
+              maxLines: 2,
+              overflow: TextOverflow.ellipsis,
+              style: TextStyle(
+                fontSize: 11,
+                fontWeight: FontWeight.w800,
+                height: 1.2,
+                color: empty ? AppColors.muted : AppColors.text,
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _buildSelectedPanel(BuildContext context) {
+    final index = _selected;
+    if (index == null || index >= widget.draft.hotspots.length) {
+      return Text(
+        'Toca una zona de la imagen para escribir su respuesta.',
+        style: TextStyle(
+          fontSize: 11,
+          fontWeight: FontWeight.w700,
+          color: AppColors.muted,
+        ),
+      );
+    }
+    return Container(
+      padding: const EdgeInsets.all(AppDimens.spaceSm),
+      decoration: BoxDecoration(
+        color: AppColors.bg,
+        border: Border.all(
+          color: AppColors.outline,
+          width: AppDimens.borderWidth,
+        ),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: <Widget>[
+          Row(
+            children: <Widget>[
+              Expanded(
+                child: Text(
+                  'ZONA ${index + 1} · RESPUESTA',
+                  style: TextStyle(
+                    fontSize: 11,
+                    fontWeight: FontWeight.w900,
+                    letterSpacing: 0.6,
+                    color: AppColors.text,
+                  ),
+                ),
+              ),
+              NeobrutalistButton(
+                key: const ValueKey<String>('diagram-delete-zone'),
+                label: 'Eliminar zona',
+                icon: Icons.delete_rounded,
+                variant: NeobrutalistButtonVariant.danger,
+                padding: const EdgeInsets.symmetric(
+                  horizontal: AppDimens.spaceSm,
+                  vertical: AppDimens.spaceXs,
+                ),
+                onPressed: _removeSelected,
+              ),
+            ],
+          ),
+          const SizedBox(height: AppDimens.spaceXs),
+          TextField(
+            key: const ValueKey<String>('diagram-zone-text'),
+            controller: _textCtrl,
+            minLines: 2,
+            maxLines: 4,
+            keyboardType: TextInputType.multiline,
+            style: TextStyle(fontSize: 14, height: 1.4),
+            decoration: appInputDecoration('Respuesta (Markdown / LaTeX)'),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+/// Dibuja las líneas que conectan cada punto de anclaje con su bloque de
+/// texto dentro del editor de diagramas.
+class _HotspotLinesPainter extends CustomPainter {
+  _HotspotLinesPainter({required this.hotspots, required this.selected});
+
+  final List<DiagramHotspot> hotspots;
+  final int? selected;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final dotPaint = Paint()..color = AppColors.accentYellow;
+    for (var i = 0; i < hotspots.length; i++) {
+      final hotspot = hotspots[i];
+      final anchor = Offset(hotspot.x * size.width, hotspot.y * size.height);
+      final block = Offset(
+        (hotspot.x + hotspot.dx) * size.width,
+        (hotspot.y + hotspot.dy) * size.height,
+      );
+      final isSelected = i == selected;
+      final linePaint = Paint()
+        ..color = isSelected ? AppColors.text : AppColors.outline
+        ..strokeWidth = isSelected ? 3 : 2
+        ..style = PaintingStyle.stroke;
+      canvas.drawLine(anchor, block, linePaint);
+      canvas.drawCircle(anchor, isSelected ? 6 : 5, dotPaint);
+      canvas.drawCircle(
+        anchor,
+        isSelected ? 6 : 5,
+        Paint()
+          ..color = AppColors.outline
+          ..strokeWidth = 2
+          ..style = PaintingStyle.stroke,
+      );
+    }
+  }
+
+  @override
+  bool shouldRepaint(covariant _HotspotLinesPainter oldDelegate) => true;
+}
+
 class _SetCard extends StatelessWidget {
   const _SetCard({
     required this.set,
@@ -2373,6 +3107,7 @@ class _ReviewPanelState extends State<_ReviewPanel> {
   List<StudyCard> _queue = const [];
   int _index = 0;
   bool _showBack = false;
+  final Set<int> _revealed = <int>{};
   int _reviewed = 0;
 
   @override
@@ -2387,6 +3122,7 @@ class _ReviewPanelState extends State<_ReviewPanel> {
       _error = null;
       _index = 0;
       _showBack = false;
+      _revealed.clear();
       _reviewed = 0;
     });
     try {
@@ -2417,6 +3153,7 @@ class _ReviewPanelState extends State<_ReviewPanel> {
         _reviewed += 1;
         _index += 1;
         _showBack = false;
+        _revealed.clear();
         _rating = false;
       });
     } catch (e) {
@@ -2432,6 +3169,12 @@ class _ReviewPanelState extends State<_ReviewPanel> {
 
   void _toggleFlip() {
     setState(() => _showBack = !_showBack);
+  }
+
+  void _toggleHotspot(int index) {
+    setState(() {
+      if (!_revealed.add(index)) _revealed.remove(index);
+    });
   }
 
   bool get _isReviewing =>
@@ -2604,50 +3347,69 @@ class _ReviewPanelState extends State<_ReviewPanel> {
             alignment: WrapAlignment.center,
             children: ratings,
           );
-    final cardView = MouseRegion(
-      cursor: SystemMouseCursors.click,
-      child: Semantics(
-        button: true,
-        label: _showBack
-            ? '$counter. Respuesta visible. Toca para ver la pregunta.'
-            : '$counter. Pregunta visible. Toca para ver la respuesta.',
-        onTap: _toggleFlip,
-        child: GestureDetector(
-          key: const ValueKey<String>('study-review-card'),
-          behavior: HitTestBehavior.opaque,
-          excludeFromSemantics: true,
-          onTap: _toggleFlip,
-          child: _FlipCard(
-            key: ValueKey<String>('study-flip-${card.id}-$_index'),
-            showBack: _showBack,
-            front: _CardFacePanel(
-              label: 'PREGUNTA',
+    final showAnswers = card.isDiagram ? _revealed.isNotEmpty : _showBack;
+    final cardView = card.isDiagram
+        ? Semantics(
+            container: true,
+            label:
+                '$counter. Diagrama con ${card.hotspots.length} zona(s). Toca cada pin para mostrar u ocultar su respuesta.',
+            child: _CardFacePanel(
+              label: 'DIAGRAMA',
               ficha: ficha,
               isBack: false,
-              child: _CardFace(
+              child: _DiagramReviewStage(
+                key: ValueKey<String>('study-diagram-${card.id}-$_index'),
                 api: widget.api,
                 card: card,
-                side: 'front',
-                content: card.frontContent,
-                hasImage: card.hasFrontImage,
+                revealed: _revealed,
+                onToggle: _toggleHotspot,
               ),
             ),
-            back: _CardFacePanel(
-              label: 'RESPUESTA',
-              ficha: ficha,
-              isBack: true,
-              child: _CardFace(
-                api: widget.api,
-                card: card,
-                side: 'back',
-                content: card.backContent,
-                hasImage: card.hasBackImage,
+          )
+        : MouseRegion(
+            cursor: SystemMouseCursors.click,
+            child: Semantics(
+              button: true,
+              label: _showBack
+                  ? '$counter. Respuesta visible. Toca para ver la pregunta.'
+                  : '$counter. Pregunta visible. Toca para ver la respuesta.',
+              onTap: _toggleFlip,
+              child: GestureDetector(
+                key: const ValueKey<String>('study-review-card'),
+                behavior: HitTestBehavior.opaque,
+                excludeFromSemantics: true,
+                onTap: _toggleFlip,
+                child: _FlipCard(
+                  key: ValueKey<String>('study-flip-${card.id}-$_index'),
+                  showBack: _showBack,
+                  front: _CardFacePanel(
+                    label: 'PREGUNTA',
+                    ficha: ficha,
+                    isBack: false,
+                    child: _CardFace(
+                      api: widget.api,
+                      card: card,
+                      side: 'front',
+                      content: card.frontContent,
+                      hasImage: card.hasFrontImage,
+                    ),
+                  ),
+                  back: _CardFacePanel(
+                    label: 'RESPUESTA',
+                    ficha: ficha,
+                    isBack: true,
+                    child: _CardFace(
+                      api: widget.api,
+                      card: card,
+                      side: 'back',
+                      content: card.backContent,
+                      hasImage: card.hasBackImage,
+                    ),
+                  ),
+                ),
               ),
             ),
-          ),
-        ),
-      ),
-    );
+          );
     final title = largeText ? 'Estudiar' : widget.set.name;
     final header = context.isShort
         ? Row(
@@ -2764,11 +3526,11 @@ class _ReviewPanelState extends State<_ReviewPanel> {
             // El espacio de las calificaciones se reserva también en el
             // anverso: así la tarjeta no cambia de tamaño al girar.
             IgnorePointer(
-              ignoring: !_showBack,
+              ignoring: !showAnswers,
               child: ExcludeSemantics(
-                excluding: !_showBack,
+                excluding: !showAnswers,
                 child: AnimatedOpacity(
-                  opacity: _showBack ? 1 : 0,
+                  opacity: showAnswers ? 1 : 0,
                   duration: reduceMotion
                       ? Duration.zero
                       : const Duration(milliseconds: 220),
@@ -2777,6 +3539,278 @@ class _ReviewPanelState extends State<_ReviewPanel> {
               ),
             ),
           ],
+        ),
+      ),
+    );
+  }
+}
+
+/// Diagrama durante el repaso: la imagen y los pines siempre están visibles;
+/// cada bloque de respuesta permanece oculto hasta que se toca su pin.
+class _DiagramReviewStage extends StatefulWidget {
+  const _DiagramReviewStage({
+    super.key,
+    required this.api,
+    required this.card,
+    required this.revealed,
+    required this.onToggle,
+  });
+
+  final StudyApi api;
+  final StudyCard card;
+  final Set<int> revealed;
+  final ValueChanged<int> onToggle;
+
+  @override
+  State<_DiagramReviewStage> createState() => _DiagramReviewStageState();
+}
+
+class _DiagramReviewStageState extends State<_DiagramReviewStage> {
+  late final Future<Uint8List> _imageFuture;
+  double _aspect = 1.6;
+
+  @override
+  void initState() {
+    super.initState();
+    _imageFuture = widget.api.fetchCardImage(widget.card.id, 'front');
+    _loadAspect();
+  }
+
+  Future<void> _loadAspect() async {
+    try {
+      final bytes = await _imageFuture;
+      final codec = await ui.instantiateImageCodec(bytes);
+      final frame = await codec.getNextFrame();
+      final width = frame.image.width;
+      final height = frame.image.height;
+      frame.image.dispose();
+      codec.dispose();
+      if (!mounted || width <= 0 || height <= 0) return;
+      setState(() => _aspect = width / height);
+    } catch (_) {
+      // La imagen mostrará su error; se conserva un aspecto por defecto.
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final space = _CardFaceSpace.maybeOf(context);
+    final maxWidth = (space != null && space.maxWidth.isFinite)
+        ? space.maxWidth
+        : 320.0;
+    final maxHeight = (space != null && space.maxHeight.isFinite)
+        ? space.maxHeight
+        : 340.0;
+    var width = maxWidth;
+    var height = width / _aspect;
+    if (height > maxHeight) {
+      height = maxHeight;
+      width = height * _aspect;
+    }
+    final stageSize = Size(math.max(80, width), math.max(80, height));
+    return FutureBuilder<Uint8List>(
+      future: _imageFuture,
+      builder: (context, snap) {
+        if (snap.connectionState != ConnectionState.done) {
+          return SizedBox(
+            width: stageSize.width,
+            height: stageSize.height,
+            child: const Center(child: CircularProgressIndicator()),
+          );
+        }
+        if (snap.hasError || snap.data == null) {
+          return SizedBox(
+            width: stageSize.width,
+            height: stageSize.height,
+            child: Center(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: <Widget>[
+                  Icon(Icons.broken_image_rounded, color: AppColors.muted),
+                  const SizedBox(height: 4),
+                  Text(
+                    'Imagen no disponible',
+                    style: TextStyle(fontSize: 11, color: AppColors.muted),
+                  ),
+                ],
+              ),
+            ),
+          );
+        }
+        return SizedBox(
+          width: stageSize.width,
+          height: stageSize.height,
+          child: _buildStage(context, snap.data!, stageSize),
+        );
+      },
+    );
+  }
+
+  Widget _buildStage(BuildContext context, Uint8List bytes, Size size) {
+    final hotspots = widget.card.hotspots;
+    final visibleHotspots = <DiagramHotspot>[
+      for (var i = 0; i < hotspots.length; i++)
+        if (widget.revealed.contains(i)) hotspots[i],
+    ];
+    final blockWidth = math.min(210.0, math.max(104.0, size.width * 0.46));
+    return Container(
+      decoration: BoxDecoration(
+        color: AppColors.surfaceLow,
+        border: Border.all(
+          color: AppColors.outline,
+          width: AppDimens.borderWidthThick,
+        ),
+        boxShadow: AppShadows.card,
+      ),
+      child: ClipRect(
+        child: Stack(
+          children: <Widget>[
+            Positioned.fill(
+              child: Image.memory(
+                bytes,
+                fit: BoxFit.fill,
+                gaplessPlayback: true,
+              ),
+            ),
+            Positioned.fill(
+              child: CustomPaint(
+                painter: _HotspotLinesPainter(
+                  hotspots: visibleHotspots,
+                  selected: null,
+                ),
+              ),
+            ),
+            for (var i = 0; i < hotspots.length; i++)
+              if (widget.revealed.contains(i))
+                _buildBlock(context, i, hotspots[i], size, blockWidth),
+            for (var i = 0; i < hotspots.length; i++)
+              _buildPin(context, i, hotspots[i], size),
+            if (widget.revealed.isEmpty)
+              Positioned(
+                left: 8,
+                right: 8,
+                bottom: 8,
+                child: Center(
+                  child: Container(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 8,
+                      vertical: 4,
+                    ),
+                    decoration: BoxDecoration(
+                      color: AppColors.surface,
+                      border: Border.all(color: AppColors.outline, width: 1.5),
+                      boxShadow: AppShadows.badge,
+                    ),
+                    child: Text(
+                      'Toca los pines para revelar',
+                      textAlign: TextAlign.center,
+                      style: TextStyle(
+                        fontSize: 10,
+                        fontWeight: FontWeight.w900,
+                        color: AppColors.text,
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _buildPin(
+    BuildContext context,
+    int index,
+    DiagramHotspot hotspot,
+    Size size,
+  ) {
+    final revealed = widget.revealed.contains(index);
+    return Positioned(
+      left: hotspot.x * size.width,
+      top: hotspot.y * size.height,
+      child: FractionalTranslation(
+        translation: const Offset(-0.5, -0.5),
+        child: GestureDetector(
+          key: ValueKey<String>('diagram-review-pin-$index'),
+          behavior: HitTestBehavior.opaque,
+          onTap: () => widget.onToggle(index),
+          child: Semantics(
+            button: true,
+            label:
+                'Zona ${index + 1}: ${revealed ? 'ocultar respuesta' : 'mostrar respuesta'}',
+            child: Container(
+              width: 30,
+              height: 30,
+              alignment: Alignment.center,
+              decoration: BoxDecoration(
+                color: revealed
+                    ? AppColors.subjectCoral
+                    : AppColors.accentYellow,
+                shape: BoxShape.circle,
+                border: Border.all(
+                  color: AppColors.outline,
+                  width: AppDimens.borderWidth,
+                ),
+                boxShadow: AppShadows.badge,
+              ),
+              child: Text(
+                '${index + 1}',
+                style: TextStyle(
+                  fontSize: 12,
+                  fontWeight: FontWeight.w900,
+                  height: 1,
+                  color: AppColors.text,
+                ),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _buildBlock(
+    BuildContext context,
+    int index,
+    DiagramHotspot hotspot,
+    Size size,
+    double blockWidth,
+  ) {
+    final systemScale = MediaQuery.textScalerOf(context).scale(14) / 14;
+    final base = context.isCompact ? 12.0 : 14.0;
+    final factor = (base / 14) * systemScale;
+    final maxBlockHeight = size.height * 0.55;
+    return Positioned(
+      left: (hotspot.x + hotspot.dx) * size.width,
+      top: (hotspot.y + hotspot.dy) * size.height,
+      child: FractionalTranslation(
+        translation: const Offset(-0.5, -0.5),
+        child: Container(
+          key: ValueKey<String>('diagram-review-block-$index'),
+          constraints: BoxConstraints(
+            maxWidth: blockWidth,
+            maxHeight: maxBlockHeight,
+          ),
+          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
+          decoration: BoxDecoration(
+            color: AppColors.accentYellow,
+            border: Border.all(
+              color: AppColors.outline,
+              width: AppDimens.borderWidth,
+            ),
+            boxShadow: AppShadows.badge,
+          ),
+          child: SingleChildScrollView(
+            primary: false,
+            physics: const ClampingScrollPhysics(),
+            child: MediaQuery(
+              data: MediaQuery.of(
+                context,
+              ).copyWith(textScaler: TextScaler.linear(factor)),
+              child: NoteMarkdownBody(content: hotspot.text),
+            ),
+          ),
         ),
       ),
     );

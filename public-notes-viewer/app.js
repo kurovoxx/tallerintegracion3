@@ -222,6 +222,13 @@
     const backImageEl = document.getElementById("flashcard-back-image");
     const frontFichaEl = document.getElementById("flashcard-front-ficha");
     const backFichaEl = document.getElementById("flashcard-back-ficha");
+    const diagramCardEl = document.getElementById("diagram-card");
+    const diagramStageEl = document.getElementById("diagram-stage");
+    const diagramImageEl = document.getElementById("diagram-image");
+    const diagramEmptyEl = document.getElementById("diagram-empty");
+    const diagramLinesEl = document.getElementById("diagram-lines");
+    const diagramLayerEl = document.getElementById("diagram-layer");
+    const diagramFichaEl = document.getElementById("diagram-ficha");
     const hintEl = document.getElementById("flip-hint");
     const flipBtn = document.getElementById("flip-btn");
     const flipLabelEl = document.getElementById("flip-label");
@@ -234,6 +241,10 @@
       order: [],
       index: 0,
       showBack: false,
+      revealed: new Set(),
+      diagramHotspots: [],
+      diagramBlocks: [],
+      diagramPins: [],
       loaded: false,
     };
 
@@ -260,16 +271,195 @@
       }
     }
 
+    function currentCard() {
+      if (!state.loaded || state.cards.length === 0) return null;
+      return state.cards[state.order[state.index]] || null;
+    }
+
+    function isDiagramCard(card) {
+      return (
+        String((card && card.card_type) || "").toLowerCase() === "diagram" &&
+        Array.isArray(card.hotspots) &&
+        card.hotspots.length > 0
+      );
+    }
+
+    function clampUnit(value, fallback) {
+      const num = Number(value);
+      if (!Number.isFinite(num)) return fallback;
+      return Math.min(1, Math.max(0, num));
+    }
+
+    function clampDelta(value) {
+      const num = Number(value);
+      if (!Number.isFinite(num)) return 0;
+      return Math.min(1, Math.max(-1, num));
+    }
+
+    function normalizedHotspots(card) {
+      const list = Array.isArray(card.hotspots) ? card.hotspots : [];
+      return list.map(function (hotspot) {
+        return {
+          x: clampUnit(hotspot && hotspot.x, 0.5),
+          y: clampUnit(hotspot && hotspot.y, 0.5),
+          dx: clampDelta(hotspot && hotspot.dx),
+          dy: clampDelta(hotspot && hotspot.dy),
+          text: String((hotspot && hotspot.text) || ""),
+        };
+      });
+    }
+
+    function updateDiagramControls() {
+      const total = state.diagramHotspots.length;
+      const shown = state.revealed.size;
+      const allShown = total > 0 && shown >= total;
+      flipLabelEl.textContent = allShown ? "Ocultar todas" : "Mostrar todas";
+      flipBtn.setAttribute(
+        "aria-label",
+        allShown
+          ? "Ocultar todas las respuestas del diagrama"
+          : "Mostrar todas las respuestas del diagrama",
+      );
+      flipBtn.setAttribute("aria-pressed", allShown ? "true" : "false");
+      hintEl.textContent = allShown
+        ? "Todas las respuestas del diagrama están visibles. Pulsa un pin o el botón para ocultarlas."
+        : "Diagrama con " +
+          total +
+          " zona(s): " +
+          shown +
+          " respuesta(s) visible(s). Toca un pin para revelar su respuesta.";
+    }
+
+    function syncDiagramReveals() {
+      const revealed = state.revealed;
+      const svgNs = "http://www.w3.org/2000/svg";
+      diagramLinesEl.replaceChildren();
+      state.diagramHotspots.forEach(function (hotspot, index) {
+        const visible = revealed.has(index);
+        const block = state.diagramBlocks[index];
+        const pin = state.diagramPins[index];
+        if (block) block.hidden = !visible;
+        if (pin) {
+          pin.setAttribute("aria-expanded", visible ? "true" : "false");
+          pin.setAttribute(
+            "aria-label",
+            "Zona " +
+              (index + 1) +
+              ": " +
+              (visible ? "ocultar respuesta" : "mostrar respuesta"),
+          );
+        }
+        if (visible) {
+          const line = document.createElementNS(svgNs, "line");
+          line.setAttribute("x1", String(hotspot.x * 100));
+          line.setAttribute("y1", String(hotspot.y * 100));
+          line.setAttribute("x2", String((hotspot.x + hotspot.dx) * 100));
+          line.setAttribute("y2", String((hotspot.y + hotspot.dy) * 100));
+          diagramLinesEl.appendChild(line);
+        }
+      });
+      updateDiagramControls();
+    }
+
+    function toggleHotspot(index) {
+      if (index < 0 || index >= state.diagramHotspots.length) return;
+      if (state.revealed.has(index)) {
+        state.revealed.delete(index);
+      } else {
+        state.revealed.add(index);
+      }
+      syncDiagramReveals();
+    }
+
+    function toggleAllDiagram() {
+      const total = state.diagramHotspots.length;
+      if (total === 0) return;
+      if (state.revealed.size >= total) {
+        state.revealed.clear();
+      } else {
+        for (let i = 0; i < total; i += 1) state.revealed.add(i);
+      }
+      syncDiagramReveals();
+    }
+
+    function renderDiagram(card, ficha) {
+      diagramFichaEl.textContent = ficha;
+      const hotspots = normalizedHotspots(card);
+      const src = safeImage(card.front_image_data_url);
+      diagramStageEl.classList.toggle("is-missing", !src);
+      if (src) {
+        if (diagramImageEl.getAttribute("src") !== src) {
+          diagramImageEl.src = src;
+        }
+        diagramImageEl.hidden = false;
+        diagramEmptyEl.hidden = true;
+      } else {
+        diagramImageEl.removeAttribute("src");
+        diagramImageEl.hidden = true;
+        diagramEmptyEl.hidden = false;
+      }
+      diagramLayerEl.replaceChildren();
+      state.diagramHotspots = hotspots;
+      state.diagramBlocks = [];
+      state.diagramPins = [];
+      hotspots.forEach(function (hotspot, index) {
+        const block = document.createElement("div");
+        block.className = "diagram-block";
+        block.dataset.hotspot = String(index);
+        block.style.left = (hotspot.x + hotspot.dx) * 100 + "%";
+        block.style.top = (hotspot.y + hotspot.dy) * 100 + "%";
+        block.hidden = true;
+        renderRich(block, hotspot.text, []);
+        diagramLayerEl.appendChild(block);
+        state.diagramBlocks.push(block);
+      });
+      hotspots.forEach(function (hotspot, index) {
+        const pin = document.createElement("button");
+        pin.type = "button";
+        pin.className = "diagram-pin";
+        pin.dataset.hotspot = String(index);
+        pin.textContent = String(index + 1);
+        pin.style.left = hotspot.x * 100 + "%";
+        pin.style.top = hotspot.y * 100 + "%";
+        pin.setAttribute("aria-expanded", "false");
+        pin.setAttribute("aria-label", "Zona " + (index + 1) + ": mostrar respuesta");
+        pin.addEventListener("click", function () {
+          toggleHotspot(index);
+        });
+        diagramLayerEl.appendChild(pin);
+        state.diagramPins.push(pin);
+      });
+      syncDiagramReveals();
+    }
+
     function renderCard() {
       if (!state.loaded || state.cards.length === 0) return;
       const card = state.cards[state.order[state.index]];
       if (!card) return;
-      const back = state.showBack;
+      prevBtn.disabled = state.index <= 0;
+      nextBtn.disabled = state.index >= state.cards.length - 1;
 
       const cardNumber = String(state.index + 1).padStart(2, "0");
       counterEl.textContent =
         "CARTA " + (state.index + 1) + " / " + state.cards.length;
       const ficha = cardNumber + " / FICHA";
+
+      if (isDiagramCard(card)) {
+        cardEl.hidden = true;
+        diagramCardEl.hidden = false;
+        renderDiagram(card, ficha);
+        return;
+      }
+
+      cardEl.hidden = false;
+      diagramCardEl.hidden = true;
+      state.diagramHotspots = [];
+      state.diagramBlocks = [];
+      state.diagramPins = [];
+      diagramLinesEl.replaceChildren();
+      diagramLayerEl.replaceChildren();
+
+      const back = state.showBack;
       frontFichaEl.textContent = ficha;
       backFichaEl.textContent = ficha;
       renderRich(frontContentEl, String(card.front_content || ""), []);
@@ -295,12 +485,14 @@
       hintEl.textContent = back
         ? "Reverso visible. Pulsa la carta o presiona Espacio para volver al anverso."
         : "Anverso visible. Pulsa la carta o presiona Espacio para mostrar la respuesta.";
-      prevBtn.disabled = state.index <= 0;
-      nextBtn.disabled = state.index >= state.cards.length - 1;
     }
 
     function toggleFlip() {
       if (!state.loaded || state.cards.length === 0) return;
+      if (isDiagramCard(currentCard())) {
+        toggleAllDiagram();
+        return;
+      }
       state.showBack = !state.showBack;
       renderCard();
     }
@@ -311,6 +503,7 @@
       if (next === state.index && !state.showBack) return;
       state.index = next;
       state.showBack = false;
+      state.revealed = new Set();
       renderCard();
     }
 
@@ -324,6 +517,7 @@
       }
       state.index = 0;
       state.showBack = false;
+      state.revealed = new Set();
       renderCard();
     }
 
@@ -339,6 +533,7 @@
       });
       state.index = 0;
       state.showBack = false;
+      state.revealed = new Set();
       state.loaded = true;
 
       const title = String(snapshot.title || "Flashcards");

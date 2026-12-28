@@ -64,12 +64,32 @@ func (s *StudyService) CreatePublicShareLink(ctx context.Context, userID, setID 
 		if totalImageBytes > maxStudyPublicSnapshotBytes {
 			return nil, newServiceError(utils.ErrFileTooLarge)
 		}
-		cards = append(cards, model.PublicFlashcardCard{
+		cardType := strings.TrimSpace(card.CardType)
+		if cardType == "" {
+			cardType = model.StudyCardTypeStandard
+		}
+		publicCard := model.PublicFlashcardCard{
 			FrontContent:      sanitizeStudySnapshotText(sanitizeMarkdown(card.FrontContent)),
 			BackContent:       sanitizeStudySnapshotText(sanitizeMarkdown(card.BackContent)),
 			FrontImageDataURL: frontURL,
 			BackImageDataURL:  backURL,
-		})
+			CardType:          cardType,
+		}
+		if cardType == model.StudyCardTypeDiagram {
+			hotspots := make([]model.DiagramHotspot, 0, len(card.Hotspots))
+			for _, h := range card.Hotspots {
+				hotspots = append(hotspots, model.DiagramHotspot{
+					ID:   sanitizeStudySnapshotText(h.ID),
+					X:    h.X,
+					Y:    h.Y,
+					DX:   h.DX,
+					DY:   h.DY,
+					Text: sanitizeStudySnapshotText(sanitizeMarkdown(h.Text)),
+				})
+			}
+			publicCard.Hotspots = hotspots
+		}
+		cards = append(cards, publicCard)
 	}
 	token, err := newStudyPublicSnapshotToken()
 	if err != nil {

@@ -12,39 +12,61 @@ type StudyTimer struct {
 	UpdatedAt    time.Time `json:"updated_at"`
 }
 
+const (
+	StudyCardTypeStandard = "standard"
+	StudyCardTypeDiagram  = "diagram"
+)
+
+// DiagramHotspot es una zona interactiva de una tarjeta tipo diagrama.
+// X/Y (anclaje sobre la imagen) y DX/DY (desplazamiento del bloque de texto
+// respecto al anclaje) están normalizados de 0 a 1 sobre la imagen mostrada.
+// Text admite Markdown/LaTeX y es la respuesta que se revela al tocar.
+type DiagramHotspot struct {
+	ID   string  `json:"id"`
+	X    float64 `json:"x"`
+	Y    float64 `json:"y"`
+	DX   float64 `json:"dx"`
+	DY   float64 `json:"dy"`
+	Text string  `json:"text"`
+}
+
 // StudyCardInput es la representación de una tarjeta dentro de la edición
 // completa de un set. ID nil crea una tarjeta nueva; si viene informado se
-// actualiza conservando su estado SRS.
+// actualiza conservando su estado SRS. CardType vacío equivale a "standard".
 type StudyCardInput struct {
-	ID               *string `json:"id"`
-	FrontContent     string  `json:"front_content"`
-	BackContent      string  `json:"back_content"`
-	FrontImageFileID *string `json:"front_image_file_id"`
-	FrontImageURL    *string `json:"front_image_url"`
-	BackImageFileID  *string `json:"back_image_file_id"`
-	BackImageURL     *string `json:"back_image_url"`
+	ID               *string          `json:"id"`
+	FrontContent     string           `json:"front_content"`
+	BackContent      string           `json:"back_content"`
+	FrontImageFileID *string          `json:"front_image_file_id"`
+	FrontImageURL    *string          `json:"front_image_url"`
+	BackImageFileID  *string          `json:"back_image_file_id"`
+	BackImageURL     *string          `json:"back_image_url"`
+	CardType         string           `json:"card_type"`
+	Hotspots         []DiagramHotspot `json:"hotspots"`
 }
 
 // StudyCard es una flashcard con su estado de repetición espaciada.
 type StudyCard struct {
-	ID               string     `json:"id"`
-	SetID            string     `json:"set_id"`
-	FrontContent     string     `json:"front_content"`
-	BackContent      string     `json:"back_content"`
-	FrontImageFileID *string    `json:"front_image_file_id"`
-	FrontImageURL    *string    `json:"front_image_url"`
-	BackImageFileID  *string    `json:"back_image_file_id"`
-	BackImageURL     *string    `json:"back_image_url"`
-	Position         int        `json:"position"`
-	State            string     `json:"state"`
-	DueAt            time.Time  `json:"due_at"`
-	IntervalDays     float64    `json:"interval_days"`
-	EaseFactor       float64    `json:"ease_factor"`
-	Repetitions      int        `json:"repetitions"`
-	Lapses           int        `json:"lapses"`
-	LastReviewedAt   *time.Time `json:"last_reviewed_at"`
-	CreatedAt        time.Time  `json:"created_at"`
-	UpdatedAt        time.Time  `json:"updated_at"`
+	ID               string           `json:"id"`
+	SetID            string           `json:"set_id"`
+	FrontContent     string           `json:"front_content"`
+	BackContent      string           `json:"back_content"`
+	FrontImageFileID *string          `json:"front_image_file_id"`
+	FrontImageURL    *string          `json:"front_image_url"`
+	BackImageFileID  *string          `json:"back_image_file_id"`
+	BackImageURL     *string          `json:"back_image_url"`
+	CardType         string           `json:"card_type"`
+	Hotspots         []DiagramHotspot `json:"hotspots"`
+	Position         int              `json:"position"`
+	State            string           `json:"state"`
+	DueAt            time.Time        `json:"due_at"`
+	IntervalDays     float64          `json:"interval_days"`
+	EaseFactor       float64          `json:"ease_factor"`
+	Repetitions      int              `json:"repetitions"`
+	Lapses           int              `json:"lapses"`
+	LastReviewedAt   *time.Time       `json:"last_reviewed_at"`
+	CreatedAt        time.Time        `json:"created_at"`
+	UpdatedAt        time.Time        `json:"updated_at"`
 }
 
 // StudySet es un set privado de flashcards. Cards solo se incluye en el
@@ -80,10 +102,12 @@ type StudySession struct {
 // flashcards. Las imágenes se embeben como data URLs para que el visor web no
 // dependa de Google Drive ni de la sesión del autor.
 type PublicFlashcardCard struct {
-	FrontContent      string `json:"front_content"`
-	BackContent       string `json:"back_content"`
-	FrontImageDataURL string `json:"front_image_data_url,omitempty"`
-	BackImageDataURL  string `json:"back_image_data_url,omitempty"`
+	FrontContent      string           `json:"front_content"`
+	BackContent       string           `json:"back_content"`
+	FrontImageDataURL string           `json:"front_image_data_url,omitempty"`
+	BackImageDataURL  string           `json:"back_image_data_url,omitempty"`
+	CardType          string           `json:"card_type,omitempty"`
+	Hotspots          []DiagramHotspot `json:"hotspots,omitempty"`
 }
 
 // PublicFlashcardSnapshot es la copia inmutable que sirve un enlace público de
