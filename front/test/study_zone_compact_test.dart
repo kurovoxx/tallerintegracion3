@@ -21,6 +21,22 @@ import 'support/roboto.dart';
 const _phone = Size(360, 640);
 const _longCourse = 'Cálculo Diferencial e Integral para Ingeniería';
 
+class _ManySetsApi extends _FakeStudyApi {
+  @override
+  Future<List<StudySet>> listSets({
+    String? subjectId,
+    String query = '',
+  }) async => [
+    for (var i = 0; i < 12; i++)
+      StudySet(
+        id: 'set$i',
+        name: 'Set de estudio $i',
+        cardCount: 2,
+        dueCount: 2,
+      ),
+  ];
+}
+
 class _FakeStudyApi extends StudyApi {
   _FakeStudyApi()
     : super(client: MockClient((_) async => http.Response('', 404)));
@@ -109,6 +125,7 @@ void main() {
     WidgetTester tester,
     double textScale, {
     Size size = _phone,
+    StudyApi? api,
   }) async {
     tester.view.devicePixelRatio = 1;
     tester.view.physicalSize = size;
@@ -119,7 +136,10 @@ void main() {
       MaterialApp(
         // En la app el Scaffold lo pone MainShell.
         home: Scaffold(
-          body: StudyZoneScreen(api: _FakeStudyApi(), academicApi: _academic()),
+          body: StudyZoneScreen(
+            api: api ?? _FakeStudyApi(),
+            academicApi: _academic(),
+          ),
         ),
       ),
     );
@@ -282,5 +302,20 @@ void main() {
     await tester.pumpAndSettle();
     expect(save.hitTestable(), findsOneWidget);
     expect(tester.getRect(save).bottom, lessThanOrEqualTo(640 - 300));
+  });
+
+  testWidgets('en escritorio la cabecera hero se desplaza con la pestaña', (
+    tester,
+  ) async {
+    await pumpZone(tester, 1, size: const Size(1200, 500), api: _ManySetsApi());
+    expect(find.text('ZONA DE ESTUDIO'), findsOneWidget);
+
+    await openFlashcards(tester);
+    await tester.drag(find.text('Set de estudio 0'), const Offset(0, -300));
+    await tester.pumpAndSettle();
+
+    // El hero se fue con el scroll en vez de quedar fijo arriba.
+    expect(find.text('ZONA DE ESTUDIO'), findsNothing);
+    expect(tester.takeException(), isNull);
   });
 }

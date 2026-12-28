@@ -106,37 +106,19 @@ class HeaderListPage extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    if (context.scrollsWholePage) {
-      // El margen va dentro del scroll: así no recorta las sombras duras ni
-      // deja una franja vacía sobre la barra gestual.
-      return MaxWidthContainer(
-        maxWidth: maxWidth,
-        padding: EdgeInsets.zero,
-        child: CustomScrollView(
-          physics: const BouncingScrollPhysics(),
-          slivers: <Widget>[
-            SliverPadding(
-              padding: padding.copyWith(bottom: 0),
-              sliver: SliverToBoxAdapter(child: header),
-            ),
-            SliverPadding(padding: padding.copyWith(top: 0), sliver: sliver),
-          ],
-        ),
-      );
-    }
+    // La cabecera (hero incluido) siempre se desplaza con la lista, igual que
+    // en la calculadora de notas; nunca queda fija sobre el contenido.
     return MaxWidthContainer(
       maxWidth: maxWidth,
-      padding: padding,
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: <Widget>[
-          header,
-          Expanded(
-            child: CustomScrollView(
-              physics: const BouncingScrollPhysics(),
-              slivers: <Widget>[sliver],
-            ),
+      padding: EdgeInsets.zero,
+      child: CustomScrollView(
+        physics: const BouncingScrollPhysics(),
+        slivers: <Widget>[
+          SliverPadding(
+            padding: padding.copyWith(bottom: 0),
+            sliver: SliverToBoxAdapter(child: header),
           ),
+          SliverPadding(padding: padding.copyWith(top: 0), sliver: sliver),
         ],
       ),
     );
