@@ -50,6 +50,11 @@ void main() {
     expect(find.text('SEMANA'), findsOneWidget);
     expect(find.text('POR DÍA'), findsOneWidget);
     expect(find.text('CÁLCULO III'), findsNWidgets(2));
+    // El scroll llega al borde derecho de la ventana; el contenido se centra
+    // dentro de su ancho máximo.
+    final scroll = tester.getRect(find.byType(SingleChildScrollView).first);
+    expect(scroll.left, 0);
+    expect(scroll.right, 1440);
     expect(tester.takeException(), isNull);
   });
 

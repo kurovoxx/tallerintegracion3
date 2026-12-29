@@ -559,7 +559,8 @@ class _ScheduleScreenState extends State<ScheduleScreen> {
               room: slot.room ?? s.room ?? 'Por asignar',
               professor: s.professor ?? 'Por asignar',
               modality: slot.modality ?? 'Cátedra',
-              isCompleted: status == kSubjectApproved || status == kSubjectFailed,
+              isCompleted:
+                  status == kSubjectApproved || status == kSubjectFailed,
             ),
           );
         }
@@ -1250,37 +1251,41 @@ class _ScheduleScreenState extends State<ScheduleScreen> {
   Widget _buildContent() {
     final breakpoint = context.breakpoint;
     final compact = breakpoint == AppBreakpoint.compact;
-    final scrollsAll = context.scrollsWholePage;
     final padding = EdgeInsets.fromLTRB(
       compact ? AppDimens.spaceLg : AppDimens.spaceXl,
       AppDimens.spaceXl,
       compact ? AppDimens.spaceLg : AppDimens.spaceXl,
       AppDimens.spaceHero,
     );
-    return MaxWidthContainer(
-      maxWidth: AppDimens.contentMaxWidth,
-      // En el celular el margen va dentro del scroll: el contenido llega al
-      // borde inferior y no se recortan las sombras.
-      padding: scrollsAll ? EdgeInsets.zero : padding,
-      child: SingleChildScrollView(
-        padding: scrollsAll ? padding : EdgeInsets.zero,
-        physics: const BouncingScrollPhysics(),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            _buildHeader(breakpoint),
-            SizedBox(height: compact ? AppDimens.spaceLg : AppDimens.spaceSm),
-            _buildControlDeck(breakpoint),
-            const SizedBox(height: AppDimens.spaceLg),
-            if (_isLoading)
-              _buildLoadingCard()
-            else if (_viewMode == _ViewMode.fullWeek)
-              _buildWeekPanel()
-            else if (_viewMode == _ViewMode.month)
-              _buildMonthPanel()
-            else
-              _buildDayPanel(),
-          ],
+    return SingleChildScrollView(
+      physics: const BouncingScrollPhysics(),
+      child: Center(
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(
+            maxWidth: AppDimens.contentMaxWidth,
+          ),
+          child: Padding(
+            padding: padding,
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                _buildHeader(breakpoint),
+                SizedBox(
+                  height: compact ? AppDimens.spaceLg : AppDimens.spaceSm,
+                ),
+                _buildControlDeck(breakpoint),
+                const SizedBox(height: AppDimens.spaceLg),
+                if (_isLoading)
+                  _buildLoadingCard()
+                else if (_viewMode == _ViewMode.fullWeek)
+                  _buildWeekPanel()
+                else if (_viewMode == _ViewMode.month)
+                  _buildMonthPanel()
+                else
+                  _buildDayPanel(),
+              ],
+            ),
+          ),
         ),
       ),
     );
@@ -4288,7 +4293,9 @@ class _CalendarEventEditorState extends State<_CalendarEventEditor> {
                 icon: Icons.event_note_outlined,
               ),
             ],
-            onChanged: _saving ? null : (value) => setState(() => _type = value),
+            onChanged: _saving
+                ? null
+                : (value) => setState(() => _type = value),
           ),
           const SizedBox(height: AppDimens.spaceMd),
           const AppFieldLabel('Fecha'),

@@ -8,6 +8,7 @@ import 'package:http/testing.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:taller_integracion_front/core/services/session_manager.dart';
 import 'package:taller_integracion_front/core/widgets/neobrutalism.dart';
+import 'package:taller_integracion_front/core/widgets/section_header.dart';
 import 'package:taller_integracion_front/features/academic/academic_api.dart';
 import 'package:taller_integracion_front/features/study/study_api.dart';
 import 'package:taller_integracion_front/features/study/study_models.dart';
@@ -307,10 +308,19 @@ void main() {
   testWidgets('en escritorio la cabecera hero se desplaza con la pestaña', (
     tester,
   ) async {
-    await pumpZone(tester, 1, size: const Size(1200, 500), api: _ManySetsApi());
+    await pumpZone(tester, 1, size: const Size(1600, 500), api: _ManySetsApi());
     expect(find.text('ZONA DE ESTUDIO'), findsOneWidget);
 
     await openFlashcards(tester);
+    // El scroll ocupa todo el ancho (barra al borde derecho) y el contenido
+    // se mantiene centrado en el ancho máximo de sección.
+    final scroll = tester.getRect(find.byType(CustomScrollView));
+    expect(scroll.left, 0);
+    expect(scroll.right, 1600);
+    final hero = tester.getRect(find.byType(SectionHeroHeader));
+    expect(hero.width, lessThanOrEqualTo(1280));
+    expect(hero.center.dx, closeTo(800, 1));
+
     await tester.drag(find.text('Set de estudio 0'), const Offset(0, -300));
     await tester.pumpAndSettle();
 

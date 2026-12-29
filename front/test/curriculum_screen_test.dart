@@ -184,6 +184,15 @@ void main() {
         .state<ScrollableState>(horizontalScrollable.first)
         .position;
     expect(position.maxScrollExtent, greaterThan(0));
+    // El scroll vertical ocupa todo el ancho de la ventana (barra al borde
+    // derecho), con el contenido centrado en su ancho máximo.
+    final verticalScroll = find.byWidgetPredicate(
+      (widget) =>
+          widget is Scrollable && widget.axisDirection == AxisDirection.down,
+    );
+    final verticalRect = tester.getRect(verticalScroll.first);
+    expect(verticalRect.left, 0);
+    expect(verticalRect.right, 1600);
     expect(tester.takeException(), isNull);
   });
 

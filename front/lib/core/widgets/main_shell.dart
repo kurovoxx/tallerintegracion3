@@ -323,6 +323,7 @@ class _MainShellState extends State<MainShell> {
     const StudyZoneScreen(),
     AllNotesScreen(
       key: _notesKey,
+      maxWidth: AppDimens.contentMaxWidth,
       onOpenProfile: _openProfileDrive,
       driveStatusChecker: _profiles.getDriveStatus,
     ),
@@ -632,11 +633,10 @@ class _MainShellState extends State<MainShell> {
   }
 
   Widget _buildCanvas() {
-    return MaxWidthContainer(
-      key: _canvasKey,
-      padding: EdgeInsets.zero,
-      child: _pages[_selectedIndex],
-    );
+    // El área de scroll ocupa todo el ancho disponible para que la barra de
+    // desplazamiento quede pegada al borde derecho; cada pantalla centra su
+    // contenido dentro de su propio ancho máximo.
+    return SizedBox.expand(key: _canvasKey, child: _pages[_selectedIndex]);
   }
 
   Widget _buildDrawer() {

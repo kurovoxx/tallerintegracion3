@@ -159,8 +159,13 @@ class AllNotesScreen extends StatefulWidget {
     this.onOpenProfile,
     this.driveStatusChecker,
     this.syncDriveStatusChecker,
+    this.maxWidth = double.infinity,
   });
   final AppDatabase? database;
+
+  /// Ancho máximo del contenido; el shell lo acota al ancho canónico de
+  /// sección y las rutas independientes conservan todo el ancho.
+  final double maxWidth;
 
   /// Filtro de materia academic (código, ej. "INF-301"): lista solo apuntes
   /// cuyo título empieza con "[CODE] ". Null = sin filtro.
@@ -3127,7 +3132,7 @@ class AllNotesScreenState extends State<AllNotesScreen> {
               : null,
           body: SafeArea(
             child: HeaderListPage(
-              maxWidth: double.infinity,
+              maxWidth: widget.maxWidth,
               padding: EdgeInsets.fromLTRB(
                 isDesktop ? 32 : 16,
                 16,

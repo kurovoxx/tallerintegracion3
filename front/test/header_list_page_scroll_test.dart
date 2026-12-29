@@ -43,4 +43,45 @@ void main() {
       expect(tester.takeException(), isNull);
     },
   );
+
+  testWidgets(
+    'en pantallas anchas el scroll ocupa todo el ancho y el contenido queda '
+    'centrado con su ancho máximo',
+    (tester) async {
+      tester.view.physicalSize = const Size(1600, 700);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: SafeArea(
+              child: HeaderListPage(
+                padding: const EdgeInsets.all(16),
+                header: const SectionHeroHeader(
+                  tag: 'MÓDULO ACADÉMICO',
+                  title: 'MIS GRUPOS',
+                ),
+                sliver: SliverList.builder(
+                  itemCount: 30,
+                  itemBuilder: (_, i) =>
+                      SizedBox(height: 80, child: Text('Elemento $i')),
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      final scroll = tester.getRect(find.byType(CustomScrollView));
+      expect(scroll.left, 0);
+      expect(scroll.right, 1600);
+      final hero = tester.getRect(find.byType(SectionHeroHeader));
+      expect(hero.width, lessThanOrEqualTo(1280));
+      expect(hero.center.dx, closeTo(800, 1));
+      expect(tester.takeException(), isNull);
+    },
+  );
 }

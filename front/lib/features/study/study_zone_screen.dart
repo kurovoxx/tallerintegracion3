@@ -1081,10 +1081,32 @@ class _StudyZoneScreenState extends State<StudyZoneScreen> {
       ),
     );
     return SingleChildScrollView(
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: <Widget>[_buildHeader(), content],
+      child: Center(
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(
+            maxWidth: AppDimens.contentMaxWidth,
+          ),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: <Widget>[_buildHeader(), content],
+          ),
+        ),
       ),
+    );
+  }
+
+  Widget _centeredSliver(Widget sliver) {
+    return SliverLayoutBuilder(
+      builder: (context, constraints) {
+        final available = constraints.crossAxisExtent;
+        if (available <= AppDimens.contentMaxWidth) return sliver;
+        return SliverPadding(
+          padding: EdgeInsets.symmetric(
+            horizontal: (available - AppDimens.contentMaxWidth) / 2,
+          ),
+          sliver: sliver,
+        );
+      },
     );
   }
 
@@ -1144,9 +1166,9 @@ class _StudyZoneScreenState extends State<StudyZoneScreen> {
       onRefresh: _loadSets,
       child: CustomScrollView(
         slivers: <Widget>[
-          SliverToBoxAdapter(child: _buildHeader()),
-          SliverToBoxAdapter(child: filters),
-          _buildSetsSliver(),
+          _centeredSliver(SliverToBoxAdapter(child: _buildHeader())),
+          _centeredSliver(SliverToBoxAdapter(child: filters)),
+          _centeredSliver(_buildSetsSliver()),
         ],
       ),
     );
@@ -3348,9 +3370,14 @@ class _ReviewPanelState extends State<_ReviewPanel> {
       color: AppColors.bg,
       child: Padding(
         padding: EdgeInsets.all(pad),
-        child: _isReviewing
-            ? Center(child: _buildReviewCard())
-            : _buildStatusView(),
+        child: Center(
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(
+              maxWidth: AppDimens.contentMaxWidth,
+            ),
+            child: _isReviewing ? _buildReviewCard() : _buildStatusView(),
+          ),
+        ),
       ),
     );
   }

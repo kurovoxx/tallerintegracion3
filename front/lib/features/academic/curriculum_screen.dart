@@ -1075,31 +1075,32 @@ class _CurriculumScreenState extends State<CurriculumScreen> {
       isDesktop ? AppDimens.spaceXl : AppDimens.spaceLg,
       AppDimens.spaceXxl,
     );
-    // En el celular el margen va dentro del scroll: el contenido llega al
-    // borde inferior y no se recortan las sombras.
-    final scrollsAll = context.scrollsWholePage;
-
     return Scaffold(
       backgroundColor: AppColors.bg,
       body: SafeArea(
         child: _hasError
             ? _buildErrorState()
-            : MaxWidthContainer(
-                maxWidth: AppDimens.contentMaxWidth,
-                padding: scrollsAll ? EdgeInsets.zero : padding,
-                child: SingleChildScrollView(
-                  padding: scrollsAll ? padding : EdgeInsets.zero,
-                  physics: const BouncingScrollPhysics(),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.stretch,
-                    children: [
-                      _buildHeader(canPop),
-                      SizedBox(height: isMobile ? 12 : 18),
-                      if (_isLoading)
-                        _buildLoadingCard()
-                      else
-                        _buildMallaContent(isDesktop, isMobile),
-                    ],
+            : SingleChildScrollView(
+                physics: const BouncingScrollPhysics(),
+                child: Center(
+                  child: ConstrainedBox(
+                    constraints: const BoxConstraints(
+                      maxWidth: AppDimens.contentMaxWidth,
+                    ),
+                    child: Padding(
+                      padding: padding,
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        children: [
+                          _buildHeader(canPop),
+                          SizedBox(height: isMobile ? 12 : 18),
+                          if (_isLoading)
+                            _buildLoadingCard()
+                          else
+                            _buildMallaContent(isDesktop, isMobile),
+                        ],
+                      ),
+                    ),
                   ),
                 ),
               ),

@@ -81,7 +81,7 @@ void main() {
     addTearDown(notes.dispose);
     addTearDown(admin.dispose);
 
-    tester.view.physicalSize = const Size(1280, 900);
+    tester.view.physicalSize = const Size(1600, 900);
     tester.view.devicePixelRatio = 1;
     addTearDown(tester.view.resetPhysicalSize);
     addTearDown(tester.view.resetDevicePixelRatio);
@@ -103,6 +103,20 @@ void main() {
     expect(find.text('INICIO'), findsOneWidget);
     expect(find.text('Inicio'), findsWidgets);
     expect(find.textContaining('Ana'), findsWidgets);
+    // El scroll ocupa todo el ancho del canvas (barra pegada al borde
+    // derecho) aunque el contenido se mantenga centrado con su ancho máximo.
+    final home = tester.getRect(find.byType(HomeScreen));
+    expect(home.width, greaterThan(1280));
+    final scroll = tester.getRect(
+      find
+          .descendant(
+            of: find.byType(HomeScreen),
+            matching: find.byType(SingleChildScrollView),
+          )
+          .first,
+    );
+    expect(scroll.left, home.left);
+    expect(scroll.right, home.right);
     // Shell e Inicio comparten overview e invitaciones en vuelo.
     expect(overviewCalls, 1);
     expect(invitationCalls, 1);
